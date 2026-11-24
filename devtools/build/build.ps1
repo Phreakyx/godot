@@ -24,6 +24,9 @@
 #                     (allocation counts), extra_suffix bench[.<Variant>][.tests], so it never
 #                     rebuilds or replaces the daily binaries:
 #                     bin\godot.windows.<target>.x86_64.bench[.<Variant>].exe
+#   ... -LinkFlags "/MAP"
+#                     SCons linkflags (a relink only), e.g. the map file of a layout check:
+#                     bin\godot.windows.<target>.x86_64.<suffix>.map
 #   ... -SourceRoot <dir>
 #                     build another checkout (bench.py's git worktree of the previous
 #                     commit): SCons, custom.py, bin\ and the --version call all use <dir>
@@ -41,6 +44,7 @@ param(
 	[string]$Defines,
 	[switch]$Dev,
 	[switch]$Bench,
+	[string]$LinkFlags,
 	[string]$SourceRoot
 )
 . "$PSScriptRoot\..\common.ps1"
@@ -76,6 +80,7 @@ function Invoke-Scons([string]$SconsTarget, [bool]$WithMono) {
 	# binary of a series carries the same counter cost.
 	$cppDefines = @($(if ($Bench) { "FORK_ALLOC_COUNTERS=1" }), $Defines) | Where-Object { $_ }
 	if ($cppDefines) { $sconsArgs += "cppdefines=$($cppDefines -join ' ')" }
+	if ($LinkFlags) { $sconsArgs += "linkflags=$LinkFlags" }
 	$label = "$SconsTarget$(if ($WithMono) { ' (.NET)' })"
 	Write-Host "== Building $label" -ForegroundColor Cyan
 	$start = Get-Date

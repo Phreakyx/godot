@@ -18,6 +18,7 @@ import winreg
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+CACHE_ENV = "LOCALAPPDATA"  # the editor's cache directory (OS::get_cache_path); bench.py sets it per binary
 # The benchmark power plan (Bitsum Highest Performance), matched by GUID: the name prints mangled.
 PLAN_GUID = "fe1217fb-3f66-46bf-adc6-e48c27825f80"
 PARKING_SETTINGS = ("CPMINCORES", "CPMINCORES1")
@@ -87,7 +88,7 @@ def set_home_affinity(bench_mask):
     return home
 
 
-def start_pinned(args, cwd, mask, stdout=subprocess.PIPE):
+def start_pinned(args, cwd, mask, stdout=subprocess.PIPE, env=None):
     """Start args with the runner's affinity set to mask (inherited at creation); returns the Popen."""
     me = _k.GetCurrentProcess()
     previous, system = ctypes.c_size_t(), ctypes.c_size_t()
@@ -98,6 +99,7 @@ def start_pinned(args, cwd, mask, stdout=subprocess.PIPE):
     try:
         return subprocess.Popen(
             args, cwd=cwd, stdout=stdout, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+            env=env,
         )
     finally:
         _k.SetProcessAffinityMask(me, previous.value)  # back to the home mask
@@ -112,9 +114,9 @@ def sampler_exe():
     return exe
 
 
-def run_pinned(args, cwd, mask, timeout):
+def run_pinned(args, cwd, mask, timeout, env=None):
     """Start args pinned to mask (start_pinned), wait for it, then read the OS counters."""
-    proc = start_pinned(args, cwd, mask)
+    proc = start_pinned(args, cwd, mask, env=env)
     # Private Popen handle: the only place that touches it, so a Python change breaks one function.
     handle = w.HANDLE(int(proc._handle))
     child, _ = ctypes.c_size_t(), ctypes.c_size_t()

@@ -169,6 +169,33 @@ def lookup_floor(floors, key, meta, n):
     return entry["floor"]
 
 
+LAYOUT = "layout|"  # prefix of the layout floor keys: the control against a layout twin (FORK_LAYOUT_PAD=K)
+
+
+def effective_floor(floors, key, meta, n):
+    """(A/A floor, layout floor, the floor the verdict reads): a floor, or the token that keeps the row unjudged.
+    An A/A token (NO-FLOOR, RE-MEASURE-AA) wins; a missing layout floor is NO-LAYOUT-FLOOR. The rule (Phase 3.1,
+    kb/tooling/benchmark-protocol.md): the larger of the two floors; the layout floor is already the max over twins.
+    The stored bias (median paired difference) is recorded, never judged."""
+    aa = lookup_floor(floors, key, meta, n)
+    layout = lookup_floor(floors, LAYOUT + key, meta, n)
+    if isinstance(aa, str):
+        return aa, layout, aa
+    if isinstance(layout, str):
+        return aa, layout, "NO-LAYOUT-FLOOR" if layout == "NO-FLOOR" else layout
+    return aa, layout, max(aa, layout)
+
+
+def merge_layout_floor(floors, key, entry, meta):
+    """Store a layout twin's entry under key: merged by max of floor and bias, its K added to variants, when the
+    stored entry has the same n and machine state (lookup_floor accepts it); otherwise it replaces the entry."""
+    old = floors.get(key)
+    if old is not None and not isinstance(lookup_floor(floors, key, meta, entry["n"]), str):
+        entry = {**entry, "floor": max(old["floor"], entry["floor"]), "bias": max(old.get("bias", 0.0), entry["bias"]),
+                 "variants": sorted(set(old.get("variants", [])) | set(entry["variants"]))}
+    floors[key] = entry
+
+
 def plan_rounds(cold_seconds):
     return 11 if cold_seconds < CHEAP_S else 5
 
@@ -533,7 +560,8 @@ MICRO_ENGINE_PARITY = ("operations", "checksum")  # the same work in every proce
 
 def micro_engine_command(exe, params, ctx):
     # The [Bench] doctest cases of tests/fork/test_fork_bench_variant_keys.cpp; skipped in every other run.
-    return [str(exe), "--test", "--test-case=*Bench*", "--no-skip"]
+    # micro_engine:<name> runs only the cases whose name holds <name> (a profile of one case family).
+    return [str(exe), "--test", f"--test-case=*Bench*{params[0]}*" if params else "--test-case=*Bench*", "--no-skip"]
 
 
 def engine_parity(refs, item, fields, names):
@@ -542,6 +570,17 @@ def engine_parity(refs, item, fields, names):
     first = refs.setdefault(item, seen)
     if first != seen:
         raise RuntimeError(f"{item} ran different work: {first} then {seen}")
+
+
+def process_env(name, ctx):
+    """The child environment: an editor process gets its own cache directory per binary (the doc cache file is
+    named by the Godot version only and holds one binary's hash, so two binaries sharing it rebuild it in turns);
+    None (inherit) for everything else."""
+    if not WORKLOADS[name].get("editor_mode"):
+        return None
+    cache = Path(ctx["out"]).resolve() / "editor_cache" / ctx["label"]
+    cache.mkdir(parents=True, exist_ok=True)
+    return {**os.environ, osb.CACHE_ENV: str(cache)}
 
 
 def _editor_json(ctx):
@@ -556,10 +595,16 @@ def editor_command(exe, params, ctx):
     return [str(exe), "--headless", "--editor", "--quit", "--path", str(project), "--benchmark-file", str(json_path)]
 
 
+DOC_RUN_2 = "[EditorHelp] Generate Documentation (Run 2)"  # the doc cache did not match: it was rebuilt
+
+
 def editor_fields(ctx):
-    """Main::Start and First Scan from the editor's --benchmark-file JSON (seconds), in ms."""
+    """Main::Start and First Scan from the editor's --benchmark-file JSON (seconds), in ms. A process that
+    rebuilt the doc cache (a second generation run) measured the rebuild, not a startup: failed."""
     try:
         marks = json.loads(_editor_json(ctx).read_text(encoding="utf-8"))
+        if DOC_RUN_2 in marks:
+            return None, "doc cache regenerated"
         return {"main_start_ms": marks["[Startup] Main::Start"] * 1000,
                 "first_scan_ms": marks["[Editor] First Scan"] * 1000}, None
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -740,12 +785,22 @@ def base_variant(base_defines):
     return "b" + hashlib.sha1(" ".join(sorted(base_defines.split())).encode()).hexdigest()[:6]
 
 
-UNJUDGED = ("INCOMPLETE", "NO-FLOOR", "RE-MEASURE-AA")
+UNJUDGED = ("INCOMPLETE", "NO-FLOOR", "RE-MEASURE-AA", "NO-LAYOUT-FLOOR")
+
+
+def parse_rows(rows):
+    """--rows: {(workload, build)}; an entry without @ is refused (it would never match a row)."""
+    specs = [spec.strip() for spec in rows.split(",") if spec.strip()]
+    bad = [spec for spec in specs if "@" not in spec]
+    if bad:
+        raise ValueError(f"--rows entries need <workload>@<build>: {', '.join(bad)}")
+    return {tuple(spec.rsplit("@", 1)) for spec in specs}
 
 
 def series_verdict(series, rows):
-    """bench.py verdict: (exit code, lines). Reads summary.csv and counts.csv; changes no rule.
-    PASS: a listed accept-rule row reads ACCEPT and no row of summary.csv reads REGRESSION."""
+    """bench.py verdict: (exit code, lines). Reads summary.csv and counts.csv; changes no rule. In this order:
+    no listed accept-rule row: FAIL (1); any REGRESSION: FAIL (1); any unjudged row: UNJUDGED (3); a listed row
+    not ACCEPT: FAIL (1); else PASS (0). PASS needs every row judged (03-REVIEW WR-01)."""
     series = Path(series)
     if not (series / "summary.csv").is_file():
         return 2, [f"FAIL {series}: no summary.csv (an interrupted series writes none)"]
@@ -759,19 +814,25 @@ def series_verdict(series, rows):
     def name(r):
         return f"{r['workload']} {r['metric']} {r['build']}"
 
-    wanted = {tuple(spec.rsplit("@", 1)) for spec in rows.split(",") if spec}
+    wanted = parse_rows(rows)
     listed = [r for r in summary if (r["workload"], r["build"]) in wanted and r["rule"] == "accept"]
     regressions = [r for r in summary if r["verdict"] == "REGRESSION"]
+    unjudged = [r for r in summary if r["verdict"] in UNJUDGED]
+    # Joined before the f-strings: nested same-type quotes are Python 3.12 only (03-REVIEW CR-01).
+    reads = ", ".join(name(r) + " reads " + r["verdict"] for r in listed)
+    tokens = ", ".join(sorted({r["verdict"] for r in unjudged}))
     if not listed:
         result = (1, f"FAIL {series}: no accept-rule row for {rows}")
     elif regressions:
         result = (1, f"FAIL {series}: REGRESSION in {', '.join(name(r) for r in regressions)}")
+    elif unjudged:
+        result = (3, f"UNJUDGED {series}: {len(unjudged)} rows have no usable floor ({tokens})")
     elif not any(r["verdict"] == "ACCEPT" for r in listed):
-        result = (1, f"FAIL {series}: {', '.join(f'{name(r)} reads {r['verdict']}' for r in listed)}")
+        result = (1, f"FAIL {series}: {reads}")
     else:
         result = (0, f"PASS {series}")
     lines = [result[1]]
-    lines += [f"UNJUDGED {name(r)}: {r['verdict']}" for r in summary if r["verdict"] in UNJUDGED]
+    lines += [f"UNJUDGED {name(r)}: {r['verdict']}" for r in unjudged]
     lines += [f"COUNT {name(r)}: {r['verdict']} (explain in kb)" for r in counts
               if r["verdict"] in ("ALLOC-INCREASE", "INCREASE")]
     return result[0], lines
@@ -802,8 +863,8 @@ def ensure_worktree(sha, create):
     return path
 
 
-def worker_count(command, mask):
-    result = osb.run_pinned(command[:1] + ["--verbose"] + command[1:], ROOT, mask, TIMEOUT_S)
+def worker_count(command, mask, env=None):
+    result = osb.run_pinned(command[:1] + ["--verbose"] + command[1:], ROOT, mask, TIMEOUT_S, env=env)
     match = re.search(r"WorkerThreadPool: (\d+) threads", result["output"])
     return int(match.group(1)) if match else None
 
@@ -958,7 +1019,7 @@ def run_series(args, sides):
                     call = {**ctx, "label": label, "round": f"r{rnd}"}
                     command = WORKLOADS[name]["command"](exes[build, label, is_tests(name)], params, call)
                     start = time.perf_counter()
-                    result = osb.run_pinned(command, ROOT, mask, TIMEOUT_S)
+                    result = osb.run_pinned(command, ROOT, mask, TIMEOUT_S, env=process_env(name, call))
                     wall = time.perf_counter() - start
                     if result["child_mask"] != mask:
                         raise RuntimeError(f"Child affinity {hex(result['child_mask'])}, expected {hex(mask)}")
@@ -992,9 +1053,9 @@ def run_series(args, sides):
         spec, name, params = first
         for b in (b for b in builds if runs_on(name, b)):
             for s in labels:
-                command = WORKLOADS[name]["command"](exes[b, s, is_tests(name)], params,
-                                                     {**ctx, "label": s, "round": "workers"})
-                found[editor_mode][f"{b}/{s}"] = worker_count(command, mask)
+                call = {**ctx, "label": s, "round": "workers"}
+                command = WORKLOADS[name]["command"](exes[b, s, is_tests(name)], params, call)
+                found[editor_mode][f"{b}/{s}"] = worker_count(command, mask, process_env(name, call))
         print(f"WORKERS {spec}: {', '.join(f'{k}={v}' for k, v in found[editor_mode].items())}")
     meta["workers"] = found[False]
     if found[True]:
@@ -1078,7 +1139,8 @@ def counter_pass(workloads, builds, labels, exes, ctx, mask, out):
                 command = WORKLOADS[name]["command"](exes[build, label, is_tests(name)], params, call)
                 path = out / "counters" / f"{profile_stem(spec, build)}.{label}.txt"
                 path.parent.mkdir(parents=True, exist_ok=True)
-                result = osb.run_pinned(osb.counter_command(path, command), ROOT, mask, TIMEOUT_S)
+                result = osb.run_pinned(osb.counter_command(path, command), ROOT, mask, TIMEOUT_S,
+                                        env=process_env(name, call))
                 values = dict.fromkeys(COUNTER_COLUMNS)
                 if result["returncode"] == 0 and not result["timed_out"] and path.is_file():
                     values = osb.parse_perf_stat(path.read_text(encoding="utf-8"))
@@ -1133,8 +1195,10 @@ def print_info(item, d, build, values, labels):
 
 
 def summarize_aa(args, items, builds, values, n_of, meta):
+    """A/A floors; with --layout K the twin is layout twin K and only layout| keys are written (never A/A keys)."""
     summary, floors = [], load_floors(args.floors)
     machine, date = floor_meta(meta), time.strftime("%Y-%m-%d")
+    layout = getattr(args, "layout", None)
     print()
     for item, (spec, name, params, d) in items:
         for build in sorted(builds):  # build types are never pooled
@@ -1162,12 +1226,18 @@ def summarize_aa(args, items, builds, values, n_of, meta):
                     print(f"{item} {metric} {build}: control {row['control_median']:.3f}, aa {row['aa_median']:.3f},"
                           f" median diff {row['median_diff'] * 100:+.2f}%, wins {wins} losses {losses}")
                 shown = "INCOMPLETE" if floor is None else f"{floor * 100:.2f}%"
+                if layout and floor is not None:
+                    shown += f" layout twin {layout}, bias {abs(row['median_diff']) * 100:.2f}%"
                 print(f"FLOOR {item} {metric} {build}: {shown} (n={len(diffs)})")
                 if floor is not None:
-                    floors[floor_key(name, d["case"], metric, build, COMPILER)] = {
-                        "workload": name, "case": d["case"], "metric": metric, "build": build, "compiler": COMPILER,
-                        "floor": floor, "n": len(diffs), "date": date, **machine,
-                    }
+                    key = floor_key(name, d["case"], metric, build, COMPILER)
+                    entry = {"workload": name, "case": d["case"], "metric": metric, "build": build,
+                             "compiler": COMPILER, "floor": floor, "n": len(diffs), "date": date, **machine}
+                    if layout:
+                        merge_layout_floor(floors, LAYOUT + key, {**entry, "bias": abs(row["median_diff"]),
+                                                                  "variants": [layout]}, machine)
+                    else:
+                        floors[key] = entry
             if runs_on(name, build):
                 print_info(item, d, build, values, ("control", "aa"))
     if args.write_floors:
@@ -1175,6 +1245,11 @@ def summarize_aa(args, items, builds, values, n_of, meta):
         Path(args.floors).write_text(json.dumps(floors, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
         print(f"Floors written to {args.floors}")
     return summary
+
+
+def pct(value):
+    """A floor as a percentage, or the token that stands for it."""
+    return value if isinstance(value, str) else f"{value * 100:.2f}%"
 
 
 def summarize_compare(args, items, builds, values, n_of, meta):
@@ -1197,21 +1272,22 @@ def summarize_compare(args, items, builds, values, n_of, meta):
                     summary.append({
                         "workload": item, "metric": metric, "build": build, "n": 0, "previous_median": "",
                         "candidate_median": "", "control_median": "", "median_diff": "", "previous_median_diff": "",
-                        "wins": "", "losses": "", "floor": "", "rule": "accept" if is_target else "regression",
-                        "verdict": only_on(name),
+                        "wins": "", "losses": "", "aa_floor": "", "layout_floor": "", "floor": "",
+                        "rule": "accept" if is_target else "regression", "verdict": only_on(name),
                     })
                     continue
                 prev, cand, ctrl = (values.get((item, metric, build, label), {})
                                     for label in ("previous", "candidate", "control"))
                 diffs, prev_diffs = paired_diffs(ctrl, cand), paired_diffs(ctrl, prev)
                 wins, losses = wins_losses(diffs)
-                floor = lookup_floor(floors, floor_key(name, d["case"], metric, build, COMPILER), machine, n_of[spec])
+                aa_floor, layout_floor, floor = effective_floor(
+                    floors, floor_key(name, d["case"], metric, build, COMPILER), machine, n_of[spec])
                 token = verdict(diffs, None if isinstance(floor, str) else floor, is_target)
                 if token == "NO-FLOOR":
-                    token = floor  # NO-FLOOR, or RE-MEASURE-AA when the machine changed since the A/A run
+                    token = floor  # NO-FLOOR, RE-MEASURE-AA (machine changed since the A/A run) or NO-LAYOUT-FLOOR
                 med = statistics.median(diffs) if diffs else float("nan")
                 prev_med = statistics.median(prev_diffs) if prev_diffs else float("nan")
-                shown_floor = floor if isinstance(floor, str) else f"{floor * 100:.2f}%"
+                shown_floor = f"{pct(floor)} (A/A {pct(aa_floor)}, layout {pct(layout_floor)})"
                 print(f"{item} {metric} {build}: previous {median(prev):.3f}, candidate {median(cand):.3f},"
                       f" control {median(ctrl):.3f}; candidate vs control {med * 100:+.2f}%"
                       f" (wins {wins} losses {losses} of {len(diffs)}, k={wins_needed(len(diffs))});"
@@ -1222,6 +1298,8 @@ def summarize_compare(args, items, builds, values, n_of, meta):
                     "workload": item, "metric": metric, "build": build, "n": len(diffs),
                     "previous_median": median(prev), "candidate_median": median(cand), "control_median": median(ctrl),
                     "median_diff": med, "previous_median_diff": prev_med, "wins": wins, "losses": losses,
+                    "aa_floor": "" if isinstance(aa_floor, str) else aa_floor,
+                    "layout_floor": "" if isinstance(layout_floor, str) else layout_floor,
                     "floor": "" if isinstance(floor, str) else floor, "rule": "accept" if is_target else "regression",
                     "verdict": token,
                 })
@@ -1269,7 +1347,7 @@ STRING_METHODS = (
     "bool String::operator<(const char32_t *p_str) const",
     "bool String::operator<(const String &p_str) const",
 )
-# core/os/fork_mimalloc.c is C and empty unless the side's defines set FORK_BACKEND_ALLOCATOR=1.
+# core/os/fork_mimalloc.c is C and empty unless the side's defines set FORK_BACKEND_ALLOCATOR non-zero.
 MICRO_TREE_INPUTS = ("core/os/memory.cpp", "core/os/fork_alloc_counters.cpp", "core/os/fork_mimalloc.c",
                      "core/profiling/profiling.gen.h")
 MICRO_FIELDS = ("ns_per_op", "operations", "live_bytes", "allocs", "checksum")
@@ -1539,15 +1617,19 @@ def profile_stem(spec, build):
 
 
 def run_profile(args, _sides):
-    """Start the bench control exe pinned, attach sampler.exe to its PID, end it, analyze the TSV."""
+    """Start the bench control exe (--variant: bench.<name>) pinned, attach sampler.exe to its PID, end it,
+    analyze the TSV."""
     name, params = parse_workload(args.workload)
     w = WORKLOADS[name]
     if not runs_on(name, args.build):
         raise RuntimeError(f"{name} runs only on {', '.join(w['builds'])}")
-    exe = osb.engine_exe(args.build, "bench.tests" if is_tests(name) else "bench")
+    variant = args.variant
+    suffix = "bench" + (f".{variant}" if variant else "")
+    exe = osb.engine_exe(args.build, suffix + (".tests" if is_tests(name) else ""))
     if not exe.is_file():
-        how = (f"devtools\\build\\build.ps1 -Bench{' -Tests' if is_tests(name) else ''} -Target {args.build}"
-               if os.name == "nt" else " ".join(osb.build_args(args.build, None, None, None, is_tests(name))))
+        shown = f" -Variant {variant} -Defines <its macros>" if variant else ""
+        how = (f"devtools\\build\\build.ps1 -Bench{' -Tests' if is_tests(name) else ''}{shown} -Target {args.build}"
+               if os.name == "nt" else " ".join(osb.build_args(args.build, variant, None, None, is_tests(name))))
         raise RuntimeError(f"Missing {exe.relative_to(ROOT)}: build it with {how} (profile never builds)")
     mask = osb.p_core_mask()
     checks, problems = run_checks(mask, args.max_load, perf=True)
@@ -1556,27 +1638,27 @@ def run_profile(args, _sides):
     sampler = osb.sampler_exe()
     checks["home_mask"] = hex(osb.set_home_affinity(mask))  # the runner and the sampler stay off the bench CPUs
     out = Path(args.out).resolve()
-    ctx = {"out": out, "label": "control", "round": 0}
+    ctx = {"out": out, "label": variant or "control", "round": 0}
     prepare_scene_project()
     if name == "gdbench":
         ctx["gdbench"], _ = prepare_gdbench()
     if name == "editor_startup":
-        prepare_editor_projects(out, ["control"])
+        prepare_editor_projects(out, [ctx["label"]])
     if name == "level":
         ctx["level"], _ = prepare_level(out, mask)
     form = w["profile"]
     if form == "frames":
         ctx["frames"] = PROFILE_FRAMES
     command = w["command"](exe, params, ctx)
-    stem = out / profile_stem(args.workload, args.build)
+    stem = out / (profile_stem(args.workload, args.build) + (f".{variant}" if variant else ""))
     tsv = stem.with_name(stem.name + ".tsv")
     print(f"PROFILE {args.workload} {exe.name} ({form})", flush=True)
     with open(stem.with_name(stem.name + ".log"), "w", encoding="utf-8") as log:
         if os.name != "nt":  # perf record, then perf script into the same TSV (bench_linux.perf_profile)
             proc, sampled = osb.perf_profile(sampler, command, mask, form, args.warmup, args.seconds, stem, log,
-                                             TIMEOUT_S)
+                                             TIMEOUT_S, env=process_env(name, ctx))
         else:
-            proc = osb.start_pinned(command, ROOT, mask, stdout=log)
+            proc = osb.start_pinned(command, ROOT, mask, stdout=log, env=process_env(name, ctx))
             try:
                 if form == "frames":
                     time.sleep(args.warmup)
@@ -1596,7 +1678,8 @@ def run_profile(args, _sides):
     meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {"profiles": {}}
     meta.update({**machine_meta(mask), **checks})
     meta["profiles"][stem.name] = {
-        "workload": args.workload, "build": args.build, "exe": exe.name, "form": form, "command": command[1:],
+        "workload": args.workload, "build": args.build, "variant": variant, "exe": exe.name, "form": form,
+        "command": command[1:],
         "pid": proc.pid, "returncode": proc.returncode, "sampler": sampled.stdout.strip(),
         "seconds": args.seconds if form == "frames" else None, "warmup_s": args.warmup if form == "frames" else 0,
         "interval_us": args.interval_us, "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1641,17 +1724,23 @@ def main():
     sub.add_parser("fetch", help="fetch every pinned third-party source into devtools/out/bench/src/ and check it")
     micro = sub.add_parser("micro", help="container micro-benchmark: --aa, or previous, candidate and control")
     prof = sub.add_parser("profile", help="sampling profile of one workload with its family shares (no build)")
-    judge = sub.add_parser("verdict", help="PASS or FAIL of a finished series from its summary.csv (changes no rule)")
+    judge = sub.add_parser("verdict", help="PASS (exit 0), FAIL (1), no summary.csv (2) or UNJUDGED (3) of a finished"
+                           " series from its summary.csv (changes no rule)")
     judge.add_argument("--series", required=True, help="the series directory")
     judge.add_argument("--rows", required=True, help="comma list of <workload>@<build> target rows,"
                        " e.g. script:script@template_release or micro/<case>@standalone")
     prof.add_argument("--workload", required=True, help="e.g. scene:instance:10000")
     prof.add_argument("--build", default="editor", choices=("editor", "template_release"))
+    prof.add_argument("--variant", default=None,
+                      help="profile bench.<name> (bench.<name>.tests for tests-build workloads), not the control")
     prof.add_argument("--seconds", type=float, default=15.0, help="sampling time of a frames workload")
     prof.add_argument("--warmup", type=float, default=3.0, help="seconds before sampling a frames workload")
     prof.add_argument("--interval-us", type=int, default=1000)
     prof.add_argument("--out", default=None)
     micro.add_argument("--aa", action="store_true", help="A/A floors: the control against a second control build")
+    micro.add_argument("--layout", type=int, choices=(1, 2, 3), default=None,
+                       help="with --aa: the twin is the control plus FORK_LAYOUT_PAD_MICRO=K (build dir layoutK);"
+                            " writes only layout| keys")
     micro.add_argument("--name", default="cand", help="candidate label (its build directory)")
     micro.add_argument("--defines", default="", help="space-separated macros for the candidate (/D)")
     micro.add_argument("--base-defines", default="", help="space-separated baseline macros on control and candidate")
@@ -1677,6 +1766,11 @@ def main():
         series.add_argument("--counters", action="store_true",
                             help="Linux: one perf stat pass per binary and workload after the rounds (not judged)")
     aa.add_argument("--write-floors", action="store_true", help="merge the measured floors into --floors")
+    aa.add_argument("--layout", type=int, choices=(1, 2, 3), default=None,
+                    help="layout floor: the twin is the control plus FORK_LAYOUT_PAD=K (binary bench.layoutK);"
+                         " writes only layout| keys")
+    aa.add_argument("--build-only", action="store_true",
+                    help="build the control and the twin, print BUILT lines and stop (no measuring)")
     compare.add_argument("--name", default="cand", help="candidate label: build.ps1 -Variant, binary bench.<name>")
     compare.add_argument("--defines", default="", help="space-separated macros for the candidate (cppdefines)")
     compare.add_argument("--prev", required=True, help="git ref of the previous build, e.g. origin/dev")
@@ -1701,6 +1795,10 @@ def main():
             print(f"FETCH {name} {pin.get('commit', pin.get('sha256'))} ({pin['license']}) in {shown}: {what}")
         return
     if args.command == "verdict":
+        try:
+            parse_rows(args.rows)
+        except ValueError as error:
+            parser.error(str(error))
         code, lines = series_verdict(args.series, args.rows)
         print("\n".join(lines))
         raise SystemExit(code)
@@ -1724,7 +1822,10 @@ def main():
             parser.error(str(error))
     head = git("rev-parse", "HEAD").decode().strip()
     control = {"label": "control", "suffix": "bench", "variant": None, "defines": None, "root": ROOT, "commit": head}
-    if args.command == "aa":
+    if args.command == "aa" and args.layout:
+        sides = [control, {**control, "label": "aa", "suffix": f"bench.layout{args.layout}",
+                           "variant": f"layout{args.layout}", "defines": f"FORK_LAYOUT_PAD={args.layout}"}]
+    elif args.command == "aa":
         sides = [control, {**control, "label": "aa", "suffix": "bench.aa", "variant": "aa"}]
     else:
         unknown = set(args.target.split(",")) - set(specs)
@@ -1769,11 +1870,19 @@ def main_micro(parser, args):
         parser.error(f"Use at least {MIN_ROUNDS} samples: the sign test cannot pass below that")
     if args.aa == bool(args.prev):
         parser.error("Pass either --aa or --prev")
+    if args.layout and not args.aa:
+        parser.error("--layout measures a layout twin: pass it with --aa")
+    if "FORK_BACKEND_ALLOCATOR=3" in f"{args.defines} {args.base_defines}".split():
+        parser.error("FORK_BACKEND_ALLOCATOR=3 overrides malloc for the whole process: it is measured by compare"
+                     " only (the micro build compiles mimalloc without -fno-builtin-malloc)")
     if not (ROOT / "core/profiling/profiling.gen.h").is_file():
         parser.error("Missing core/profiling/profiling.gen.h (SCons-generated): build Godot once first")
     head = git("rev-parse", "HEAD").decode().strip()
     control = {"label": "control", "commit": head, "prev": False, "defines": []}
-    if args.aa:
+    if args.aa and args.layout:  # the harness's own pad (memory.cpp's FORK_LAYOUT_PAD would add a second one)
+        sides = [control, {**control, "label": "aa", "dir": f"layout{args.layout}",
+                           "defines": [f"FORK_LAYOUT_PAD_MICRO={args.layout}"]}]
+    elif args.aa:
         sides = [control, {**control, "label": "aa"}]
     else:
         try:

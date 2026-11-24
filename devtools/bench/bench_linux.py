@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+CACHE_ENV = "XDG_CACHE_HOME"  # the editor's cache directory (OS::get_cache_path); bench.py sets it per binary
 COMPILER = "gcc"  # gcc or clang; bench.py sets it from --compiler before any build or lookup
 CPU_CORE_PMU = "/sys/bus/event_source/devices/cpu_core/cpus"  # the P-cores of an Intel hybrid CPU
 CPU_SYS = "/sys/devices/system/cpu"
@@ -236,25 +237,26 @@ def set_home_affinity(bench_mask):
     return cpus_mask(home)
 
 
-def start_pinned(args, cwd, mask, stdout=subprocess.PIPE):
+def start_pinned(args, cwd, mask, stdout=subprocess.PIPE, env=None):
     """Start args with the runner's affinity set to mask (inherited at fork); returns the Popen."""
     previous = os.sched_getaffinity(0)
     os.sched_setaffinity(0, mask_cpus(mask))
     try:
         return subprocess.Popen(
             args, cwd=cwd, stdout=stdout, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+            env=env,
         )
     finally:
         os.sched_setaffinity(0, previous)  # back to the home set
 
 
-def run_pinned(args, cwd, mask, timeout):
+def run_pinned(args, cwd, mask, timeout, env=None):
     """Start args pinned, reap it with wait4 (its rusage: peak RSS, CPU time), as bench_windows.run_pinned."""
     import resource  # Unix only; this module imports on every OS
 
     runner_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # what the child's ru_maxrss starts at
     start = time.perf_counter()
-    proc = start_pinned(args, cwd, mask)
+    proc = start_pinned(args, cwd, mask, env=env)
     child = cpus_mask(os.sched_getaffinity(proc.pid))  # a zombie still answers; only wait4 below reaps it
     output = []
     reader = threading.Thread(target=lambda: output.append(proc.stdout.read()), daemon=True)
@@ -490,7 +492,7 @@ def sampler_exe():
     return perf
 
 
-def perf_profile(perf, command, mask, form, warmup, seconds, stem, log, timeout):
+def perf_profile(perf, command, mask, form, warmup, seconds, stem, log, timeout, env=None):
     """perf record the command pinned with taskset (perf itself stays on the home CPUs); a frames workload is
     recorded after warmup for seconds, then ended (SIGINT to perf, which ends its own workload); a launch
     workload until it exits. Writes <stem>.perf.data and <stem>.tsv; returns (perf Popen, CompletedProcess)."""
@@ -500,7 +502,7 @@ def perf_profile(perf, command, mask, form, warmup, seconds, stem, log, timeout)
     if form == "frames":
         record += ["-D", str(int(warmup * 1000))]
     record += ["--", "taskset", "-c", cpu_list_text(mask_cpus(mask)), *map(str, command)]
-    proc = subprocess.Popen(record, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+    proc = subprocess.Popen(record, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT, env=env)  # perf passes env on
     try:
         proc.wait(timeout=warmup + seconds if form == "frames" else timeout)
         if form == "frames":

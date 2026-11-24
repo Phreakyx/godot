@@ -17,6 +17,8 @@ python devtools/bench/bench.py aa --workloads scene:instance:10000 --builds edit
 python devtools/bench/bench.py compare --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev \
     --target scene:churn:10000 --workloads scene:churn:10000,scene:instance:10000
 python devtools/bench/bench.py micro --aa --write-floors
+python devtools/bench/bench.py aa --layout 1 --workloads all --write-floors
+python devtools/bench/bench.py micro --aa --layout 1 --write-floors
 python devtools/bench/bench.py micro --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev
 python devtools/bench/bench.py profile --workload scene:instance:10000 --build template_release
 python devtools/bench/bench.py compare --build-only --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev \
@@ -31,15 +33,32 @@ python devtools/bench/test_bench.py
   per binary, without measuring or the load and clock checks (the disk check stays).
   `--base-defines` (compare and micro) builds the control as variant `b<6 hex of the SHA-1 of the
   sorted macros>` with the baseline macros and the candidate with them plus `--defines`; the
-  previous side is unchanged. `verdict` reads a finished series' `summary.csv` and `counts.csv`:
-  PASS when a listed `<workload>@<build>` target row reads ACCEPT and no row reads REGRESSION
-  (exit 0), else FAIL (exit 1; 2 without `summary.csv`), then the unjudged and increased-count rows.
+  previous side is unchanged. `aa --build-only` builds the control and the twin the same way.
+  `verdict` reads a finished series' `summary.csv` and `counts.csv`, in this order: no listed
+  `<workload>@<build>` accept-rule row, or any row reading REGRESSION: FAIL (exit 1); any row
+  without a usable floor (INCOMPLETE, NO-FLOOR, RE-MEASURE-AA, NO-LAYOUT-FLOOR): `UNJUDGED`
+  (exit 3); a listed row not ACCEPT: FAIL (exit 1); else PASS (exit 0); no `summary.csv`: exit 2.
+  Then it prints the unjudged and increased-count rows. A `--rows` entry without `@` is refused.
+- Layout floors: `aa --layout K` (K = 1, 2 or 3) measures the control against layout twin K, the
+  same source built with `FORK_LAYOUT_PAD=K` (variant `layoutK`, binary `bench.layoutK`), which
+  links a never-called pad of 16*K bytes before the engine code (`core/os/memory.cpp`). `micro
+  --aa --layout K` does the same for the harness (`FORK_LAYOUT_PAD_MICRO=K`, build directory
+  `layoutK`). With `--write-floors` they write only `layout|<workload>|<case>|<metric>|<build>|<compiler>`
+  keys (floor: the largest absolute paired difference; bias: the absolute median paired
+  difference; variants: the twins merged so far). A second twin merges into the key by max when n
+  and the machine fields match, else it replaces the entry. `compare` and `micro` judge every row
+  against the larger of its A/A and layout floors; a missing layout floor reads `NO-LAYOUT-FLOOR`.
+  `summary.csv` has `aa_floor`, `layout_floor` and `floor` (the one judged).
+- The map check of a twin relinks with a map file: `build.ps1 -Bench -Target template_release
+  -LinkFlags /MAP` (plus `-Variant layout1 -Defines "FORK_LAYOUT_PAD=1"` for the twin).
 
 - Workloads (judged metrics, class and build types in the protocol's "Workloads"):
   `scene:<scenario>:<count>` (`workloads/scene.gd`), `script:<nodes|script|instance>`
   (`workloads/script.gd`), `gdbench` (`workloads/gdbench.gd`: the godot-benchmarks subset and
   `workloads/gdbench_dictionary.gd`, one item per case `gdbench/<file stem>.<method>`) and
-  `editor_startup` (editor only, on a per-binary copy of `misc/large_world_test_project`) and
+  `editor_startup` (editor only, on a per-binary copy of `misc/large_world_test_project`, with a
+  per-binary cache directory, `editor_cache/<label>` in the series directory, as `LOCALAPPDATA`
+  or `XDG_CACHE_HOME`; a sample that rebuilt the doc cache fails as `doc cache regenerated`) and
   `level` (`workloads/real_level.gd` on the Godot TPS demo: load, instancing, main-thread and
   render-thread CPU per frame along a fixed camera path; windowed on Vulkan, so close GPU-heavy
   programs first).
@@ -71,7 +90,10 @@ python devtools/bench/test_bench.py
   binary `bin/godot.windows.<target>.x86_64.bench[.<variant>].tests.exe`), n = 11, one process
   of about 12 s per sample. Each case is the item `micro_engine/<case>` (`ns_per_op` judged,
   `allocs` counted); operations and checksum must repeat in every process. Runs on editor and template_release
-  (`tests=yes` builds for both).
+  (`tests=yes` builds for both). `micro_engine:<name>` runs only the cases whose name holds
+  `<name>` (`--test-case=*Bench*<name>*`).
+- `micro` refuses `FORK_BACKEND_ALLOCATOR=3` in `--defines` and `--base-defines`: the malloc
+  override is measured by `compare` only.
 - `--skip-build` reuses the binaries in `bin/` (and the previous build's worktree in
   `devtools/out/bench/wt/<sha7>/`); `--rounds` fixes n; `--budget` is the minutes of measurement
   allowed (default 30); `--floors` is the floors file (default `devtools/bench/floors.json`).
@@ -94,4 +116,5 @@ python devtools/bench/test_bench.py
   ```
 - `profile` samples one workload on the existing bench control exe (never builds) and writes its
   TSV, `analyze.py` summary and family shares to `devtools/out/bench/profile/<series>/`; see
-  [profiling](../profile/README.md).
+  [profiling](../profile/README.md). `--variant NAME` profiles `bench.NAME` (`bench.NAME.tests`
+  for a tests-build workload) instead and records it in `meta.json`.

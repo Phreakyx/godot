@@ -40,6 +40,45 @@
 // region) and an order-independent checksum. With BENCH_CONTROLS, ctl_<lib>_* rows run
 // third-party maps fetched by the runner, compiled the same way into every side.
 
+// Bench-only layout twin of the harness (bench.py micro --aa --layout K, kb/tooling/benchmark-protocol.md):
+// FORK_LAYOUT_PAD_MICRO=K (1 to 3) links fork_layout_pad_micro, 16*K bytes that are never called, before the
+// harness code, so the code after it moves by 16*K bytes mod 64. Its own macro and symbol: the micro link also
+// compiles core/os/memory.cpp, whose FORK_LAYOUT_PAD pad would add a second shift (2 x 32 bytes is 0 mod 64).
+// Filled with int3, not nop, so identical-code folding never merges it with another function.
+#ifndef FORK_LAYOUT_PAD_MICRO
+#define FORK_LAYOUT_PAD_MICRO 0
+#endif
+#if FORK_LAYOUT_PAD_MICRO < 0 || FORK_LAYOUT_PAD_MICRO > 3
+#error "FORK_LAYOUT_PAD_MICRO must be 0, 1, 2 or 3."
+#endif
+#if FORK_LAYOUT_PAD_MICRO
+#ifdef _MSC_VER
+#include <intrin.h>
+#pragma comment(linker, "/include:fork_layout_pad_micro")
+#define BENCH_INT3_4 __debugbreak(), __debugbreak(), __debugbreak(), __debugbreak()
+#define BENCH_INT3_16 BENCH_INT3_4, BENCH_INT3_4, BENCH_INT3_4, BENCH_INT3_4
+// .text$fork sorts before .text$mn, which holds all other code, whatever the object order.
+#pragma code_seg(".text$fork")
+extern "C" void fork_layout_pad_micro() {
+	// 16*K bytes: the 2-byte nop x64 MSVC puts first (hot-patch rule), 16*K-3 int3, the return.
+#if FORK_LAYOUT_PAD_MICRO >= 2
+	BENCH_INT3_16;
+#endif
+#if FORK_LAYOUT_PAD_MICRO >= 3
+	BENCH_INT3_16;
+#endif
+	BENCH_INT3_4, BENCH_INT3_4, BENCH_INT3_4, __debugbreak();
+}
+#pragma code_seg()
+#else
+#define BENCH_PAD_STR2(m_x) #m_x
+#define BENCH_PAD_STR(m_x) BENCH_PAD_STR2(m_x)
+extern "C" __attribute__((used, naked)) void fork_layout_pad_micro() {
+	__asm__(".skip 16*" BENCH_PAD_STR(FORK_LAYOUT_PAD_MICRO) "-1, 0xcc\n\tret");
+}
+#endif
+#endif
+
 #ifdef BENCH_CONTROLS
 #include <ankerl/unordered_dense.h>
 #include <boost/unordered/unordered_flat_map.hpp>

@@ -2,6 +2,8 @@
 
 import ast
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -112,6 +114,79 @@ class FloorsAsData(unittest.TestCase):
         keys = {self.key, bench.floor_key("scene", "churn:10000", "frame_ms_p50", "template_release", "msvc"),
                 bench.floor_key("scene", "churn:10000", "frame_ms_p50", "editor", "gcc")}
         self.assertEqual(len(keys), 3)
+
+
+class LayoutFloors(unittest.TestCase):
+    """BENCH-12: layout| entries (control against a layout twin) and the effective floor of a compare row."""
+
+    META = FloorsAsData.META
+
+    def setUp(self):
+        self.key = bench.floor_key("scene", "instance:10000", "frame_ms_p50", "template_release", "msvc")
+        self.layout_key = bench.LAYOUT + self.key
+
+    def entry(self, floor, bias, k, **changes):
+        return {**self.META, "floor": floor, "bias": bias, "n": 5, "variants": [k], **changes}
+
+    def test_second_twin_merges_by_max_with_matching_state(self):
+        floors = {}
+        bench.merge_layout_floor(floors, self.layout_key, self.entry(0.02, 0.005, 1), self.META)
+        bench.merge_layout_floor(floors, self.layout_key, self.entry(0.015, 0.008, 3), self.META)
+        bench.merge_layout_floor(floors, self.layout_key, self.entry(0.03, 0.001, 1), self.META)
+        stored = floors[self.layout_key]
+        self.assertEqual((stored["floor"], stored["bias"], stored["variants"]), (0.03, 0.008, [1, 3]))
+        self.assertNotIn(self.key, floors)  # a layout run never writes the A/A key
+
+    def test_changed_microcode_or_n_replaces(self):
+        for changes in ({"microcode": "0x12c"}, {"n": 11}):
+            with self.subTest(changes=changes):
+                floors = {}
+                bench.merge_layout_floor(floors, self.layout_key, self.entry(0.05, 0.02, 1), self.META)
+                new = self.entry(0.01, 0.001, 2, **changes)
+                bench.merge_layout_floor(floors, self.layout_key, new, {**self.META, **changes})
+                self.assertEqual(floors[self.layout_key], new)
+
+    def test_missing_layout_floor_is_its_own_token(self):
+        floors = {self.key: dict(self.META, floor=0.03, n=5)}
+        self.assertEqual(bench.effective_floor(floors, self.key, self.META, 5), (0.03, "NO-FLOOR", "NO-LAYOUT-FLOOR"))
+        self.assertIn("NO-LAYOUT-FLOOR", bench.UNJUDGED)
+
+    def test_stale_layout_floor_is_re_measure(self):
+        floors = {self.key: dict(self.META, floor=0.03, n=5),
+                  self.layout_key: self.entry(0.04, 0.01, 1, microcode="0x12a")}
+        self.assertEqual(bench.effective_floor(floors, self.key, self.META, 5)[2], "RE-MEASURE-AA")
+
+    def test_aa_tokens_win(self):
+        layout = {self.layout_key: self.entry(0.04, 0.01, 1)}
+        self.assertEqual(bench.effective_floor(layout, self.key, self.META, 5)[2], "NO-FLOOR")
+        stale = {**layout, self.key: dict(self.META, floor=0.03, n=5, bios="1.L0")}
+        self.assertEqual(bench.effective_floor(stale, self.key, self.META, 5)[2], "RE-MEASURE-AA")
+
+    def test_effective_floor_is_the_larger_floor(self):
+        floors = {self.key: dict(self.META, floor=0.03, n=5), self.layout_key: self.entry(0.04, 0.01, 1)}
+        self.assertEqual(bench.effective_floor(floors, self.key, self.META, 5), (0.03, 0.04, 0.04))
+        floors[self.layout_key] = self.entry(0.02, 0.025, 1)  # the bias is stored, never added
+        self.assertEqual(bench.effective_floor(floors, self.key, self.META, 5), (0.03, 0.02, 0.03))
+
+    def test_compare_judges_against_the_effective_floor(self):
+        item, metric, build = "scene:churn:10", "frame_ms_p50", "editor"
+        name, params = bench.parse_workload(item)
+        meta = {"msvc_toolset": "v", "compiler_version": "v", "bios": "b", "microcode": "m", "os_build": "1.1"}
+        machine = {"compiler_version": "v", "bios": "b", "microcode": "m", "os_build": "1.1"}
+        key = bench.floor_key(name, "churn:10", metric, build, bench.COMPILER)
+        with tempfile.TemporaryDirectory() as tmp:
+            floors = Path(tmp) / "floors.json"
+            floors.write_text(bench.json.dumps({key: dict(machine, floor=0.01, n=5),
+                                                bench.LAYOUT + key: dict(machine, floor=0.2, bias=0.01, n=5)}))
+            args = type("Args", (), {"floors": str(floors), "target": item})()
+            items = [(item, (item, name, params, bench.item_def(item, name, params, item)))]
+            values = {(item, m, build, label): {r: 10.0 * (0.9 if label == "candidate" else 1.0) for r in range(1, 6)}
+                      for m in ("frame_ms_p50", "peak_ws_mb") for label in ("previous", "candidate", "control")}
+            rows = bench.summarize_compare(args, items, [build], values, {item: 5}, meta)
+        # -10% is beyond the A/A floor but within the layout floor (the larger one): not accepted.
+        self.assertEqual(rows[0]["verdict"], "WITHIN-NOISE")
+        self.assertEqual((rows[0]["aa_floor"], rows[0]["layout_floor"]), (0.01, 0.2))
+        self.assertEqual(rows[1]["verdict"], "NO-FLOOR")
 
 
 class BudgetPlan(unittest.TestCase):
@@ -343,6 +418,12 @@ class MicroEngine(unittest.TestCase):
 
     def test_runs_the_skipped_cases_of_the_tests_build(self):
         self.assertIn("--no-skip", bench.WORKLOADS["micro_engine"]["command"]("x.exe", [], {}))
+        self.assertIn("--test-case=*Bench*", bench.WORKLOADS["micro_engine"]["command"]("x.exe", [], {}))
+
+    def test_a_name_runs_only_its_cases(self):
+        name, params = bench.parse_workload("micro_engine:dict_sname")
+        self.assertEqual(bench.WORKLOADS[name]["command"]("x.exe", params, {}),
+                         ["x.exe", "--test", "--test-case=*Bench*dict_sname*", "--no-skip"])
         self.assertTrue(bench.is_tests("micro_engine"))
         self.assertFalse(bench.is_tests("scene"))
 
@@ -549,9 +630,11 @@ class LinuxPerf(unittest.TestCase):
         items = [("micro/x", ("micro", "micro", [], d)), ("micro/y", ("micro", "micro", [], {**d, "case": "y"}))]
         with tempfile.TemporaryDirectory() as tmp:
             floors = Path(tmp) / "floors.json"
-            floors.write_text(bench.json.dumps({bench.floor_key("micro", c, "ns_per_op", bench.MICRO_BUILD, bench.COMPILER): {
-                "floor": 0.01, "n": 5, "compiler_version": "v", "bios": "b", "microcode": "m", "os_build": "1.1"}
-                for c in ("x", "y")}))
+            floors.write_text(bench.json.dumps({
+                prefix + bench.floor_key("micro", c, "ns_per_op", bench.MICRO_BUILD, bench.COMPILER): {
+                    "floor": 0.01, "bias": 0.0, "n": 5, "compiler_version": "v", "bios": "b", "microcode": "m",
+                    "os_build": "1.1"}
+                for c in ("x", "y") for prefix in ("", bench.LAYOUT)}))
             args = type("Args", (), {"floors": str(floors), "target": "micro/x"})()
             values = {(item, "ns_per_op", bench.MICRO_BUILD, label): {r: 10.0 * (0.5 if label == "candidate" else 1.0)
                                                                      for r in range(1, 6)}
@@ -569,8 +652,9 @@ class LinuxPerf(unittest.TestCase):
         meta = {"msvc_toolset": "v", "compiler_version": "v", "bios": "b", "microcode": "m", "os_build": "1.1"}
         with tempfile.TemporaryDirectory() as tmp:
             floors = Path(tmp) / "floors.json"
-            floors.write_text(bench.json.dumps({bench.floor_key(name, "churn:10", metric, build, bench.COMPILER): {
-                "floor": 0.01, "n": 5, "compiler_version": "v", "bios": "b", "microcode": "m", "os_build": "1.1"}}))
+            floors.write_text(bench.json.dumps({prefix + bench.floor_key(name, "churn:10", metric, build, bench.COMPILER): {
+                "floor": 0.01, "bias": 0.0, "n": 5, "compiler_version": "v", "bios": "b", "microcode": "m",
+                "os_build": "1.1"} for prefix in ("", bench.LAYOUT)}))
             args = type("Args", (), {"floors": str(floors), "target": item})()
             items = [(item, (item, name, params, bench.item_def(item, name, params, item)))]
             values = {(item, m, build, label): {r: base * (0.9 if label == "candidate" else 1.0) for r in range(1, 6)}
@@ -618,6 +702,7 @@ class SeriesVerdict(unittest.TestCase):
 
     def series(self, summary, counts=None):
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
         (tmp / "summary.csv").write_text(self.HEADER + "".join(f"{r}\n" for r in summary), encoding="utf-8")
         if counts is not None:
             (tmp / "counts.csv").write_text("workload,metric,build,verdict\n" + "".join(f"{r}\n" for r in counts),
@@ -639,7 +724,7 @@ class SeriesVerdict(unittest.TestCase):
         self.assertTrue(lines[0].startswith("FAIL ") and "scene:instance:10000 peak_ws_mb editor" in lines[0])
 
     def test_target_not_accepted_fails_naming_it(self):
-        for token in ("WITHIN-NOISE", "REJECT", "NO-FLOOR", "INCOMPLETE"):
+        for token in ("WITHIN-NOISE", "REJECT"):
             tmp = self.series([f"script:script,frame_ms_p50,template_release,accept,{token}"])
             code, lines = bench.series_verdict(tmp, "script:script@template_release")
             self.assertEqual(code, 1, token)
@@ -658,12 +743,90 @@ class SeriesVerdict(unittest.TestCase):
         self.assertEqual(bench.series_verdict(tmp, "micro/hashmap_i64_insert_4096@standalone")[0], 1)
 
     def test_no_summary_is_exit_two(self):
-        self.assertEqual(bench.series_verdict(Path(tempfile.mkdtemp()), "script:script@template_release")[0], 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(bench.series_verdict(Path(tmp), "script:script@template_release")[0], 2)
+
+    def test_outcome_order_and_exit_codes(self):
+        rows = "script:script@template_release"
+        other = "scene:instance:10000,peak_ws_mb,editor,regression,"
+        cases = [  # (summary rows, exit code, first word): WR-01
+            (["scene:instance:10000,frame_ms_p50,editor,accept,ACCEPT"], 1, "FAIL"),  # no listed accept-rule row
+            ([self.TARGET, other + "REGRESSION", other.replace("peak", "frame") + "NO-FLOOR"], 1, "FAIL"),
+            ([self.TARGET, other + "NO-FLOOR"], 3, "UNJUDGED"),
+            (["script:script,frame_ms_p50,template_release,accept,REJECT", other + "WITHIN-NOISE"], 1, "FAIL"),
+            ([self.TARGET, other + "WITHIN-NOISE"], 0, "PASS"),
+        ]
+        for summary, code, word in cases:
+            with self.subTest(summary=summary):
+                found, lines = bench.series_verdict(self.series(summary), rows)
+                self.assertEqual((found, lines[0].split()[0]), (code, word))
+
+    def test_every_unjudged_token_blocks_a_pass(self):
+        for token in bench.UNJUDGED:
+            with self.subTest(token=token):
+                tmp = self.series([self.TARGET, f"scene:instance:10000,peak_ws_mb,editor,regression,{token}"])
+                code, lines = bench.series_verdict(tmp, "script:script@template_release")
+                self.assertEqual(code, 3)
+                self.assertEqual(lines[0], f"UNJUDGED {tmp}: 1 rows have no usable floor ({token})")
+                self.assertIn(f"UNJUDGED scene:instance:10000 peak_ws_mb editor: {token}", lines)
+
+    def test_rows_without_at_are_refused(self):
+        self.assertEqual(bench.parse_rows(" script:script@template_release , micro/x@standalone"),
+                         {("script:script", "template_release"), ("micro/x", "standalone")})
+        with self.assertRaisesRegex(ValueError, "script:script"):
+            bench.parse_rows("script:script")
+
+    def test_parses_on_python_3_10(self):
+        ast.parse((HERE / "bench.py").read_text(encoding="utf-8"), feature_version=(3, 10))  # CR-01
 
     def test_base_variant_ignores_macro_order(self):
         self.assertEqual(bench.base_variant("A=1 B=1"), bench.base_variant("B=1 A=1"))
         self.assertNotEqual(bench.base_variant("A=1 B=1"), bench.base_variant("A=1"))
         self.assertRegex(bench.base_variant("A=1"), r"^b[0-9a-f]{6}$")
+
+
+class EditorCache(unittest.TestCase):
+    """Each binary's editor processes get their own cache directory; a rebuilt doc cache fails the sample."""
+
+    def test_editor_processes_get_a_cache_per_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            envs = {label: bench.process_env("editor_startup", {"out": Path(tmp), "label": label})
+                    for label in ("previous", "control")}
+            for label, env in envs.items():
+                path = Path(env[bench.osb.CACHE_ENV])
+                self.assertTrue(path.is_absolute() and path.is_dir())
+                self.assertEqual(path, Path(tmp).resolve() / "editor_cache" / label)
+            self.assertEqual(envs["control"]["PATH"], bench.os.environ["PATH"])  # the rest is inherited
+        self.assertIsNone(bench.process_env("scene", {"out": Path("x"), "label": "control"}))
+
+    def test_doc_cache_regeneration_fails_the_sample(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = {"out": Path(tmp), "label": "control", "round": "r1"}
+            path = bench._editor_json(ctx)
+            path.parent.mkdir(parents=True)
+            marks = {"[Startup] Main::Start": 1.5, "[Editor] First Scan": 0.25}
+            path.write_text(bench.json.dumps(marks), encoding="utf-8")
+            self.assertEqual(bench.editor_fields(ctx), ({"main_start_ms": 1500.0, "first_scan_ms": 250.0}, None))
+            path.write_text(bench.json.dumps({**marks, bench.DOC_RUN_2: 9.0}), encoding="utf-8")
+            self.assertEqual(bench.editor_fields(ctx), (None, "doc cache regenerated"))
+
+
+class MicroRefusals(unittest.TestCase):
+    def run_micro(self, *args):
+        return subprocess.run([sys.executable, str(HERE / "bench.py"), "micro", *args], capture_output=True,
+                              text=True)
+
+    def test_allocator_override_is_refused(self):
+        for option in ("--defines", "--base-defines"):
+            with self.subTest(option=option):
+                result = self.run_micro("--prev", "HEAD", option, "FORK_BACKEND_ALLOCATOR=3")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("measured by compare", result.stderr)
+
+    def test_layout_needs_aa(self):
+        result = self.run_micro("--prev", "HEAD", "--layout", "1")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--layout", result.stderr)
 
 
 if __name__ == "__main__":
