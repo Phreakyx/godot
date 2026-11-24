@@ -136,11 +136,96 @@ that moves shows the run measured code layout, not the change.
 
 The verdict tokens: `ACCEPT`, `REJECT`, `WITHIN-NOISE`, `REGRESSION`,
 `INCOMPLETE`, `NO-FLOOR` (no A/A floor stored), `RE-MEASURE-AA` (the floor
-is from another machine state or n).
+is from another machine state or n), `NO-LAYOUT-FLOOR` (an A/A floor but
+no layout floor, see below). The last four leave a row unjudged.
 
 `bench.py verdict` is the mechanical reading of a finished series with these
-rules and changes none of them: PASS when a listed target row reads `ACCEPT`
-and no row reads `REGRESSION`, FAIL otherwise.
+rules and changes none of them, in this order: FAIL (exit 1) when no listed
+target row has the accept rule or any row reads `REGRESSION`; then
+`UNJUDGED <series>: <k> rows have no usable floor (<tokens>)` (exit 3) when
+any row reads an unjudged token; then FAIL when no listed target reads
+`ACCEPT`; else PASS (exit 0). Exit 2: the series has no `summary.csv`. A
+series never passes with an unjudged row.
+
+## Layout-noise floor (BENCH-12, Phase 3.1)
+
+Written before any layout floor is stored in `devtools/bench/floors.json`
+and before any candidate of Phase 3.1 is measured.
+
+- **Why.** Phase 3 judged candidates against the A/A floor alone: two
+  builds of the same source with the same code layout. A candidate also
+  moves the code of everything linked after it, and that move alone shifted
+  rows by more than their A/A floors (the `previous` build was beyond the
+  A/A floor on 131 to 163 of 910 rows in the four Phase 3 series). The
+  layout floor measures that move with builds that change layout and
+  nothing else.
+- **Twin.** A layout twin K is the control's exact source plus
+  `FORK_LAYOUT_PAD=K` (engine; `core/os/memory.cpp`) or
+  `FORK_LAYOUT_PAD_MICRO=K` (micro harness; `containers_bench.cpp`): a
+  never-called function of exactly 16*K bytes placed first in the code
+  (MSVC: section `.text$fork`, which the linker sorts before `.text$mn`), so
+  everything after it moves by 16, 32 or 48 bytes, a different 64-byte
+  phase per twin. Its own variant (`bench.layout<K>`), objects and binary.
+  MSVC: 3 twins (K 1, 2, 3). Linux: 2 twins per compiler (K 1, 2).
+- **Map check, a gate.** Before a twin is measured, its `template_release`
+  pair is relinked with `/MAP` (Linux: `nm -n`) and five hot functions
+  (`realloc_static@Memory`, `call@GDScriptFunction`,
+  `_propagate_enter_tree@Node`, `_insert_element@?$HashMap@VStringName`,
+  `_ref@?$CowData@_U`) must sit 16*K mod 64 bytes later than in the
+  control, with the pad in the twin map only (`MAPCHECK PASS`, at least 4
+  of 5 moved). A twin that fails is not measured.
+- **Stored statistics.** `aa --layout K --write-floors` (engine) and
+  `micro --aa --layout K --write-floors` (micro) run the A/A procedure with
+  twin K as the second binary, at the comparison's n, and store per row the
+  floor (largest |paired difference|, the A/A statistic) and the bias
+  (|median paired difference|) under the key `layout|<A/A key>`, with the
+  twin in `variants`. A later twin with the same n and machine state is
+  merged by max of floor and of bias; another n or machine state replaces
+  the entry. A layout run never writes an A/A key. The COUNTS line must
+  read identical between control and twin: the pad changes no allocation.
+- **Effective floor (rule A).** Every compare and micro row is judged
+  against `max(A/A floor, layout floor)`, the layout floor being the max
+  over the twins. The bias is stored for the record and never judged.
+  `summary.csv` carries `aa_floor`, `layout_floor` and `floor` (the
+  effective one); the accept, regression and skip rules above read
+  `floor`.
+- **NO-LAYOUT-FLOOR.** A row with an A/A floor but no layout floor (or a
+  layout floor of another n or machine state) reads `NO-LAYOUT-FLOOR`,
+  unjudged; an A/A token (`NO-FLOOR`, `RE-MEASURE-AA`) wins over it.
+- **Layout sentinel.** The micro sentinel counts the control rows beyond
+  their effective floor. Amendment B of Phase 3 is kept: with k above 0 the
+  series is repeated once; if the repeat also reads k above 0, the micro
+  tier is "no evidence" for that candidate on that compiler.
+- **Editor cache.** Every `editor_startup` process gets its own cache
+  directory per binary (`LOCALAPPDATA` on Windows, `XDG_CACHE_HOME` on
+  Linux, `<series>/editor_cache/<label>`), warmed by the cold round. A
+  measured sample whose benchmark JSON holds
+  `[EditorHelp] Generate Documentation (Run 2)` fails as
+  `doc cache regenerated`.
+- **Why the editor_startup peak read two levels.** The editor doc cache
+  (`editor_doc_cache-4.8.res`) is named by the Godot version only and holds
+  one binary's hash (version, API hashes, doc data). With one shared cache
+  directory, a binary whose hash differs from the last writer's regenerated
+  the documentation, and that run read 728-755 MB `peak_ws_mb` and
+  1740-1836 ms `wall_ms` instead of 683-694 MB and about 1645 ms. The
+  candidate and the control share a hash (same commit), the previous build
+  has another, so whichever binary ran right after the other hash
+  regenerated: the previous build in rounds 1, 2 and 4, the candidate in
+  rounds 1, 3 and 5, the control (never right after the previous build in
+  the alternating order) never. The A/A floors were measured in the cache-valid state, so
+  no MSVC floor changes. Phase 3's `editor_startup` `peak_ws_mb`
+  REGRESSION rows that read two levels were this artifact.
+- **PREV.** The previous side of every Phase 3.1 series is
+  `02ed552e6702ec34d4375ae5b0a256baa7a08852` (Phase 3's final commit).
+- **Limits.**
+  - Phase 3 decisions are not re-judged with the new floor; Phase 3
+    series directories are read, never rewritten.
+  - The floors are default-build floors. A series with a non-empty
+    `--base-defines` is not used for a decision until its base has its own
+    A/A and layout floors (03-REVIEW WR-03).
+  - `previous` is never used as a layout floor: it is another commit with
+    real code differences. It only checks the floor (how many of its
+    differences the effective floor covers).
 
 # Machine
 

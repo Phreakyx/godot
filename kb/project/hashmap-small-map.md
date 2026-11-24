@@ -284,3 +284,52 @@ so an MSVC rejection is final.
 **Rejected**, tier: FAIL (engine) at threshold 8: scene:script ACCEPT, 68 REGRESSION rows; micro no evidence (layout sentinel).
 
 Rejected on MSVC (Phase 3); code kept, off by default, revised in Phase 3.1 (ALLOC-03, HASH-08, HASH-09).
+
+# Phase 3.1: where the threshold cost goes (plan)
+
+HASH-09 asks for a small map without the threshold-crossing cost. Code
+reading does not explain the Phase 3 numbers: at threshold 8 the insert of
+16 does the same allocations and the same 16 hashes as upstream (capacity
+23 already fits 16; the index is built once, at insert 9). The extra work
+is the list scan, 0 + 1 + ... + 8 = 36 `StringLikeVariantComparator`
+compares per Dictionary, each a non-inline `Variant::hash_compare`. Yet
+`dict_i64_insert_16` and `dict_variant_insert_16` read +144% and +133% on
+template_release and only +10% on editor, with the same code. So the cost
+is located before any design is chosen
+([fix before locating the cost](/mistakes/fix-before-locating-the-cost.md)).
+
+- **Two profiles** (template_release tests builds, `bench.py profile`, the
+  same pinned sampler):
+
+  ```
+  python devtools/bench/bench.py profile --workload micro_engine:dict_i64 --build template_release \
+      --out devtools/out/bench/profile/p31-control
+  python devtools/bench/bench.py profile --workload micro_engine:dict_i64 --build template_release \
+      --variant small8 --out devtools/out/bench/profile/p31-small8
+  ```
+
+  `small8` is `FORK_BACKEND_HASHMAP_SMALL=8`, the Phase 3 threshold.
+- **Functions read** (samples, control against small8): `_small_find`,
+  `_small_build_index`, `_small_append`,
+  `StringLikeVariantComparator::compare`, `Variant::hash_compare`, the
+  HashMap insert and lookup functions (`insert`, `_insert_element`,
+  `_lookup_pos`, `_resize_and_rehash`), `Memory::alloc_static` and
+  `free_static`.
+- **Layout reading:** the effective floors (A/A and layout,
+  [benchmark protocol](/tooling/benchmark-protocol.md)) of the
+  `micro_engine` `dict_*_insert_16` rows, both builds, against the Phase 3
+  small8 median differences.
+- **Readings, decided in this order:**
+  - **LAYOUT:** the Phase 3 template_release `dict_i64_insert_16` and
+    `dict_variant_insert_16` differences are within their new effective
+    floors: Phase 3's data then does not show a threshold cost beyond
+    layout.
+  - **SCAN:** most of small8's extra samples are in `_small_find` and the
+    comparator (`compare`, `hash_compare`). Design direction: no small path
+    for Variant keys (Dictionary out), or a lower threshold.
+  - **REBUILD:** most of the extra samples are in `_small_build_index`, the
+    index inserts and the allocator. Design direction: build the index in
+    one step at the threshold, or at its final capacity.
+  - **OTHER:** neither holds; the profile names where the samples went.
+- **The user chooses one design** from the reading (03.1-04); this step
+  builds none.

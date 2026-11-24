@@ -109,3 +109,53 @@ so an MSVC rejection is final.
 **Rejected**, tier: FAIL (engine) in ALLOC-02: ACCEPT on its target, 47 REGRESSION rows (hash lookups, gdbench, peak memory).
 
 Rejected on MSVC (Phase 3); code kept, off by default, revised in Phase 3.1 (ALLOC-03, HASH-08, HASH-09).
+
+# Phase 3.1: purge-delay sweep (rule stated before running)
+
+ALLOC-03 asks whether a shorter purge delay brings value 1's gdbench peak
+back to the control's without losing its time gain. The sweep tests that
+premise before value 2 is built: freed memory that mimalloc holds for its
+purge delay is only the likely cause; fragmentation or realloc growth
+would raise the peak too, and no delay fixes those.
+
+- **Binary:** the value-1 build `bench.alloc` (`FORK_BACKEND_ALLOCATOR=1`),
+  rebuilt from the Phase 3.1 tree; no new code.
+- **Settings** (mimalloc 3.7.0 `src/util/options.c`: `purge_delay` 1000 ms,
+  `arena_purge_mult` 4; the arena delay is their product, 0 purges at once):
+
+  | Setting | Environment | Arena purge delay |
+  | --- | --- | --- |
+  | S0 | none (default) | 4000 ms |
+  | S1 | `MIMALLOC_PURGE_DELAY=100` | 400 ms |
+  | S2 | `MIMALLOC_PURGE_DELAY=10` | 40 ms |
+  | S3 | `MIMALLOC_PURGE_DELAY=0` | 0 (immediate) |
+  | S4 | `MIMALLOC_ARENA_PURGE_MULT=1` | 1000 ms |
+
+- **Command per setting** (S0 adds `editor_startup` to `--workloads`):
+
+  ```
+  python devtools/bench/bench.py compare --skip-build --name alloc --defines "FORK_BACKEND_ALLOCATOR=1" \
+      --prev 02ed552e67 --target script:script --workloads gdbench,script:script \
+      --out devtools/out/bench/p31-sweep-S<i>
+  ```
+
+  The variable is set inline on that one command (`VAR=value python ...`),
+  never exported, so no other series runs with it. The control and the
+  previous build link no mimalloc and ignore it.
+- **Proof the setting reaches the process:** before S1 to S4, the alloc
+  `template_release` console binary runs once with `MIMALLOC_VERBOSE=1` and
+  the setting inline, and must print the option at its value. mimalloc
+  ignores `MIMALLOC_*` in an elevated process; if the value does not print,
+  the sweep stops.
+- **Rule, frozen now.** A setting qualifies when both gdbench `peak_ws_mb`
+  rows (editor, template_release) read neither `REGRESSION` nor an unjudged
+  token, and `script:script` `frame_ms_p50` template_release reads
+  `ACCEPT`, all against the effective floor (A/A and layout,
+  [benchmark protocol](/tooling/benchmark-protocol.md)). **CHOSEN** is the
+  qualifying setting with the largest arena delay (order S4, S1, S2, S3);
+  it becomes value 2 (value 1 plus that setting, compiled in with
+  `mi_option_set`). If none qualifies: **NONE**, ALLOC-03 is rejected with
+  the sweep numbers and no value 2 is built. S0 is the reference (the
+  Phase 3 failure) and cannot be chosen.
+- **A diagnostic, not a verdict:** value 2 is measured in its own series
+  with its own frozen rules (03.1-05).
