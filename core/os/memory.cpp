@@ -48,6 +48,44 @@
 #include "thirdparty/mimalloc/include/mimalloc.h"
 #endif
 
+// Fork: bench-only layout twin (kb/tooling/benchmark-protocol.md). FORK_LAYOUT_PAD=K (1 to 3), set only
+// by bench.py's layout twins through -Defines, links a function of 16*K bytes that is never called, so the
+// code linked after it moves by 16*K bytes mod 64. Shipped, control and candidate builds never define it.
+#ifndef FORK_LAYOUT_PAD
+#define FORK_LAYOUT_PAD 0
+#endif
+#if FORK_LAYOUT_PAD < 0 || FORK_LAYOUT_PAD > 3
+#error "FORK_LAYOUT_PAD must be 0, 1, 2 or 3."
+#endif
+#if FORK_LAYOUT_PAD
+#ifdef _MSC_VER
+#include <intrin.h>
+#pragma comment(linker, "/include:fork_layout_pad")
+#define FORK_LAYOUT_NOP4 __nop(), __nop(), __nop(), __nop()
+#define FORK_LAYOUT_NOP16 FORK_LAYOUT_NOP4, FORK_LAYOUT_NOP4, FORK_LAYOUT_NOP4, FORK_LAYOUT_NOP4
+// The linker sorts .text$<x> sections by <x>: .text$fork goes before .text$mn, which holds all other code,
+// whatever the object order (in a normal section this static library member links late and moves nothing).
+#pragma code_seg(".text$fork")
+extern "C" void fork_layout_pad() {
+	// 16*K bytes: the 2-byte nop x64 MSVC puts first (hot-patch rule), 16*K-3 one-byte nops, the return.
+#if FORK_LAYOUT_PAD >= 2
+	FORK_LAYOUT_NOP16;
+#endif
+#if FORK_LAYOUT_PAD >= 3
+	FORK_LAYOUT_NOP16;
+#endif
+	FORK_LAYOUT_NOP4, FORK_LAYOUT_NOP4, FORK_LAYOUT_NOP4, __nop();
+}
+#pragma code_seg()
+#else
+#define FORK_LAYOUT_STR2(m_x) #m_x
+#define FORK_LAYOUT_STR(m_x) FORK_LAYOUT_STR2(m_x)
+extern "C" __attribute__((used, naked)) void fork_layout_pad() {
+	__asm__(".skip 16*" FORK_LAYOUT_STR(FORK_LAYOUT_PAD) "-1, 0x90\n\tret");
+}
+#endif
+#endif
+
 // Fork: the underlying allocator, selected by FORK_BACKEND_ALLOCATOR (fork_backends.h).
 // 0 is upstream's C runtime calls. Prepad, accounting, counters and profiling stay above.
 static _FORCE_INLINE_ void *_fork_sys_malloc(size_t p_bytes) {
