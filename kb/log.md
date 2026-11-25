@@ -1,5 +1,24 @@
 # Update log
 
+## 2026-11-25 (MSVC layout floors, Phase 3.1)
+
+* **Updated**: [noise floors](/project/benchmark-noise-floors.md): new
+  section "Layout floors (MSVC)": three layout twins (map deltas 16, 32
+  and 48 mod 64, 5 of 5 hot functions moved), engine and micro layout
+  floors with bias and effective floor per row (1975 `layout|...|msvc`
+  keys in `floors.json`, variants [1, 2, 3]; no A/A floor changed), the
+  conditions and the repeated clock-flagged runs, and the validation over
+  the four Phase 3 series (505 of 576 rows beyond the A/A floor are within
+  the effective floor).
+* **Added**: [flagged floor merges](/mistakes/flagged-floor-merge-cannot-be-undone.md):
+  copy `floors.json` before every `--write-floors` run; the clock flag
+  compares rounds with different workload mixes.
+* **Added**: [Git Bash link flags](/mistakes/git-bash-mangles-link-flags.md):
+  `MSYS_NO_PATHCONV=1` for `-LinkFlags "/MAP"`.
+* **Updated**: [transient MSVC compiler errors](/mistakes/transient-msvc-internal-compiler-errors.md):
+  a C1001 and a `cl.exe` 0xC000001D in the layout twin build, both gone on
+  the rerun.
+
 ## 2026-11-24 (layout-noise floor in the protocol, Phase 3.1)
 
 * **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): new

@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: A/A noise floors on the i9-14900K (MSVC, GCC, Clang)
-description: The largest paired difference between two same-source builds for every suite workload, metric and build type, and for every micro case, on MSVC, GCC and Clang; frame floors 1-15% (cheap Linux frames up to 53% from one round), level 0.3-8%, gdbench cases median 2-4%, micro cases median 5-7%; perf counters next to the Linux medians; Linux peak memory of the small workloads still to measure.
+description: The largest paired difference between two same-source builds for every suite workload, metric and build type, and for every micro case, on MSVC, GCC and Clang; frame floors 1-15% (cheap Linux frames up to 53% from one round), level 0.3-8%, gdbench cases median 2-4%, micro cases median 5-7%; perf counters next to the Linux medians; Linux peak memory of the small workloads still to measure. MSVC layout floors (Phase 3.1, three twins): frame rows up to 18.8%, one-sided offsets of 5-10% where A/A was 1-2%, case medians about doubled.
 tags: [benchmark, noise-floor, msvc, gcc, clang, linux, i9-14900K, phase-2]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T03:00:00Z }
@@ -19,8 +19,9 @@ sources:
 The floor of a metric is the largest |paired difference| of n alternating
 rounds between the bench control and its A/A twin, two builds of the same
 source with their own objects (D-04, [protocol](/tooling/benchmark-protocol.md)).
-`compare` reads them from `devtools/bench/floors.json` (5859 entries keyed
-`workload|case|metric|build|compiler`: 1975 MSVC, 1942 each GCC and Clang) and refuses a stored floor whose
+`compare` reads them from `devtools/bench/floors.json` (7834 entries: 5859 A/A floors keyed
+`workload|case|metric|build|compiler`, 1975 MSVC, 1942 each GCC and Clang, and
+1975 MSVC layout floors keyed `layout|...|msvc`, see "Layout floors (MSVC)") and refuses a stored floor whose
 compiler, BIOS, microcode, OS build or n differ from the run
 (`RE-MEASURE-AA`).
 
@@ -299,6 +300,152 @@ layout between separately built binaries rather than random noise. So one
 moved control row is not yet evidence of a layout run: until the false
 alarm rate is measured over more same-source runs, read a sentinel with a
 few moved rows as "same-source level" and look at which rows moved.
+
+# Layout floors (MSVC)
+
+Phase 3.1 (BENCH-12): the code-layout noise of every suite row and micro
+case, measured with three layout twins under the rule in the
+[protocol](/tooling/benchmark-protocol.md) ("Layout-noise floor"). Each
+twin is the control source plus `FORK_LAYOUT_PAD=K` (engine) or
+`FORK_LAYOUT_PAD_MICRO=K` (micro), a never-called 16*K-byte pad linked
+first in `.text`. A twin's layout floor is its A/A floor against the
+control; `floors.json` keeps the max over the three twins as
+`layout|<workload>|<case>|<metric>|<build>|msvc` with `floor`, `bias` and
+`variants: [1, 2, 3]` (1975 keys: 910 engine rows, 1065 micro cases). The
+A/A floors above are unchanged. `compare` and `micro` judge every row
+against the effective floor, max(A/A floor, layout floor).
+
+**Twins and map checks** (template_release `/MAP` of the twin against the
+control: `Memory::realloc_static`, `GDScriptFunction::call`,
+`Node::_propagate_enter_tree`, `HashMap<StringName, ...>::_insert_element`,
+`CowData<char32_t>::_ref`; the pad only in the twin, at 0x1400126a0):
+
+| Twin | Define | Moved | Delta mod 64 |
+| --- | --- | --- | --- |
+| K=1 | `FORK_LAYOUT_PAD=1` | 5 of 5 | 16 |
+| K=2 | `FORK_LAYOUT_PAD=2` | 5 of 5 | 32 |
+| K=3 | `FORK_LAYOUT_PAD=3` | 5 of 5 | 48 |
+
+**Conditions.** Source `62b4bad7c0` (the protocol commit), MSVC toolset
+14.51.36231, Visual Studio 18.11.0, BIOS 1.K0, microcode 0x12b, OS build
+26100.9711, the power plan and parking of the A/A floors above, Game
+Mode on, PC idle, default `--max-load 10`. Engine A/A n = 11 (5 for
+gdbench, level, editor_startup), micro n = 11, all on 2026-11-25:
+
+| Series | Load at start | Effective clocks | Clock-flagged rounds |
+| --- | --- | --- | --- |
+| engine K=1 | 6.6% | 3963-4338 MHz | 9, 10 |
+| engine K=2 | 4.4% | 3990-4405 MHz | 0 (cold), 1 |
+| engine K=3 | 3.5% | 3695-4160 MHz | 0 (cold) |
+| micro K=1 | 4.6% | 3599-4007 MHz | 7, 8 |
+| micro K=2 | 3.7% | 3816-4654 MHz | 10 |
+| micro K=3 | 2.1% | 3058-3523 MHz | 0 (cold), 1, 2 |
+
+Two engine runs were repeated under the rule "more than a fifth of the
+rounds clock-flagged": K=2 twice (7 of 11 rounds, then 5 of 12: Windows
+idle maintenance ran `defragsvc` right after it) and K=3 once (8 of 12).
+Each flagged run's `--write-floors` merge was undone from a copy of
+`floors.json` taken before it
+([flagged floor merges](/mistakes/flagged-floor-merge-cannot-be-undone.md)).
+Allocation counts were identical between control and every twin; only
+the level's `load_allocs` and `fly_allocs` read COUNT-NONDETERMINISTIC, as
+in the A/A run.
+
+**Engine rows** (A/A floor, layout floor, layout bias, effective floor):
+
+| Workload | Metric | Build | A/A | Layout | Bias | Effective |
+| --- | --- | --- | --- | --- | --- | --- |
+| `scene:instance:10000` | `frame_ms_p50` | editor | 3.04% | 3.40% | 2.38% | 3.40% |
+| `scene:instance:10000` | `frame_ms_p50` | template_release | 10.80% | 12.07% | 2.98% | 12.07% |
+| `scene:instance:10000` | `peak_ws_mb` | editor | 0.51% | 0.72% | 0.17% | 0.72% |
+| `scene:instance:10000` | `peak_ws_mb` | template_release | 0.99% | 0.92% | 0.17% | 0.99% |
+| `scene:churn:10000` | `frame_ms_p50` | editor | 6.75% | 7.60% | 0.80% | 7.60% |
+| `scene:churn:10000` | `frame_ms_p50` | template_release | 9.90% | 6.42% | 1.92% | 9.90% |
+| `scene:churn:10000` | `peak_ws_mb` | editor | 0.55% | 0.63% | 0.15% | 0.63% |
+| `scene:churn:10000` | `peak_ws_mb` | template_release | 0.40% | 0.54% | 0.10% | 0.54% |
+| `scene:reparent:10000` | `frame_ms_p50` | editor | 3.13% | 6.06% | 3.03% | 6.06% |
+| `scene:reparent:10000` | `frame_ms_p50` | template_release | 8.93% | 11.11% | 5.56% | 11.11% |
+| `scene:reparent:10000` | `peak_ws_mb` | editor | 0.44% | 0.60% | 0.19% | 0.60% |
+| `scene:reparent:10000` | `peak_ws_mb` | template_release | 0.41% | 0.65% | 0.11% | 0.65% |
+| `scene:script:10000` | `frame_ms_p50` | editor | 1.16% | 6.96% | 2.49% | 6.96% |
+| `scene:script:10000` | `frame_ms_p50` | template_release | 1.79% | 10.53% | 8.54% | 10.53% |
+| `scene:script:10000` | `peak_ws_mb` | editor | 0.43% | 0.52% | 0.09% | 0.52% |
+| `scene:script:10000` | `peak_ws_mb` | template_release | 0.62% | 0.67% | 0.08% | 0.67% |
+| `script:nodes` | `frame_ms_p50` | editor | 5.38% | 3.50% | 0.25% | 5.38% |
+| `script:nodes` | `frame_ms_p50` | template_release | 5.12% | 6.24% | 1.91% | 6.24% |
+| `script:nodes` | `peak_ws_mb` | editor | 0.44% | 0.62% | 0.12% | 0.62% |
+| `script:nodes` | `peak_ws_mb` | template_release | 0.71% | 0.56% | 0.15% | 0.71% |
+| `script:script` | `frame_ms_p50` | editor | 1.04% | 5.69% | 1.64% | 5.69% |
+| `script:script` | `frame_ms_p50` | template_release | 6.94% | 5.55% | 0.89% | 6.94% |
+| `script:script` | `peak_ws_mb` | editor | 0.48% | 0.70% | 0.10% | 0.70% |
+| `script:script` | `peak_ws_mb` | template_release | 0.56% | 0.91% | 0.20% | 0.91% |
+| `script:instance` | `frame_ms_p50` | editor | 7.16% | 8.30% | 0.16% | 8.30% |
+| `script:instance` | `frame_ms_p50` | template_release | 14.82% | 18.79% | 11.14% | 18.79% |
+| `script:instance` | `peak_ws_mb` | editor | 1.23% | 1.23% | 0.19% | 1.23% |
+| `script:instance` | `peak_ws_mb` | template_release | 1.04% | 1.33% | 0.38% | 1.33% |
+| `gdbench` | `peak_ws_mb` | editor | 0.17% | 1.25% | 0.05% | 1.25% |
+| `gdbench` | `peak_ws_mb` | template_release | 0.10% | 0.29% | 0.02% | 0.29% |
+| `editor_startup` | `wall_ms` | editor | 6.41% | 6.59% | 0.29% | 6.59% |
+| `editor_startup` | `peak_ws_mb` | editor | 1.06% | 0.71% | 0.49% | 1.06% |
+| `level` | `main_ms_p50` | editor | 5.60% | 6.87% | 6.51% | 6.87% |
+| `level` | `main_ms_p50` | template_release | 0.30% | 10.49% | 7.06% | 10.49% |
+| `level` | `render_cpu_ms_p50` | editor | 7.99% | 2.15% | 0.96% | 7.99% |
+| `level` | `render_cpu_ms_p50` | template_release | 1.86% | 2.52% | 1.01% | 2.52% |
+| `level` | `instance_ms` | editor | 5.14% | 4.73% | 1.92% | 5.14% |
+| `level` | `instance_ms` | template_release | 2.08% | 3.02% | 1.82% | 3.02% |
+| `level` | `load_ms` | editor | 0.89% | 1.13% | 0.51% | 1.13% |
+| `level` | `load_ms` | template_release | 1.35% | 1.76% | 0.48% | 1.76% |
+| `level` | `peak_ws_mb` | editor | 0.32% | 0.51% | 0.23% | 0.51% |
+| `level` | `peak_ws_mb` | template_release | 0.28% | 0.57% | 0.07% | 0.57% |
+| `micro_engine` | `peak_ws_mb` | editor | 0.20% | 0.20% | 0.05% | 0.20% |
+| `micro_engine` | `peak_ws_mb` | template_release | 0.26% | 0.19% | 0.05% | 0.26% |
+
+**Per-case rows** (medians over the cases; "above" counts cases whose
+layout floor exceeds their A/A floor):
+
+| Family | Build | Cases | A/A median | Layout median (max) | Bias median | Effective median | Above |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `gdbench` `time_ms` | editor | 135 | 3.76% | 7.77% (75.4%) | 2.49% | 8.08% | 119 |
+| `gdbench` `time_ms` | template_release | 135 | 3.08% | 6.93% (52.0%) | 3.47% | 7.50% | 115 |
+| `micro_engine` `ns_per_op` | editor | 298 | 7.45% | 11.99% (1129%) | 1.73% | 13.11% | 245 |
+| `micro_engine` `ns_per_op` | template_release | 298 | 6.69% | 13.51% (661%) | 1.59% | 13.95% | 257 |
+| micro `hashmap` (tiny maps included) | standalone | 146 | 7.38% | 9.04% (58.2%) | 1.07% | 11.34% | 85 |
+| micro `ahashmap` | standalone | 138 | 9.17% | 11.62% (79.9%) | 1.70% | 13.84% | 97 |
+| micro `hashset` (tiny sets included) | standalone | 146 | 8.98% | 13.16% (166.7%) | 1.74% | 15.45% | 98 |
+| micro `rbmap` | standalone | 132 | 6.81% | 9.44% (108.9%) | 1.59% | 10.05% | 88 |
+| micro `rbset` | standalone | 132 | 6.69% | 9.53% (118.6%) | 1.82% | 11.35% | 90 |
+| micro `list` | standalone | 27 | 7.77% | 6.83% (56.8%) | 0.61% | 8.16% | 13 |
+| micro `vector` | standalone | 40 | 6.72% | 9.86% (320.1%) | 0.66% | 10.07% | 27 |
+| micro `localvector` | standalone | 40 | 7.52% | 8.23% (219.5%) | 0.78% | 10.29% | 21 |
+| micro `string` | standalone | 2 | 5.75% | 7.05% (8.6%) | 0.75% | 7.05% | 2 |
+| micro `hash` | standalone | 6 | 6.36% | 5.66% (7.2%) | 0.31% | 6.78% | 3 |
+| micro third-party controls | standalone | 256 | 6.99% | 9.66% (96.9%) | 1.59% | 10.77% | 183 |
+
+What it shows:
+
+- **Layout is a one-sided offset where A/A was small.** `scene:script`
+  (1.2-1.8% A/A, 7.0-10.5% layout, bias up to 8.5%), `script:script`
+  editor (1.0% to 5.7%), the level's `main_ms_p50` template_release (0.3%
+  to 10.5%, bias 7.1%) and `script:instance` template_release (bias 11.1%)
+  move with the pad, as `script:script` template_release did between the
+  Phase 2 A/A builds (6.9%). Same-source builds that differ only in code
+  placement disagree by that much in every round.
+- **Memory barely moves**: every `peak_ws_mb` layout floor is below 1.4%;
+  gdbench editor goes from 0.17% to 1.25%.
+- **Per-case rows double**: gdbench case medians go from 3-4% to 7-8%,
+  micro_engine from 7% to 13-14%; most cases have a layout floor above
+  their A/A floor. Micro and gdbench cases stay informative, never
+  deciding (Pitfall 2).
+
+**Validation** (no new runs; `devtools/out/bench/p31-layout-validation.txt`):
+the four Phase 3 MSVC series (`hash-tkh`, `hash-small8`, `alloc02-alloc`,
+`alloc02-pool`, 910 rows each) have 576 rows whose previous-vs-control
+difference exceeded the A/A floor; 505 of them (88%) are within the new
+effective floor, and every row has a layout floor. Per series: 140 and
+119, 131 and 113, 142 and 129, 163 and 144. So most of Phase 3's
+"previous moved beyond noise" was layout; 71 rows remain beyond both
+floors, which the previous build's different source can explain. Not a
+gate: Phase 3 decisions are not re-judged.
 
 # Allocation counts in the A/A run
 
