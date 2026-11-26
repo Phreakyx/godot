@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: mimalloc under Memory:: (ALLOC-01 candidate)
-description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1.
+description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2.
 tags: [core, memory, allocator, mimalloc, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T00:00:00Z }
@@ -159,3 +159,54 @@ would raise the peak too, and no delay fixes those.
   Phase 3 failure) and cannot be chosen.
 - **A diagnostic, not a verdict:** value 2 is measured in its own series
   with its own frozen rules (03.1-05).
+
+# Phase 3.1: purge-delay sweep (results)
+
+Run 2026-11-26 on an idle PC under the rule above: `bench.alloc` from
+`62b4bad7c0`, PREV `02ed552e67`, effective floors (A/A and layout), each
+variable inline on its one command. `MIMALLOC_VERBOSE=1` printed
+`purge_delay` 100, 10 and 0 for S1 to S3 and `arena_purge_mult` 1 for S4.
+Candidate against the same-source control (n = 5 for gdbench, 11 for
+`script:script`):
+
+| Setting | Arena delay | gdbench peak editor | gdbench peak template_release | `script:script` template_release | Result |
+| --- | --- | --- | --- | --- | --- |
+| S0 default | 4000 ms | 581.5 MB, +71.62% REGRESSION | 497.1 MB, +55.46% REGRESSION | -23.50% ACCEPT | reference |
+| S1 `MIMALLOC_PURGE_DELAY=100` | 400 ms | +7.37% REGRESSION | +20.73% REGRESSION | -24.33% ACCEPT | fails |
+| S2 `MIMALLOC_PURGE_DELAY=10` | 40 ms | +6.95% REGRESSION | +6.26% REGRESSION | -23.54% ACCEPT | fails |
+| S3 `MIMALLOC_PURGE_DELAY=0` | 0 | 337.0 MB, -0.53% WITHIN-NOISE | 317.0 MB, -0.84% WITHIN-NOISE | -23.65% ACCEPT | qualifies |
+| S4 `MIMALLOC_ARENA_PURGE_MULT=1` | 1000 ms | +62.90% REGRESSION | +20.54% REGRESSION | -23.60% ACCEPT | fails |
+
+Floors: gdbench peak 1.25% (editor) and 0.29% (template_release),
+`script:script` template_release 6.94%. The control read 338.8 MB and
+319.7 MB.
+
+**CHOSEN: S3, `purge_delay=0`, `arena_purge_mult=4`** (immediate purge),
+the only qualifying setting. Value 2 is value 1 plus
+`mi_option_set(mi_option_purge_delay, 0)`, measured in its own series
+(03.1-05).
+
+What it shows:
+
+- **The premise holds.** Freed memory held for the purge delay is the
+  whole gdbench peak excess: with immediate purge the peak is at or below
+  the control's, and every non-zero delay leaves an excess. The excess
+  shrinks with the delay but not in proportion: 400 ms keeps +20.7% on
+  template_release, 40 ms still +6%. gdbench frees and reallocates within
+  milliseconds, so any delay keeps a working set's worth of pages.
+- **The time gain does not depend on the delay.** `script:script`
+  template_release is -23.5% to -24.3% at every setting, as in Phase 3
+  (-23.12%); editor -18.85% with S3.
+- **S1's editor peak moved between runs** (+23.04%, then +7.37%), the only
+  reading that changed by more than 0.2 points between a run and its
+  repeat; every token stayed the same.
+
+Every series was clock-flagged on more than a fifth of its rounds and was
+repeated once (flagged rounds of 12, first run then repeat: S0 5 and 5, S1
+12 and 9, S2 7 and 6, S3 8 and 9, S4 9 and 9). The flag is the workload-mix
+split recorded in
+[flagged floor merges](/mistakes/flagged-floor-merge-cannot-be-undone.md):
+rounds 0-5 run gdbench at about 3.4-3.7 GHz and rounds 6-11 only
+`script:script` at about 4.1-4.3 GHz, so one median over both groups flags
+one group or both. The repeat gave the same token on every row of the rule,
+so the result does not depend on the flag. The rows above are the repeats.

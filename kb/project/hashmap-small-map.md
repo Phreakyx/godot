@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Small-map HashMap without an index (HASH-07 candidate)
-description: HashMap behind FORK_BACKEND_HASHMAP_SMALL (default 0, every map with elements has its index; the value is the threshold, 1 to 16, first 8, alternative 4) - a map of at most threshold elements allocates no hash and element arrays and finds keys by walking its element list with the Comparator; the index is built from the list when an insert passes the threshold or reserve() asks for more, kept when erases take the map back below it, dropped by clear(). Nodes never move, so pointers and insertion order hold; sizeof(HashMap) unchanged. Built and pinned, alone and with every other Phase 3 candidate. MSVC (provisional): threshold 8, FAIL (engine), 68 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1.
+description: HashMap behind FORK_BACKEND_HASHMAP_SMALL (default 0, every map with elements has its index; the value is the threshold, 1 to 16, first 8, alternative 4) - a map of at most threshold elements allocates no hash and element arrays and finds keys by walking its element list with the Comparator; the index is built from the list when an insert passes the threshold or reserve() asks for more, kept when erases take the map back below it, dropped by clear(). Nodes never move, so pointers and insertion order hold; sizeof(HashMap) unchanged. Built and pinned, alone and with every other Phase 3 candidate. MSVC (provisional): threshold 8, FAIL (engine), 68 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 profile: reading OTHER, the insert_16 cost (+97% after the whole micro suite, +13% with the dict_i64 cases alone) follows the heap state, not the list scan or the index rebuild.
 tags: [core, containers, hashmap, small-map, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-22T00:00:00Z }
@@ -333,3 +333,65 @@ is located before any design is chosen
   - **OTHER:** neither holds; the profile names where the samples went.
 - **The user chooses one design** from the reading (03.1-04); this step
   builds none.
+
+# Phase 3.1: where the threshold cost goes (results)
+
+Run 2026-11-26 on an idle PC, `bench.small8` (template_release tests,
+`FORK_BACKEND_HASHMAP_SMALL=8`) and the control, both from `62b4bad7c0`.
+
+**The two planned profiles** (`micro_engine:dict_i64`, the `dict_i64_*`
+cases alone, 1 ms interval; busiest-thread samples, inclusive):
+
+| Function | Control | small8 |
+| --- | --- | --- |
+| all samples | 401 | 377 |
+| `_small_find` | 0 | 0 |
+| `_small_build_index` | 0 | 5 |
+| `_small_append` | 0 | 0 |
+| `StringLikeVariantComparator::compare` | 24 | 19 |
+| `Variant::hash_compare` | 24 | 19 |
+| `HashMap::_insert_element` | 25 | 20 |
+| `HashMap::_lookup_idx_unchecked` | 69 | 63 |
+| `HashMap::_resize_and_rehash` | 17 | 13 |
+| `Memory::alloc_static` | 111 | 91 |
+
+small8 has fewer samples than the control, and the run's own
+`dict_i64_insert_16` reads 67.4 ns against 89.4 ns. The cost did not show,
+so two more readings were added (not in the plan):
+
+- **Pinned series, n = 11, template_release** (`compare --skip-build --name
+  small8`, effective floors). With the whole `micro_engine` suite, as
+  Phase 3 ran it: `dict_i64_insert_16` 49.19 to 116.75 ns, +97.46%
+  REGRESSION (floor 21.28%), `dict_variant_insert_16` +93.07% REGRESSION
+  (22.70%), `dict_sname_insert_16` +63.72% REGRESSION (48.97%),
+  `dict_str_insert_16` +27.97% WITHIN-NOISE (91.28%), allocation counts
+  equal. With the `dict_i64` cases alone (the profile's command):
+  `dict_i64_insert_16` 58.97 to 66.72 ns, +13.30%, within its floor;
+  `dict_i64_insert_1` -35.25%.
+- **Full-suite profiles** (`--workload micro_engine`, 100 us interval,
+  about 70,000 samples each): small8 has 2,247 more samples. The scan
+  (`_small_find` 109 inclusive, `Variant::hash_compare` +188) is about 13%
+  of them. `_small_build_index` has 165 inclusive, but
+  `_resize_and_rehash` is 617 below the control, so the rebuild path costs
+  less in all. The heap calls take about 40% (`RtlAllocateHeap` +401,
+  `RtlFreeHeap` +496 self) at equal allocation counts.
+
+**Layout reading.** The Phase 3 template_release differences
+(`dict_i64_insert_16` +143.7%, `dict_variant_insert_16` +133.3%) are 5.9 and
+6.8 times their effective floors (21.28%, 22.70%), this run's 4.1 and 4.6
+times; the
+editor differences (+10.3%, +9.5%) are within theirs (22.95%, 21.21%). Not
+layout.
+
+**READING: OTHER.** Not LAYOUT (beyond the effective floors), not SCAN (the
+scan is about 13% of the extra samples), not REBUILD (the rebuild path
+costs less than upstream's resizes). The threshold cost depends on what
+ran before: +13% when the `dict_i64` cases run alone, +97% after the rest
+of the Bench suite, at the same allocation counts, with the extra samples
+in the Windows heap. The likely cause is the heap state the earlier cases
+leave behind for the small path's nodes and index, not the extra work;
+these runs show the dependence on case order, not its mechanism. What 03.1-04 has to answer before a design:
+whether a small map's cost follows the heap state (allocation sizes and
+order of the element list and of the index built at insert 9), for
+example by repeating the full-suite series with `FORK_BACKEND_ALLOCATOR=1`
+under the small map. The user chooses the design from this (03.1-04).

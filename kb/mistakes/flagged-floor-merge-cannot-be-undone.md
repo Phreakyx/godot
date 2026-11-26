@@ -51,3 +51,14 @@ sources:
   maintenance with `Get-Counter '\Process(*)\% Processor Time'`).
 - A fix in `bench.py` (median per round mix) is deferred; until then the
   "more than a fifth of the rounds" rule applies as written.
+
+# Seen again (03.1-02, purge sweep, 2026-11-26)
+
+All ten `compare` runs of the purge sweep (S0 to S4, each run and its
+repeat) were flagged on 5 to 12 of 12 rounds: with `gdbench` (n = 5) in
+the workloads, rounds 0-5 read 3.4-3.7 GHz and rounds 6-11 (`script:script`
+only) 4.1-4.3 GHz, the reverse of the layout runs above. No floor was
+written, so nothing had to be undone; every repeat gave the same token on
+every row the rule reads. A series that mixes n = 5 and n = 11 workloads
+is flagged by this split nearly every time, so the repeat costs a series
+and tells nothing new until `clock_flags()` takes a median per round mix.

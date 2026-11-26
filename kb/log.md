@@ -1,5 +1,27 @@
 # Update log
 
+## 2026-11-26 (purge sweep, editor cache, small-map profile, Phase 3.1)
+
+* **Updated**: [mimalloc](/project/mimalloc-allocator.md): "Phase 3.1:
+  purge-delay sweep (results)": S0 to S4 on `bench.alloc`; only S3
+  (`MIMALLOC_PURGE_DELAY=0`, immediate purge) brings both gdbench peaks back
+  to the control's (-0.53%, -0.84%) with `script:script` template_release
+  still -23.65%; **CHOSEN purge_delay=0 arena_purge_mult=4** for value 2.
+  Delays of 1000, 400 and 40 ms keep a gdbench peak excess of 6-63%.
+* **Updated**: [small map](/project/hashmap-small-map.md): "Phase 3.1:
+  where the threshold cost goes (results)": reading **OTHER**. The
+  `dict_*_insert_16` cost reproduces after the whole micro suite (+97%,
+  beyond the effective floor) but not with the `dict_i64` cases alone
+  (+13%); the extra samples are in the Windows heap, not the list scan or
+  the index rebuild.
+* **Updated**: [noise floors](/project/benchmark-noise-floors.md):
+  "editor_startup peak at two levels: explained": cause, fix and the
+  confirmation from sweep series S0 (no doc regeneration, each binary's
+  peak within 1.06% of its median).
+* **Updated**: [flagged floor merges](/mistakes/flagged-floor-merge-cannot-be-undone.md):
+  all ten sweep runs were clock-flagged by the round-mix split; the
+  repeats changed no token.
+
 ## 2026-11-25 (MSVC layout floors, Phase 3.1)
 
 * **Updated**: [noise floors](/project/benchmark-noise-floors.md): new

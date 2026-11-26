@@ -447,6 +447,29 @@ effective floor, and every row has a layout floor. Per series: 140 and
 floors, which the previous build's different source can explain. Not a
 gate: Phase 3 decisions are not re-judged.
 
+**editor_startup peak at two levels: explained.** Cause: the editor doc
+cache (`editor_doc_cache-4.8.res` in the user cache directory) is named by
+the Godot version only and holds one binary's hash. With one cache
+directory shared by all three binaries, a binary that ran right after one
+of another commit found the hash changed and regenerated the docs
+(`[EditorHelp] Generate Documentation (Run 2)` in its benchmark JSON):
+728-755 MB `peak_ws_mb` and 1740-1836 ms `wall_ms` instead of 683-694 MB
+and about 1645 ms. The control never followed the previous build in the
+alternating order, so it never regenerated. Fix (03.1-01): every binary
+gets its own cache directory (`LOCALAPPDATA` on Windows, `XDG_CACHE_HOME`
+on Linux), warmed by the cold round, and a measured sample that holds the
+Run 2 key fails as `doc cache regenerated`
+([protocol](/tooling/benchmark-protocol.md), "Editor cache").
+Confirmation (purge-sweep series S0, 2026-11-26, previous `02ed552e67`
+against candidate and control from `62b4bad7c0`, n = 5): no sample failed
+and no benchmark JSON holds the Run 2 key (every one has Run 1); each
+binary's peak stays within the A/A floor (1.06%) of its own median:
+previous 685.8 MB (683.9-689.5, 0.54% at most), control 684.1 MB
+(683.3-688.9, 0.71%), candidate 681.8 MB (681.4-681.8, 0.05%). `wall_ms`:
+previous 1641-1645 ms, control 1640-1643 ms, candidate (mimalloc)
+1434-1436 ms. One level per binary; the first S0 run read the same
+(previous 683.7 MB, control 685.4 MB, candidate 681.8 MB, all within 0.49%).
+
 # Allocation counts in the A/A run
 
 | Workload | Counts | A/A |
