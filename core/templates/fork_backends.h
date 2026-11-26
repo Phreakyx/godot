@@ -56,6 +56,9 @@
 // 0: the C runtime malloc, calloc, realloc and free (upstream).
 // 1: mimalloc (thirdparty/mimalloc), called directly from core/os/memory.cpp. It is
 //    compiled by core/os/fork_mimalloc.c, which is empty with 0. Nothing is overridden.
+// 2: 1 plus freed memory returned to the OS sooner: core/os/memory.cpp sets mimalloc's
+//    purge_delay to 0 (immediate purge) with mi_option_set at static initialization
+//    (ALLOC-03, kb/project/mimalloc-allocator.md).
 // 3: Linux only, exploratory, never a default: mimalloc exports malloc, calloc, realloc,
 //    free, the aligned and POSIX variants and operator new/delete for the whole process,
 //    third-party code included. core/os/memory.cpp keeps its C runtime calls, which then
@@ -63,8 +66,8 @@
 #ifndef FORK_BACKEND_ALLOCATOR
 #define FORK_BACKEND_ALLOCATOR 0
 #endif
-#if !(FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1 || FORK_BACKEND_ALLOCATOR == 3)
-#error "FORK_BACKEND_ALLOCATOR must be 0, 1 or 3."
+#if !(FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1 || FORK_BACKEND_ALLOCATOR == 2 || FORK_BACKEND_ALLOCATOR == 3)
+#error "FORK_BACKEND_ALLOCATOR must be 0, 1, 2 or 3."
 #endif
 // Windows builds use the static C runtime (/MT), and mimalloc's Windows override needs its
 // redirect DLL and the DLL runtime; macOS and MinGW are not tried either.
@@ -77,7 +80,9 @@
 // 0: HashMapHasherDefault's output (upstream): StringName's cached hash, Thomas Wang's
 //    64-to-32 mix for pointers.
 // 1: hash_table_key() with the default hasher hashes a StringName by its data pointer (its
-//    equality is pointer identity) and a pointer with one 64-bit multiply, high half.
+//    equality is pointer identity) and a pointer with hash_table_pointer(): a 64x64 to 128-bit
+//    multiply folded by xor of the halves, so AHashMap's power-of-two mask sees mixed low bits
+//    (HASH-08).
 //    HashMapHasherDefault and every public hash keep their outputs.
 #ifndef FORK_BACKEND_TABLE_KEY_HASH
 #define FORK_BACKEND_TABLE_KEY_HASH 0
