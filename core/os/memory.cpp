@@ -48,6 +48,13 @@
 #include "thirdparty/mimalloc/include/mimalloc.h"
 #endif
 
+#if FORK_BACKEND_ALLOCATOR == 2
+// ALLOC-03: the Phase 3.1 purge sweep kept only purge_delay 0 (immediate purge) within noise of the
+// control's gdbench peak with the script:script gain intact. mi_option_set, not mi_option_set_default:
+// an explicitly set option wins over MIMALLOC_PURGE_DELAY, so the environment cannot change a shipped build.
+[[maybe_unused]] static const bool fork_mimalloc_purge_delay_set = (mi_option_set(mi_option_purge_delay, 0), true);
+#endif
+
 // Fork: bench-only layout twin (kb/tooling/benchmark-protocol.md). FORK_LAYOUT_PAD=K (1 to 3), set only
 // by bench.py's layout twins through -Defines, links a function of 16*K bytes that is never called, so the
 // code linked after it moves by 16*K bytes mod 64. Shipped, control and candidate builds never define it.

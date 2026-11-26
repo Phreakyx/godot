@@ -30,7 +30,7 @@
 
 // Fork-owned. Compiles mimalloc (thirdparty/mimalloc) as one translation unit when
 // FORK_BACKEND_ALLOCATOR is non-zero (core/templates/fork_backends.h). With 0 this file is
-// empty. With 1 mimalloc is only called directly; with 3 (Linux only) it is built with
+// empty. With 1 and 2 mimalloc is only called directly; with 3 (Linux only) it is built with
 // MI_MALLOC_OVERRIDE and exports malloc, free, operator new and the rest for the process.
 //
 // Why a guarded file instead of a conditional SCsub entry: once linked, mimalloc's Windows

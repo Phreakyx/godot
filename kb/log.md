@@ -1,5 +1,32 @@
 # Update log
 
+## 2026-11-26 (value 2 and the revised table-key hash, Phase 3.1)
+
+* **Updated**: [mimalloc](/project/mimalloc-allocator.md): new sections
+  "Phase 3.1: value 2 (ALLOC-03)" and "Rules stated before measuring
+  (Phase 3.1, MSVC)". `FORK_BACKEND_ALLOCATOR=2` is value 1 plus
+  `mi_option_set(mi_option_purge_delay, 0)` from a static initializer in
+  `core/os/memory.cpp`, the setting the sweep chose; the environment
+  cannot change it (`[Fork][Backends] Allocator scope` pins it, and passes
+  with `MIMALLOC_PURGE_DELAY=500` set). Rules: target
+  `script:script@template_release` (effective floor 6.94%), the
+  `scene:instance:10000` and level `load_ms` wins kept beyond 12.07% and
+  1.76%, no REGRESSION (both gdbench peaks included), counts identical.
+* **Updated**: [table-key hash](/project/table-key-hash.md): pointer keys
+  now hash through `hash_table_pointer()`, the 128-bit product with
+  `0x9E3779B97F4A7C15` folded by xor (HASH-08); Phase 3's high-half
+  formula is gone. New spread and probe-length checks in
+  `test_hash_buffer.cpp`. New section "Rules stated before measuring
+  (Phase 3.1, MSVC)": micro gate on the `*_ptr_*` rows, then the engine
+  series with targets `scene:reparent:10000@editor` (effective floor
+  6.06%) and `scene:script:10000@template_release` (10.53%, so Phase 3's
+  -3.8% there is within noise).
+* **Updated**: [unit-test baseline](/project/unit-test-baseline.md): the
+  `tkh2` and `alloc2` bench and dev tests builds.
+* **Added**: [deleted previous objects](/mistakes/deleted-prev-objects-rebuild.md):
+  `compare --build-only` rebuilt the unchanged previous build from scratch
+  after its objects were deleted (about 30 minutes, 19 GB).
+
 ## 2026-11-26 (purge sweep, editor cache, small-map profile, Phase 3.1)
 
 * **Updated**: [mimalloc](/project/mimalloc-allocator.md): "Phase 3.1:

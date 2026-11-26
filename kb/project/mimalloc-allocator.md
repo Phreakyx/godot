@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: mimalloc under Memory:: (ALLOC-01 candidate)
-description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2.
+description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring.
 tags: [core, memory, allocator, mimalloc, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T00:00:00Z }
@@ -210,3 +210,74 @@ rounds 0-5 run gdbench at about 3.4-3.7 GHz and rounds 6-11 only
 `script:script` at about 4.1-4.3 GHz, so one median over both groups flags
 one group or both. The repeat gave the same token on every row of the rule,
 so the result does not depend on the flag. The rows above are the repeats.
+
+# Phase 3.1: value 2 (ALLOC-03)
+
+- **Code:** `FORK_BACKEND_ALLOCATOR=2` is value 1 (direct mimalloc calls
+  from `core/os/memory.cpp`, nothing overridden) plus one namespace-scope
+  static initializer in `core/os/memory.cpp` that calls
+  `mi_option_set(mi_option_purge_delay, 0)`. `mi_option_set`, not
+  `mi_option_set_default`: an explicitly set option is marked initialized,
+  and mimalloc's environment scan skips initialized options, so
+  `MIMALLOC_PURGE_DELAY` cannot change a shipped build. `arena_purge_mult`
+  stays at its default 4; the arena delay is the product, 0. No change to
+  `thirdparty/mimalloc`.
+- **Early allocations:** C++ static initializers of other translation units
+  can allocate through `Memory::` before this one runs; their frees are
+  purged with the default delay. That touches only the first allocations
+  of the process.
+- **Pin:** `[Fork][Backends] Allocator scope` checks with 2 that a C
+  runtime `malloc` block is outside mimalloc's heap (as with 1) and that
+  `mi_option_get(mi_option_purge_delay) == 0`.
+
+# Rules stated before measuring (Phase 3.1, MSVC)
+
+Written before the first value-2 series (03.1-05) and not changed after it
+starts. Candidate `alloc2`: `FORK_BACKEND_ALLOCATOR=2`. The control is the
+plain `bench` variant of the same source (every macro 0), the previous side
+`02ed552e67`. Rows are judged against the effective floor, the larger of
+the A/A and layout floors in `devtools/bench/floors.json`
+([benchmark protocol](/tooling/benchmark-protocol.md), "Layout-noise
+floor").
+
+**Engine series:**
+
+```
+python devtools/bench/bench.py compare --skip-build --name alloc2 --defines "FORK_BACKEND_ALLOCATOR=2"     --prev 02ed552e67 --target script:script,scene:instance:10000 --workloads all     --out devtools/out/bench/p31-alloc2
+python devtools/bench/bench.py verdict --series devtools/out/bench/p31-alloc2     --rows script:script@template_release
+```
+
+| Row | A/A floor | Layout floor | Effective floor | Phase 3 (value 1) |
+| --- | --- | --- | --- | --- |
+| `script:script` `frame_ms_p50` template_release (target) | 6.94% | 5.55% | 6.94% | -23.1% |
+| `scene:instance:10000` `frame_ms_p50` template_release | 10.80% | 12.07% | 12.07% | -38.5% |
+| level `load_ms` template_release | 1.35% | 1.76% | 1.76% | -12.8% |
+| gdbench `peak_ws_mb` editor | 0.17% | 1.25% | 1.25% | +71.6% |
+| gdbench `peak_ws_mb` template_release | 0.10% | 0.29% | 0.29% | +55.5% |
+
+- **Pass, all of:**
+  - `verdict` prints PASS: the target reads ACCEPT and no row of the
+    series reads REGRESSION (time and `peak_ws_mb`, every workload, editor
+    and template_release, both gdbench peaks included) or an unjudged
+    token.
+  - In the series' `summary.csv`, `scene:instance:10000` `frame_ms_p50`
+    template_release reads ACCEPT, and level `load_ms` template_release has
+    a median difference below -1.76% (the Phase 3 wins of -23%, -38% and
+    -13% kept beyond noise).
+  - Allocation counts identical to the control on every deterministic
+    workload: `Memory::` calls do not change, so any difference is a bug to
+    fix, not a result.
+- **Micro, information only:**
+  `python devtools/bench/bench.py micro --name alloc2 --defines "FORK_BACKEND_ALLOCATOR=2" --prev 02ed552e67 --out devtools/out/bench/p31-micro-alloc2`.
+- **Repeat:** a series that refuses, or that has more than a fifth of its
+  rounds clock-flagged, is repeated once; the repeat is the reading.
+- **Outcomes:** PASS or FAIL (engine), provisional until Linux. No default
+  changes in `fork_backends.h`.
+- **Linux (CachyOS session):** target
+  `scene:instance:10000@template_release` on GCC and on Clang.
+- **Reading the explanations (03.1-05):** a lookup row or a `ctl_*` row is
+  "layout" when its |median difference| is within the row's effective
+  floor and "real" otherwise. The `ctl_*` controls-first diagnostic decides
+  the C runtime heap hypothesis (third-party `ctl_*_insert` rows, which
+  allocate through the C runtime, slower because mimalloc changed the C
+  runtime heap's state, not their code).

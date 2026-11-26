@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: StringName and pointer table hashes (HASH-05 candidate)
-description: hash_table_key() behind FORK_BACKEND_TABLE_KEY_HASH (default 0, HashMapHasherDefault's output) - with 1 and the default hasher a StringName key is hashed by its data pointer and a pointer key by one 64-bit multiply (high half). Table-internal only; HashMapHasherDefault and every public hash keep their outputs. MSVC (provisional): FAIL (engine), both targets faster but 38 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1.
+description: hash_table_key() behind FORK_BACKEND_TABLE_KEY_HASH (default 0, HashMapHasherDefault's output) - with 1 and the default hasher a StringName key is hashed by its data pointer and a pointer key by one 64-bit multiply (Phase 3: high half; Phase 3.1: 128-bit product folded by xor, HASH-08). Table-internal only; HashMapHasherDefault and every public hash keep their outputs. MSVC (provisional): FAIL (engine), both targets faster but 38 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1.
 tags: [core, containers, hashmap, hashset, hashing, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-22T00:00:00Z }
@@ -35,11 +35,16 @@ sources:
   (`_data->hash`) is a dependent load into the StringName data on every
   lookup; the pointer is in the key itself. An empty StringName has a null
   data pointer and hashes as pointer 0.
-- **Pointer keys** (`std::is_pointer_v<T>`): `uint32_t((uint64_t(p) *
-  0x9E3779B97F4A7C15ull) >> 32)`, one multiply, against Thomas Wang's
-  64-to-32 mix in `hash_one_uint64()` (about nine dependent operations). The
-  high half of the product depends on every bit of the pointer, so 8- and
-  16-byte alignment does not leave the result with zero low bits.
+- **Pointer keys** (`std::is_pointer_v<T>`): `hash_table_pointer()`, the
+  64x64 to 128-bit product of the pointer and `0x9E3779B97F4A7C15`, folded
+  by xor of its two halves and truncated to 32 bits (`__umulh` on MSVC x64
+  and ARM64, `unsigned __int128` on GCC and Clang, `hash_one_uint64()`
+  elsewhere), as unordered_dense v5.3.3 hashes integers and pointers
+  (HASH-08, Phase 3.1). Phase 3's formula took only the high half
+  (`uint32_t((p * 0x9E3779B97F4A7C15ull) >> 32)`); AHashMap's power-of-two
+  mask then read the poorly mixed middle bits of the product, and aligned
+  pointers clustered (see Results). That formula is gone, not kept as a
+  second value.
   `char *` and `const char *` keys keep `HashMapHasherDefault`'s djb2 of
   the text, so a table with a text comparator stays consistent.
 - **What does not change:** `HashMapHasherDefault`, `StringName::hash()`,
@@ -58,11 +63,18 @@ sources:
 # Tests
 
 `tests/core/templates/test_hash_buffer.cpp` "[Hashing] Table keys" checks
-the table hash of a pointer and a StringName against the formula with 1 and
-against `HashMapHasherDefault` with 0, and that `const char *` keys keep
-djb2. The `[Fork][HashMap]` and `[Fork][HashSet]` pins with StringName and
-pointer keys (insert, find, erase half, iterate) and the `[Fork][Hash]`
-outputs pins run in every build.
+the table hash of a pointer and a StringName against `hash_table_pointer()`
+(and the pinned value `hash_table_pointer(0x12345670) == 0x6fc9680f`) with
+1 and against `HashMapHasherDefault` with 0, and that `const char *` keys
+keep djb2. With 1, "[Hashing] Table keys: aligned pointers spread under a
+power-of-two mask" checks that 4096 pointers `0x10000000 + 64*i` masked
+with 4095 land in at least 2400 slots (2871; a uniform hash fills about
+2589), and that 65536 pointers at strides 8 and 64, linear-probed into
+2^17 slots as AHashMap does, average under 0.75 probes per key (0.42 and
+0.50; the Phase 3 formula reads 3.85 and 1.61 there, while its distinct
+slot count, 3662, would pass). The `[Fork][HashMap]` and `[Fork][HashSet]`
+pins with StringName and pointer keys (insert, find, erase half, iterate)
+and the `[Fork][Hash]` outputs pins run in every build.
 
 # Micro gate (03-10)
 
@@ -204,3 +216,59 @@ so an MSVC rejection is final.
 **Rejected**, tier: FAIL (engine): both targets faster, 38 REGRESSION rows; micro no evidence (layout sentinel).
 
 Rejected on MSVC (Phase 3); code kept, off by default, revised in Phase 3.1 (ALLOC-03, HASH-08, HASH-09).
+
+# Rules stated before measuring (Phase 3.1, MSVC)
+
+Written before the first Phase 3.1 series of the revised hash (03.1-05) and
+not changed after it starts. Candidate `tkh2`: `FORK_BACKEND_TABLE_KEY_HASH=1`
+with `hash_table_pointer()` (HASH-08). The control is the plain `bench`
+variant of the same source (every macro 0), the previous side
+`02ed552e67`. Rows are judged against the effective floor, the larger of
+the A/A and layout floors in `devtools/bench/floors.json`
+([benchmark protocol](/tooling/benchmark-protocol.md), "Layout-noise
+floor").
+
+**Micro gate, run first:**
+
+```
+python devtools/bench/bench.py micro --name tkh2 --defines "FORK_BACKEND_TABLE_KEY_HASH=1"     --prev 02ed552e67 --out devtools/out/bench/p31-micro-tkh2
+```
+
+- **Gate:** no `*_ptr_*` row reads REGRESSION against the same-source
+  control, the 1M `ahashmap_ptr_*` rows that read +125% to +250% in Phase 3
+  included, and `live_bytes` unchanged on every row. A REGRESSION or a
+  changed `live_bytes` is FAIL (gate).
+- **Layout sentinel:** as the protocol says. With k above 0 the series is
+  repeated once (`--out` with a `-2` suffix); if the repeat also reads k
+  above 0, the MSVC micro result is "no evidence (layout sentinel k1, k2)",
+  neither PASS nor FAIL, and the engine series still runs. Both sentinel
+  lines are recorded here.
+
+**Engine series, only after the gate passes (or reads no evidence):**
+
+```
+python devtools/bench/bench.py compare --skip-build --name tkh2 --defines "FORK_BACKEND_TABLE_KEY_HASH=1"     --prev 02ed552e67 --target scene:reparent:10000,scene:script:10000 --workloads all     --out devtools/out/bench/p31-tkh2
+python devtools/bench/bench.py verdict --series devtools/out/bench/p31-tkh2     --rows scene:reparent:10000@editor,scene:script:10000@template_release
+```
+
+| Target row (`frame_ms_p50`) | A/A floor | Layout floor | Effective floor | Phase 3 reading |
+| --- | --- | --- | --- | --- |
+| `scene:reparent:10000@editor` | 3.13% | 6.06% | 6.06% | -7.5% |
+| `scene:script:10000@template_release` | 1.79% | 10.53% | 10.53% | -3.8% |
+
+- **Pass:** `verdict` prints PASS: one target row reads ACCEPT and no row
+  of the series (time and `peak_ws_mb`, every workload, editor and
+  template_release) reads REGRESSION or an unjudged token. Any
+  `ALLOC-INCREASE` is a FAIL: the hash changes no allocation.
+- **Repeat:** a series that refuses, or that has more than a fifth of its
+  rounds clock-flagged, is repeated once; the repeat is the reading.
+- **Outcomes:** PASS, FAIL (gate), FAIL (engine), or **rejected, within
+  noise** when both targets read WITHIN-NOISE (the -3.8%
+  `scene:script:10000` gain of Phase 3 is inside its 10.53% effective
+  floor, so only the reparent row can carry a pass). No default changes in
+  `fork_backends.h`.
+- **Reading the explanations (03.1-05):** a lookup row or a `ctl_*` row is
+  "layout" when its |median difference| is within the row's effective
+  floor and "real" otherwise. The `ctl_*` controls-first diagnostic decides
+  the C runtime heap hypothesis (third-party rows moving with heap state,
+  not with the hash).

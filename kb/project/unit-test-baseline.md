@@ -214,6 +214,19 @@ builds (editor and game on Vulkan, PhysX CPU). The Clang override build
 error prints of the suite (`Drawing is only allowed ...`, `Connection to
 remote host failed!`), not failed checks.
 
+**Phase 3.1 candidates** (plan 03.1-03, 2026-11-26, MSVC, source
+`53a7671c9a` plus the candidate code): the plain `bench` control's
+`--test-case="*Fork*"` still runs 98 cases (7306 assertions). `tkh2`
+(`FORK_BACKEND_TABLE_KEY_HASH=1`, `hash_table_pointer()`): full `--test` on
+the editor bench tests build 1596 cases, 1596 passed, 0 failed, 9 skipped
+(601973 assertions; one case more than the control's 1595, the
+`[Hashing]` spread and probe check); `*Fork*` 98 (editor bench), 92
+(template_release bench) and 98 (dev, 7306 assertions). `alloc2`
+(`FORK_BACKEND_ALLOCATOR=2`): full `--test` 1596, 1596 passed, 9 skipped
+(601971, with `[Fork][Backends] Allocator scope`); `*Fork*` 99 (7308,
+editor bench), 93 (7221, template_release bench) and 99 (7308, dev).
+The value-2 pin also passes with `MIMALLOC_PURGE_DELAY=500` set.
+
 # Smoke on the same tree
 
 `devtools/test/smoke.ps1` passed on the editor build of the same commit:

@@ -46,7 +46,7 @@ TEST_CASE("[Fork][Backends] Selected backends") {
 	MESSAGE("FORK_BACKEND_SELFTEST=", FORK_BACKEND_SELFTEST);
 	CHECK((FORK_BACKEND_SELFTEST == 0 || FORK_BACKEND_SELFTEST == 1));
 	MESSAGE("FORK_BACKEND_ALLOCATOR=", FORK_BACKEND_ALLOCATOR);
-	CHECK((FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1 || FORK_BACKEND_ALLOCATOR == 3));
+	CHECK((FORK_BACKEND_ALLOCATOR >= 0 && FORK_BACKEND_ALLOCATOR <= 3));
 	MESSAGE("FORK_BACKEND_TABLE_KEY_HASH=", FORK_BACKEND_TABLE_KEY_HASH);
 	CHECK((FORK_BACKEND_TABLE_KEY_HASH == 0 || FORK_BACKEND_TABLE_KEY_HASH == 1));
 	MESSAGE("FORK_BACKEND_HASHMAP_SMALL=", FORK_BACKEND_HASHMAP_SMALL);
@@ -54,7 +54,7 @@ TEST_CASE("[Fork][Backends] Selected backends") {
 }
 
 #if FORK_BACKEND_ALLOCATOR
-// Which allocations mimalloc owns: with 1 (D-01) only Memory:: calls, so a raw malloc block is
+// Which allocations mimalloc owns: with 1 and 2 (D-01) only Memory:: calls, so a raw malloc block is
 // the C runtime's; with 3 the process-wide override owns malloc, operator new and the blocks
 // glibc allocates inside itself (realpath; mimalloc does not export realpath on Linux).
 TEST_CASE("[Fork][Backends] Allocator scope") {
@@ -62,6 +62,10 @@ TEST_CASE("[Fork][Backends] Allocator scope") {
 	void *raw = malloc(64);
 	CHECK(mi_any_heap_contains(raw) == override_all);
 	free(raw);
+#if FORK_BACKEND_ALLOCATOR == 2
+	// The purge setting core/os/memory.cpp sets (ALLOC-03); MIMALLOC_PURGE_DELAY must not change it.
+	CHECK(mi_option_get(mi_option_purge_delay) == 0);
+#endif
 #if FORK_BACKEND_ALLOCATOR == 3
 	void *object = ::operator new(64);
 	CHECK(mi_any_heap_contains(object));
