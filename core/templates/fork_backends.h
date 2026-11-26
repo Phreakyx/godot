@@ -98,6 +98,8 @@
 //    finds keys by walking its element list with the Comparator. The index is built from the
 //    list (nodes never move) when an insert passes the threshold or reserve() asks for more,
 //    kept when erases take the map back below it, and dropped by clear().
+//    Variant keys never take the small path (HASH-09, Phase 3.1): Dictionary and every
+//    HashMap<Variant, ...> keep upstream's index, so they never cross the threshold.
 #ifndef FORK_BACKEND_HASHMAP_SMALL
 #define FORK_BACKEND_HASHMAP_SMALL 0
 #endif

@@ -39,6 +39,8 @@
 
 #include <initializer_list>
 
+class Variant;
+
 template <typename TKey, typename TValue>
 struct HashMapElement {
 	HashMapElement *next = nullptr;
@@ -261,6 +263,9 @@ private:
 	// kb/project/hashmap-small-map.md). `_elements == nullptr` means no index: the keys are found by
 	// walking the element list. Nodes never move, so element pointers and the order hold across it.
 	static constexpr uint32_t _SMALL_MAX = FORK_BACKEND_HASHMAP_SMALL;
+	// Variant keys (Dictionary and every HashMap<Variant, ...>) never take the small path, so they
+	// never cross the threshold (HASH-09, Phase 3.1): their maps compile to upstream's code.
+	static constexpr bool _SMALL_PATH = !std::is_same_v<TKey, Variant>;
 
 	HashMapElement<TKey, TValue> *_small_find(const TKey &p_key) const {
 		for (HashMapElement<TKey, TValue> *E = _head_element; E != nullptr; E = E->next) {
@@ -321,8 +326,10 @@ private:
 	// map without an index reserves no more than a small map, so it has no index either.
 	static uint32_t _copy_capacity(const HashMap &p_other) {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (p_other._elements == nullptr) {
-			return MIN(hash_table_size_primes[p_other._capacity_idx], _SMALL_MAX);
+		if constexpr (_SMALL_PATH) {
+			if (p_other._elements == nullptr) {
+				return MIN(hash_table_size_primes[p_other._capacity_idx], _SMALL_MAX);
+			}
 		}
 #endif
 		return hash_table_size_primes[p_other._capacity_idx];
@@ -340,12 +347,18 @@ public:
 
 	void clear() {
 #if FORK_BACKEND_HASHMAP_SMALL
-		// Fork: the map is small again; the capacity index stays for the next index.
-		_small_free_index();
+		// Fork: the map is small again; the capacity index stays for the next index. A Variant-keyed
+		// map keeps its index and clears it, as upstream does.
+		if constexpr (_SMALL_PATH) {
+			_small_free_index();
+		}
 		if (_size == 0) {
 			return;
 		}
 		_clear_data();
+		if (_elements != nullptr) {
+			memset(_hashes, EMPTY_HASH, get_capacity() * sizeof(uint32_t));
+		}
 		_tail_element = nullptr;
 		_head_element = nullptr;
 		_size = 0;
@@ -380,10 +393,12 @@ public:
 
 	TValue &get(const TKey &p_key) _LIFETIME_BOUND_ {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			HashMapElement<TKey, TValue> *E = _small_find(p_key);
-			CRASH_COND_MSG(E == nullptr, "HashMap key not found.");
-			return E->data.value;
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				HashMapElement<TKey, TValue> *E = _small_find(p_key);
+				CRASH_COND_MSG(E == nullptr, "HashMap key not found.");
+				return E->data.value;
+			}
 		}
 #endif
 		uint32_t idx = 0;
@@ -394,10 +409,12 @@ public:
 
 	const TValue &get(const TKey &p_key) const _LIFETIME_BOUND_ {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			HashMapElement<TKey, TValue> *E = _small_find(p_key);
-			CRASH_COND_MSG(E == nullptr, "HashMap key not found.");
-			return E->data.value;
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				HashMapElement<TKey, TValue> *E = _small_find(p_key);
+				CRASH_COND_MSG(E == nullptr, "HashMap key not found.");
+				return E->data.value;
+			}
 		}
 #endif
 		uint32_t idx = 0;
@@ -408,9 +425,11 @@ public:
 
 	const TValue *getptr(const TKey &p_key) const _LIFETIME_BOUND_ {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			HashMapElement<TKey, TValue> *E = _small_find(p_key);
-			return E != nullptr ? &E->data.value : nullptr;
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				HashMapElement<TKey, TValue> *E = _small_find(p_key);
+				return E != nullptr ? &E->data.value : nullptr;
+			}
 		}
 #endif
 		uint32_t idx = 0;
@@ -424,9 +443,11 @@ public:
 
 	TValue *getptr(const TKey &p_key) _LIFETIME_BOUND_ {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			HashMapElement<TKey, TValue> *E = _small_find(p_key);
-			return E != nullptr ? &E->data.value : nullptr;
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				HashMapElement<TKey, TValue> *E = _small_find(p_key);
+				return E != nullptr ? &E->data.value : nullptr;
+			}
 		}
 #endif
 		uint32_t idx = 0;
@@ -440,8 +461,10 @@ public:
 
 	_FORCE_INLINE_ bool has(const TKey &p_key) const {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			return _small_find(p_key) != nullptr;
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				return _small_find(p_key) != nullptr;
+			}
 		}
 #endif
 		uint32_t _idx = 0;
@@ -450,16 +473,18 @@ public:
 
 	bool erase(const TKey &p_key) {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			HashMapElement<TKey, TValue> *E = _small_find(p_key);
-			if (E == nullptr) {
-				return false;
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				HashMapElement<TKey, TValue> *E = _small_find(p_key);
+				if (E == nullptr) {
+					return false;
+				}
+				(E->prev != nullptr ? E->prev->next : _head_element) = E->next;
+				(E->next != nullptr ? E->next->prev : _tail_element) = E->prev;
+				Allocator::delete_allocation(E);
+				_size--;
+				return true;
 			}
-			(E->prev != nullptr ? E->prev->next : _head_element) = E->next;
-			(E->next != nullptr ? E->next->prev : _tail_element) = E->prev;
-			Allocator::delete_allocation(E);
-			_size--;
-			return true;
 		}
 #endif
 		uint32_t idx = 0;
@@ -509,16 +534,18 @@ public:
 	// p_old_key must exist in the map and p_new_key must not, unless it is equal to p_old_key.
 	bool replace_key(const TKey &p_old_key, const TKey &p_new_key) {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			ERR_FAIL_COND_V(_size == 0, false);
-			if (Comparator::compare(p_old_key, p_new_key)) {
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				ERR_FAIL_COND_V(_size == 0, false);
+				if (Comparator::compare(p_old_key, p_new_key)) {
+					return true;
+				}
+				ERR_FAIL_COND_V(_small_find(p_new_key) != nullptr, false);
+				HashMapElement<TKey, TValue> *E = _small_find(p_old_key);
+				ERR_FAIL_NULL_V(E, false);
+				const_cast<TKey &>(E->data.key) = p_new_key;
 				return true;
 			}
-			ERR_FAIL_COND_V(_small_find(p_new_key) != nullptr, false);
-			HashMapElement<TKey, TValue> *E = _small_find(p_old_key);
-			ERR_FAIL_NULL_V(E, false);
-			const_cast<TKey &>(E->data.key) = p_new_key;
-			return true;
 		}
 #endif
 		ERR_FAIL_COND_V(_elements == nullptr || _size == 0, false);
@@ -567,12 +594,14 @@ public:
 		}
 
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			_capacity_idx = new_idx;
-			if (p_new_capacity > _SMALL_MAX) {
-				_small_build_index(_size); // More than a small map's worth is coming.
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				_capacity_idx = new_idx;
+				if (p_new_capacity > _SMALL_MAX) {
+					_small_build_index(_size); // More than a small map's worth is coming.
+				}
+				return;
 			}
-			return;
 		}
 #endif
 
@@ -680,8 +709,10 @@ public:
 
 	_FORCE_INLINE_ Iterator find(const TKey &p_key) _LIFETIME_BOUND_ {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			return Iterator(_small_find(p_key)); // nullptr is end().
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				return Iterator(_small_find(p_key)); // nullptr is end().
+			}
 		}
 #endif
 		uint32_t idx = 0;
@@ -710,8 +741,10 @@ public:
 
 	_FORCE_INLINE_ ConstIterator find(const TKey &p_key) const _LIFETIME_BOUND_ {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			return ConstIterator(_small_find(p_key)); // nullptr is end().
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				return ConstIterator(_small_find(p_key)); // nullptr is end().
+			}
 		}
 #endif
 		uint32_t idx = 0;
@@ -726,10 +759,12 @@ public:
 
 	const TValue &operator[](const TKey &p_key) const _LIFETIME_BOUND_ {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			HashMapElement<TKey, TValue> *E = _small_find(p_key);
-			CRASH_COND(E == nullptr);
-			return E->data.value;
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				HashMapElement<TKey, TValue> *E = _small_find(p_key);
+				CRASH_COND(E == nullptr);
+				return E->data.value;
+			}
 		}
 #endif
 		uint32_t idx = 0;
@@ -740,15 +775,17 @@ public:
 
 	TValue &operator[](const TKey &p_key) _LIFETIME_BOUND_ {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			HashMapElement<TKey, TValue> *E = _small_find(p_key);
-			if (E != nullptr) {
-				return E->data.value;
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				HashMapElement<TKey, TValue> *E = _small_find(p_key);
+				if (E != nullptr) {
+					return E->data.value;
+				}
+				if (_size < _SMALL_MAX) {
+					return _small_append(p_key, TValue(), false)->data.value;
+				}
+				_small_build_index(_size + 1); // Then the index path inserts the key.
 			}
-			if (_size < _SMALL_MAX) {
-				return _small_append(p_key, TValue(), false)->data.value;
-			}
-			_small_build_index(_size + 1); // Then the index path inserts the key.
 		}
 #endif
 		const uint32_t hash = _hash(p_key);
@@ -765,16 +802,18 @@ public:
 
 	Iterator insert(const TKey &p_key, const TValue &p_value, bool p_front_insert = false) {
 #if FORK_BACKEND_HASHMAP_SMALL
-		if (_elements == nullptr) {
-			HashMapElement<TKey, TValue> *E = _small_find(p_key);
-			if (E != nullptr) {
-				E->data.value = p_value;
-				return Iterator(E);
+		if constexpr (_SMALL_PATH) {
+			if (_elements == nullptr) {
+				HashMapElement<TKey, TValue> *E = _small_find(p_key);
+				if (E != nullptr) {
+					E->data.value = p_value;
+					return Iterator(E);
+				}
+				if (_size < _SMALL_MAX) {
+					return Iterator(_small_append(p_key, p_value, p_front_insert));
+				}
+				_small_build_index(_size + 1); // Then the index path inserts the key.
 			}
-			if (_size < _SMALL_MAX) {
-				return Iterator(_small_append(p_key, p_value, p_front_insert));
-			}
-			_small_build_index(_size + 1); // Then the index path inserts the key.
 		}
 #endif
 		const uint32_t hash = _hash(p_key);

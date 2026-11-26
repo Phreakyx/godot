@@ -227,6 +227,16 @@ the editor bench tests build 1596 cases, 1596 passed, 0 failed, 9 skipped
 editor bench), 93 (7221, template_release bench) and 99 (7308, dev).
 The value-2 pin also passes with `MIMALLOC_PURGE_DELAY=500` set.
 
+**Phase 3.1 small-map revision** (plan 03.1-04, 2026-11-26, MSVC, source
+`b4467f5bff` plus the variant-out code and two new `[Fork][HashMap]`
+cases, the threshold boundary and the Dictionary `"a"`/`&"a"` case): the
+default tests build (every macro 0) runs 1597 cases, 1597 passed, 0
+failed, 9 skipped (602195 assertions) and 100 `*Fork*` cases (7532).
+`smallr` (`FORK_BACKEND_HASHMAP_SMALL=8`, Variant keys out): full `--test`
+on the editor bench tests build 1597, 1597 passed, 9 skipped (602195);
+`*Fork*` 100 (7532, editor bench), 94 (7443, template_release bench) and
+100 (7532, dev).
+
 # Smoke on the same tree
 
 `devtools/test/smoke.ps1` passed on the editor build of the same commit:

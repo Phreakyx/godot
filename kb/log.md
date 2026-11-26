@@ -1,5 +1,26 @@
 # Update log
 
+## 2026-11-26 (small map without Variant keys, Phase 3.1)
+
+* **Updated**: [small-map HashMap](/project/hashmap-small-map.md): new
+  sections "Phase 3.1 design (user decision 2026-11-26)" and "Rules stated
+  before measuring (Phase 3.1, MSVC)". The user chose variant-out: Variant
+  keys (Dictionary and every `HashMap<Variant, ...>`) never take the small
+  path, because each small branch in `hash_map.h` sits inside `if
+  constexpr`. The other key types keep it at threshold 8. HASH-09 reading:
+  the crossing is avoided for Variant keys, not made cheaper; the 03.1-05
+  series judges whether that meets HASH-09. The pins follow the built
+  threshold (03-REVIEW WR-02), with new boundary (T-1, T, T+1, T+3) and
+  Dictionary `"a"`/`&"a"` cases. Candidate `smallr` passes every Fork case
+  (production, template_release, dev) and the full suite. Rules: micro gate
+  on the tiny pointer hits (effective floors 12.46-15.16%) with no
+  `hashmap_*` REGRESSION, then the engine series with targets
+  `scene:reparent:10000@editor` (6.06%) and
+  `scene:script:10000@template_release` (10.53%), and no REGRESSION on the
+  `dict_*_insert_16` and `hashmap_variant_*` rows.
+* **Updated**: [unit-test baseline](/project/unit-test-baseline.md): 1597
+  cases and 100 `*Fork*` cases in the default and `smallr` builds.
+
 ## 2026-11-26 (value 2 and the revised table-key hash, Phase 3.1)
 
 * **Updated**: [mimalloc](/project/mimalloc-allocator.md): new sections

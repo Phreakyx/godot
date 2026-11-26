@@ -37,6 +37,8 @@ TEST_FORCE_LINK(test_fork_hash_contracts)
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/vector.h"
+#include "core/variant/dictionary.h"
+#include "core/variant/variant.h"
 
 // Contracts that every HashMap, AHashMap and HashSet backend must keep. They pin today's
 // behavior; the containers carry no thread-safety guarantee, so every case is single-threaded.
@@ -364,9 +366,10 @@ TEST_CASE("[Fork][HashMap] Re-inserting an existing key at each page size keeps 
 }
 
 // The pins below cross the small-map threshold (FORK_BACKEND_HASHMAP_SMALL): below it a map
-// has no index and walks its list; past it the index is built from the list. They run on every
-// build and cross 8 (and 4) either way.
-static constexpr int FORK_SMALL_THRESHOLD_FOR_TESTS = 8;
+// has no index and walks its list; past it the index is built from the list. They follow the
+// threshold the binary was built with, and cross 8 in a build without small maps, where they pin
+// upstream's growth.
+static constexpr int FORK_SMALL_THRESHOLD_FOR_TESTS = FORK_BACKEND_HASHMAP_SMALL ? FORK_BACKEND_HASHMAP_SMALL : 8;
 
 template <typename K>
 static K small_key(int p_i) {
@@ -406,6 +409,83 @@ TEST_CASE("[Fork][HashMap] Element pointers and order hold while a small map gro
 	check_small_growth<int>();
 	check_small_growth<String>();
 	check_small_growth<int64_t>();
+	check_small_growth<Variant>();
+}
+
+// A map of p_count elements, filled with insert() and operator[]: the order and every address
+// recorded at insertion hold, and re-inserting existing keys keeps the size, position and address.
+template <typename K>
+static void check_small_boundary(int p_count) {
+	HashMap<K, int> map;
+	Vector<int *> values;
+	for (int i = 0; i < p_count; i++) {
+		if (i % 2) {
+			map[small_key<K>(i)] = i;
+		} else {
+			map.insert(small_key<K>(i), i);
+		}
+		values.push_back(map.getptr(small_key<K>(i)));
+	}
+	CHECK(map.size() == uint32_t(p_count));
+	int j = 0;
+	bool ordered = true;
+	for (const KeyValue<K, int> &E : map) {
+		ordered = ordered && E.key == small_key<K>(j) && &E.value == values[j] && E.value == j;
+		j++;
+	}
+	CHECK(ordered);
+	CHECK(j == p_count);
+	CHECK_FALSE(map.has(small_key<K>(p_count)));
+
+	// Re-insert the first, the middle and the last key, with insert(), a front insert and operator[].
+	const int middle = p_count / 2;
+	typename HashMap<K, int>::Iterator it = map.insert(small_key<K>(0), -1);
+	CHECK(&it->value == values[0]);
+	map.insert(small_key<K>(middle), -2, true); // An existing key keeps its position.
+	map[small_key<K>(p_count - 1)] = -3;
+	CHECK(map.size() == uint32_t(p_count));
+	CHECK(map.begin()->key == small_key<K>(0));
+	CHECK(map.last()->key == small_key<K>(p_count - 1));
+	CHECK(map.getptr(small_key<K>(middle)) == values[middle]);
+	CHECK(*values[middle] == -2);
+	CHECK(*values[p_count - 1] == -3);
+	CHECK(*values[0] == -1);
+}
+
+TEST_CASE("[Fork][HashMap] Maps of threshold - 1, threshold, threshold + 1 and threshold + 3 elements") {
+	for (int count : { FORK_SMALL_THRESHOLD_FOR_TESTS - 1, FORK_SMALL_THRESHOLD_FOR_TESTS, FORK_SMALL_THRESHOLD_FOR_TESTS + 1, FORK_SMALL_THRESHOLD_FOR_TESTS + 3 }) {
+		if (count < 3) {
+			continue; // The re-insert checks need three distinct keys (thresholds 1 to 3).
+		}
+		check_small_boundary<int>(count);
+		check_small_boundary<String>(count);
+		check_small_boundary<Variant>(count);
+	}
+}
+
+TEST_CASE("[Fork][HashMap] A Dictionary holds \"a\" and &\"a\" as one key while it grows past the threshold") {
+	for (int count = 1; count <= FORK_SMALL_THRESHOLD_FOR_TESTS + 3; count++) {
+		Dictionary dict;
+		dict["a"] = 0;
+		for (int i = 1; i < count; i++) {
+			dict[i] = i;
+		}
+		dict[StringName("a")] = -1;
+		CHECK(dict.size() == count);
+		CHECK(dict.keys()[0].get_type() == Variant::STRING);
+		CHECK(int(dict["a"]) == -1);
+		CHECK(dict.has(StringName("a")));
+
+		Dictionary name_first;
+		name_first[StringName("a")] = 0;
+		for (int i = 1; i < count; i++) {
+			name_first[i] = i;
+		}
+		name_first["a"] = -1;
+		CHECK(name_first.size() == count);
+		CHECK(name_first.keys()[0].get_type() == Variant::STRING_NAME);
+		CHECK(int(name_first[StringName("a")]) == -1);
+	}
 }
 
 TEST_CASE("[Fork][HashMap] Erasing back below the threshold, then inserting again") {
@@ -525,17 +605,20 @@ TEST_CASE("[Fork][HashMap] clear() past the threshold, then inserts below it") {
 	CHECK(map.is_empty());
 	CHECK_FALSE(map.has(0));
 	CHECK(map.find(1) == map.end());
-	for (int i = 0; i < FORK_SMALL_THRESHOLD_FOR_TESTS / 2; i++) {
+	const int below = MAX(FORK_SMALL_THRESHOLD_FOR_TESTS / 2, 1);
+	Vector<int> expected;
+	for (int i = 0; i < below; i++) {
 		map.insert(50 - i, i);
+		expected.push_back(50 - i);
 	}
-	CHECK(map_keys(map) == Vector<int>{ 50, 49, 48, 47 });
-	CHECK(map[48] == 2);
+	CHECK(map_keys(map) == expected);
+	CHECK(map[51 - below] == below - 1);
 	CHECK_FALSE(map.has(0));
 	for (int i = 0; i < FORK_SMALL_THRESHOLD_FOR_TESTS * 2; i++) {
 		map.insert(i, -i);
 	}
-	CHECK(map.size() == uint32_t(FORK_SMALL_THRESHOLD_FOR_TESTS / 2 + FORK_SMALL_THRESHOLD_FOR_TESTS * 2));
-	CHECK(map[48] == 2);
+	CHECK(map.size() == uint32_t(below + FORK_SMALL_THRESHOLD_FOR_TESTS * 2));
+	CHECK(map[51 - below] == below - 1);
 	CHECK(map[3] == -3);
 	CHECK(map.last()->key == FORK_SMALL_THRESHOLD_FOR_TESTS * 2 - 1);
 }
@@ -570,6 +653,17 @@ TEST_CASE("[Fork][HashMap] Node memory of empty, single-element and cleared maps
 	CHECK(Memory::get_mem_usage() == cleared); // clear() returns every node byte
 
 	memdelete(map);
+	CHECK(Memory::get_mem_usage() == before);
+
+	// Variant keys never take the small path: a one-element map has upstream's index, which
+	// clear() keeps.
+	using VariantMap = HashMap<Variant, int>;
+	VariantMap *variant_map = memnew(VariantMap);
+	const uint64_t variant_empty = Memory::get_mem_usage();
+	variant_map->insert(Variant(1), 1);
+	variant_map->clear();
+	CHECK(Memory::get_mem_usage() > variant_empty);
+	memdelete(variant_map);
 	CHECK(Memory::get_mem_usage() == before);
 }
 #endif

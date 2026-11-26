@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Small-map HashMap without an index (HASH-07 candidate)
-description: HashMap behind FORK_BACKEND_HASHMAP_SMALL (default 0, every map with elements has its index; the value is the threshold, 1 to 16, first 8, alternative 4) - a map of at most threshold elements allocates no hash and element arrays and finds keys by walking its element list with the Comparator; the index is built from the list when an insert passes the threshold or reserve() asks for more, kept when erases take the map back below it, dropped by clear(). Nodes never move, so pointers and insertion order hold; sizeof(HashMap) unchanged. Built and pinned, alone and with every other Phase 3 candidate. MSVC (provisional): threshold 8, FAIL (engine), 68 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 profile: reading OTHER, the insert_16 cost (+97% after the whole micro suite, +13% with the dict_i64 cases alone) follows the heap state, not the list scan or the index rebuild.
+description: HashMap behind FORK_BACKEND_HASHMAP_SMALL (default 0, every map with elements has its index; the value is the threshold, 1 to 16, first 8, alternative 4) - a map of at most threshold elements allocates no hash and element arrays and finds keys by walking its element list with the Comparator; the index is built from the list when an insert passes the threshold or reserve() asks for more, kept when erases take the map back below it, dropped by clear(). Nodes never move, so pointers and insertion order hold; sizeof(HashMap) unchanged. Built and pinned, alone and with every other Phase 3 candidate. MSVC (provisional): threshold 8, FAIL (engine), 68 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 profile: reading OTHER, the insert_16 cost (+97% after the whole micro suite, +13% with the dict_i64 cases alone) follows the heap state, not the list scan or the index rebuild. Phase 3.1 design (user decision 2026-11-26): variant-out, Variant keys (Dictionary) never take the small path, the other key types keep it at threshold 8; pins follow the built threshold; candidate smallr built and contract-tested, rules frozen before its series.
 tags: [core, containers, hashmap, small-map, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-22T00:00:00Z }
@@ -14,7 +14,7 @@ sources:
     title: FORK_BACKEND_HASHMAP_SMALL (default 0)
   - id: pins
     resource: ../../tests/fork/test_fork_hash_contracts.cpp
-    title: The five threshold pins (FORK_SMALL_THRESHOLD_FOR_TESTS = 8)
+    title: The threshold pins (FORK_SMALL_THRESHOLD_FOR_TESTS is FORK_BACKEND_HASHMAP_SMALL, 8 when it is 0)
 ---
 
 # Design
@@ -395,3 +395,168 @@ whether a small map's cost follows the heap state (allocation sizes and
 order of the element list and of the index built at insert 9), for
 example by repeating the full-suite series with `FORK_BACKEND_ALLOCATOR=1`
 under the small map. The user chooses the design from this (03.1-04).
+
+# Phase 3.1 design (user decision 2026-11-26)
+
+**Chosen: variant-out.** Variant keys never take the small path. Dictionary
+and every `HashMap<Variant, ...>` keep upstream's index from the first
+insert, so they never cross the threshold. Every other key type (pointer,
+integer, StringName, String) keeps the Phase 3 small path at threshold 8.
+The user chose it from the four options of 03.1-04 after the profile read
+OTHER: "sure it seems fair to test it".
+
+- **Why this option.** None of the four options matched the OTHER reading
+  directly; variant-out was offered for SCAN. The rows that fail are all
+  Dictionary rows, so all Variant-keyed. After the whole `micro_engine`
+  suite they read: `dict_i64_insert_16` +97.46% and `dict_variant_insert_16`
+  +93.07% (template_release, effective floors 21.28% and 22.70%), and
+  `dict_sname_insert_16` +63.72% (floor 48.97%); Phase 3 read +143.7% and
+  +133.3%. The rows that won are pointer keys: `hashmap_tiny_ptr_hit_1` to
+  `_8`, -56% to -79% in Phase 3. They keep the small path.
+- **The profile numbers it rests on.** Of small8's 2,247 extra samples in
+  the full-suite profile, the list scan is about 13% (`_small_find` 109
+  inclusive, `Variant::hash_compare` +188), and the Windows heap about 40%
+  (`RtlAllocateHeap` +401, `RtlFreeHeap` +496 self) at equal allocation
+  counts. The cost depends on what ran before: +13.30% with the `dict_i64`
+  cases alone. Variant-out removes the scan and the build from the list for
+  Dictionary maps. Whether the heap share goes with them is not known: the
+  pointer, integer and String small maps that run before the `dict_*` cases
+  still allocate their nodes without an index. The heap-state question of
+  the results section was not measured in 03.1-04 (no series ran); the
+  03.1-05 series reads the outcome.
+- **Code** (`core/templates/hash_map.h`): `_SMALL_PATH` is
+  `!std::is_same_v<TKey, Variant>`. Every small branch (the lookups,
+  `insert()`, `operator[]`, `erase()`, `replace_key()`, `reserve()`,
+  `_copy_capacity()`) sits inside `if constexpr (_SMALL_PATH)`, so a
+  Variant-keyed map compiles to upstream's code. `clear()` frees the index
+  only on the small path; a Variant-keyed map keeps its index and clears it
+  with `memset`, as upstream does. `fork_backends.h` says that Variant keys
+  never take the small path. Defaults are unchanged (every macro 0).
+- **What it does not change.** The other key types still cross the
+  threshold at full cost. The Phase 3 REGRESSION rows outside the gate
+  (`hashmap_{i64,ptr}_hit_4096` +50% to +54%, `hashmap_{ptr,str}_miss_0`
+  +22% to +29%) are not Variant keys; this design does not address them,
+  and the micro gate below reads them.
+- **HASH-09 reading:** variant-out avoids the crossing for Variant keys
+  rather than making it cheaper. Dictionary and every `HashMap<Variant, ...>`
+  never take the small path; the other key types still cross at full cost.
+  The user's decision, 2026-11-26: "sure it seems fair to test it". Whether
+  HASH-09 counts as met is judged by the 03.1-05 series.
+- **IN-04 (03-REVIEW).** In small-map mode, `reserve(n)` and `HashMap(n)`
+  with `n` above the threshold build the index at once, at the reserved
+  capacity. Upstream allocates the same arrays on the first insert. Once a
+  map holds an element, its memory reads as upstream's.
+
+**Pins** (`tests/fork/test_fork_hash_contracts.cpp`, 03-REVIEW WR-02):
+`FORK_SMALL_THRESHOLD_FOR_TESTS` is `FORK_BACKEND_HASHMAP_SMALL`, or 8 when
+the macro is 0, so the pins follow the built threshold and pin upstream's
+growth in the control. New cases:
+
+- Maps of T-1, T, T+1 and T+3 elements (int, String and Variant keys,
+  filled with `insert()` and `operator[]`) keep the order and every address
+  recorded at insertion. Re-inserting the first, the middle and the last
+  key with `insert()`, a front insert and `operator[]` keeps the size, the
+  position and the address.
+- A Dictionary holds `"a"` and `&"a"` as one key, keeping the first key's
+  type, at every size from 1 to T+3.
+- `check_small_growth<Variant>()`.
+- In the node-memory pin (debug builds), a one-element `HashMap<Variant, int>`
+  keeps its index through `clear()` in every build.
+
+The `clear()` pin past the threshold now computes its expected keys from
+the threshold instead of a fixed list.
+
+Test results (MSVC 2026-11-26, candidate `smallr`,
+`FORK_BACKEND_HASHMAP_SMALL=8` with Variant keys out). `[Fork][Backends]`
+prints `FORK_BACKEND_HASHMAP_SMALL=8`. `*Fork*` passes in the editor bench
+tests build (100 cases, 7532 assertions), the template_release bench tests
+build (94, 7443) and the dev (`DEV_ASSERT`) tests build (100, 7532). Full
+`--test` on the editor bench tests build: 1597 passed, 0 failed, 9
+skipped. The default tests build (macro 0) passes the same 100 `*Fork*`
+cases and 1597 in all, so the new pins also pin upstream's growth at 8.
+Every default in `fork_backends.h` is still 0. The pins were written with
+the design and run first in the default build, where the design compiles
+away; they were not run against the Phase 3 small path at 8, where the
+Variant node-memory pin would fail by design.
+
+# Rules stated before measuring (Phase 3.1, MSVC)
+
+Written before the first Phase 3.1 series of the revised small map
+(03.1-05) and not changed after it starts. Candidate `smallr`:
+`FORK_BACKEND_HASHMAP_SMALL=8` with the variant-out design (HASH-09). The
+control is the plain `bench` variant of the same source (every macro 0),
+the previous side `02ed552e67`. Rows are judged against the effective
+floor, the larger of the A/A and layout floors in
+`devtools/bench/floors.json` ([benchmark protocol](/tooling/benchmark-protocol.md),
+"Layout-noise floor"). Start every new `smallr`, control and previous exe
+once before the first series, so the round planner does not read a cold
+first start.
+
+**Micro gate, run first:**
+
+```
+python devtools/bench/bench.py micro --name smallr --defines "FORK_BACKEND_HASHMAP_SMALL=8" \
+    --prev 02ed552e67 \
+    --target micro/hashmap_tiny_ptr_hit_1,micro/hashmap_tiny_ptr_hit_2,micro/hashmap_tiny_ptr_hit_3,micro/hashmap_tiny_ptr_hit_8 \
+    --out devtools/out/bench/p31-micro-smallr
+```
+
+| Target row (`ns_per_op`) | A/A floor | Layout floor | Effective floor | Phase 3 reading |
+| --- | --- | --- | --- | --- |
+| `micro/hashmap_tiny_ptr_hit_1` | 7.23% | 15.16% | 15.16% | -77% to -79% |
+| `micro/hashmap_tiny_ptr_hit_2` | 12.61% | 13.09% | 13.09% | faster |
+| `micro/hashmap_tiny_ptr_hit_3` | 7.19% | 12.46% | 12.46% | faster |
+| `micro/hashmap_tiny_ptr_hit_8` | 6.44% | 13.14% | 13.14% | -56% to -58% |
+
+- **Gate:** no `hashmap_*` row (the `hashmap_tiny_*` rows included) reads
+  REGRESSION against the same-source control, and the four tiny hit rows
+  read ACCEPT (the small-map wins kept). A REGRESSION, or a tiny hit row
+  that does not read ACCEPT, is FAIL (gate). `live_bytes` and `allocs` are
+  recorded where they change; small maps should drop both.
+- **Layout sentinel:** as the protocol says. With k above 0 the series is
+  repeated once (`--out` with a `-2` suffix). If the repeat also reads k
+  above 0, the MSVC micro result is "no evidence (layout sentinel k1, k2)",
+  neither PASS nor FAIL, and the engine series still runs. Both sentinel
+  lines are recorded here.
+
+**Engine series, only after the gate passes (or reads no evidence):**
+
+```
+python devtools/bench/bench.py compare --skip-build --name smallr --defines "FORK_BACKEND_HASHMAP_SMALL=8" \
+    --prev 02ed552e67 --target scene:reparent:10000,scene:script:10000 --workloads all \
+    --out devtools/out/bench/p31-smallr
+python devtools/bench/bench.py verdict --series devtools/out/bench/p31-smallr \
+    --rows scene:reparent:10000@editor,scene:script:10000@template_release
+```
+
+| Row | A/A floor | Layout floor | Effective floor | Phase 3 reading |
+| --- | --- | --- | --- | --- |
+| `scene:reparent:10000@editor` (`frame_ms_p50`, target) | 3.13% | 6.06% | 6.06% | 0.066 to 0.067 ms, within noise |
+| `scene:script:10000@template_release` (`frame_ms_p50`, target) | 1.79% | 10.53% | 10.53% | -5.2% |
+| `micro_engine` `dict_i64_insert_16@template_release` | 19.38% | 21.28% | 21.28% | +143.7% |
+| `micro_engine` `dict_i64_insert_16@editor` | 18.08% | 22.95% | 22.95% | +10.3% |
+| `micro_engine` `dict_variant_insert_16@template_release` | 21.55% | 22.70% | 22.70% | +133.3% |
+| `micro_engine` `dict_variant_insert_16@editor` | 17.08% | 21.21% | 21.21% | +9.5% |
+| `micro_engine` `dict_sname_insert_16@template_release` | 16.70% | 48.97% | 48.97% | +63.7% (03.1-02 series) |
+| `micro_engine` `dict_sname_insert_16@editor` | 14.34% | 180.11% | 180.11% | not recorded |
+| `micro_engine` `dict_str_insert_16@template_release` | 90.97% | 91.28% | 91.28% | +28.0% (03.1-02 series) |
+| `micro_engine` `dict_str_insert_16@editor` | 17.27% | 17.37% | 17.37% | +21% |
+
+- **Pass:** `verdict` prints PASS: one target row reads ACCEPT and no row
+  of the series (time and `peak_ws_mb`, every workload, editor and
+  template_release) reads REGRESSION or an unjudged token. That includes
+  the threshold-crossing cost: no `micro_engine` `dict_*_insert_16` row
+  and no `micro_engine` `hashmap_variant_*` row of either build reads
+  REGRESSION.
+- **Counts:** every `ALLOC-INCREASE` or `INCREASE` count row is explained
+  in this entry (for example a `reserve()` past the threshold that builds
+  the index at once, or a `clear()` that frees the index and builds it
+  again past the threshold), or it is a FAIL.
+- **Repeat:** a series that refuses, or that has more than a fifth of its
+  rounds clock-flagged, is repeated once; the repeat is the reading. The
+  fifth is counted over the measured rounds and again over every round
+  with the cold one; either count above a fifth calls for the repeat.
+- **Outcomes:** PASS, FAIL (gate), FAIL (engine), or **rejected, within
+  noise** when both targets read WITHIN-NOISE (Phase 3's -5.2% on
+  `scene:script:10000@template_release` is within its 10.53% effective
+  floor now). No default changes in `fork_backends.h`.
