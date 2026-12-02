@@ -1,5 +1,37 @@
 # Update log
 
+## 2026-12-02 (diginaat intake: lights and shadows)
+
+Taken from diginaat's fork (Diginaat/godot `dev`, commits `d8774ee16b`
+`474179e932` `dd08ee408d` `9ea56b2b87`). Its light bench
+(`devtools/test/light_bench.ps1`, `misc/light_bench_project`) was not
+taken; bench.py is the only benchmark driver, so the numbers below that
+come from it are diginaat's.
+
+* **Fixed**: [light cap](/project/light-cap-nearest.md): more visible omni,
+  spot or area lights than `max_clustered_elements` dropped the last ones
+  the cull listed (a near light could vanish); now the ones whose range is
+  nearest to the camera are kept, with a one-time warning. Test
+  `light_cap`.
+* **Added**: [cluster render buffer used size](/project/cluster-render-buffer-used-size.md):
+  the intermediate cluster buffer is laid out and cleared for the frame's
+  elements, not the limit; at `max_clustered_elements` 4096 and 128 lights
+  the GPU frame went from 0.583 to 0.309 ms (Vulkan).
+* **Added**: [receiver culling of directional shadow casters](/project/shadow-receiver-culling.md)
+  (`lights_and_shadows/directional_shadow/receiver_culling`, on):
+  per-cascade light-space receiver masks from the final depth pre-pass and
+  visible transparent bounds; the GPU-path shadow cull skips casters with
+  no receiver behind them. Adaptive. Same image in the new
+  `shadow_receivers` test. City bench with every cascade rendered per
+  frame: GPU frame 0.764 to 0.609 ms (street), 0.830 to 0.647 (rooftop);
+  neutral with the default far-cascade cache, whose kept cascades get no
+  receiver range.
+* **Added**: [render-thread cost of many lights halved](/project/light-fill-cpu.md):
+  `Light::linear_color`, a radix sort of the light depth order, and
+  instanced draws in `bake_cluster()`; `cluster_render.glsl` merges helper
+  lanes by cluster and element. 4096 lights: render CPU 0.888 to
+  0.470 ms, images bit-identical.
+
 ## 2026-12-02 (diginaat intake: adaptive VRS)
 
 Taken from diginaat's fork (Diginaat/godot `dev`, commits `c3a59a9f6d`

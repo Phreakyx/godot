@@ -215,6 +215,7 @@ void LightStorage::light_set_color(RID p_light, const Color &p_color) {
 	ERR_FAIL_NULL(light);
 
 	light->color = p_color;
+	light->linear_color = p_color.srgb_to_linear();
 }
 
 void LightStorage::light_set_param(RID p_light, RSE::LightParam p_param, float p_value) {
@@ -704,6 +705,64 @@ void LightStorage::free_light_data() {
 	}
 }
 
+uint32_t LightStorage::_select_light_candidates(LocalVector<LightInstanceDepthSort> &p_candidates, LightInstanceDepthSort *r_sort, const char *p_type) {
+	uint32_t count = p_candidates.size();
+	if (count > max_lights) {
+		// Keep the lights nearest to the camera by their range, not the first
+		// ones the cull listed: a far light is the one to leave out.
+		SortArray<LightInstanceDepthSort, LightInstanceReachCompare> selector;
+		selector.nth_element(0, count, max_lights, p_candidates.ptr());
+		WARN_PRINT_ONCE(vformat("%d %s lights are visible, more than rendering/limits/cluster_builder/max_clustered_elements (%d): the ones farthest from the camera are not drawn. Raise the limit to draw them.", count, p_type, max_lights));
+		count = max_lights;
+	}
+	if (count > 0) {
+		memcpy(r_sort, p_candidates.ptr(), count * sizeof(LightInstanceDepthSort));
+	}
+	return count;
+}
+
+void LightStorage::_sort_lights_by_depth(LightInstanceDepthSort *p_lights, uint32_t p_count) {
+	if (p_count < 64) {
+		SortArray<LightInstanceDepthSort> sorter;
+		sorter.sort(p_lights, p_count);
+		return;
+	}
+	// The key: the depth's bits (a float that is never negative orders as an
+	// unsigned integer) above the light's index. Four 8-bit passes over the
+	// depth bits; each pass is stable, so equal depths keep the cull's order.
+	light_sort_keys[0].resize(p_count);
+	light_sort_keys[1].resize(p_count);
+	uint64_t *keys = light_sort_keys[0].ptr();
+	uint64_t *other = light_sort_keys[1].ptr();
+	for (uint32_t i = 0; i < p_count; i++) {
+		const float depth = MAX(p_lights[i].depth, 0.0f); // Also turns -0.0 into 0.0.
+		uint32_t bits;
+		memcpy(&bits, &depth, sizeof(bits));
+		keys[i] = (uint64_t(bits) << 32) | i;
+	}
+	for (uint32_t shift = 32; shift < 64; shift += 8) {
+		uint32_t offsets[256] = {};
+		for (uint32_t i = 0; i < p_count; i++) {
+			offsets[(keys[i] >> shift) & 0xff]++;
+		}
+		uint32_t total = 0;
+		for (uint32_t &offset : offsets) {
+			const uint32_t count = offset;
+			offset = total;
+			total += count;
+		}
+		for (uint32_t i = 0; i < p_count; i++) {
+			other[offsets[(keys[i] >> shift) & 0xff]++] = keys[i];
+		}
+		SWAP(keys, other);
+	}
+	light_sort_scratch.resize(p_count);
+	for (uint32_t i = 0; i < p_count; i++) {
+		light_sort_scratch[i] = p_lights[keys[i] & 0xffffffff];
+	}
+	memcpy(p_lights, light_sort_scratch.ptr(), p_count * sizeof(LightInstanceDepthSort));
+}
+
 void LightStorage::set_max_lights(const uint32_t p_max_lights) {
 	max_lights = p_max_lights;
 
@@ -738,6 +797,9 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	omni_light_count = 0;
 	spot_light_count = 0;
 	area_light_count = 0;
+	for (LocalVector<LightInstanceDepthSort> &candidates : light_candidates) {
+		candidates.clear();
+	}
 	uint32_t directional_contact_shadows_count = 0;
 
 	r_directional_light_soft_shadows = false;
@@ -781,7 +843,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					light_data.energy *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
 				}
 
-				Color linear_col = light->color.srgb_to_linear();
+				Color linear_col = light->linear_color;
 				light_data.color[0] = linear_col.r;
 				light_data.color[1] = linear_col.g;
 				light_data.color[2] = linear_col.b;
@@ -884,10 +946,6 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 				r_directional_light_count++;
 			} break;
 			case RSE::LIGHT_OMNI: {
-				if (omni_light_count >= max_lights) {
-					continue;
-				}
-
 				Transform3D light_transform = light_instance->transform;
 				const real_t distance = p_camera_transform.origin.distance_to(light_transform.origin);
 
@@ -903,16 +961,14 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					}
 				}
 
-				omni_light_sort[omni_light_count].light_instance = light_instance;
-				omni_light_sort[omni_light_count].light = light;
-				omni_light_sort[omni_light_count].depth = distance;
-				omni_light_count++;
+				LightInstanceDepthSort candidate;
+				candidate.light_instance = light_instance;
+				candidate.light = light;
+				candidate.depth = distance;
+				candidate.reach = distance - (light->param[RSE::LIGHT_PARAM_RANGE]);
+				light_candidates[0].push_back(candidate);
 			} break;
 			case RSE::LIGHT_SPOT: {
-				if (spot_light_count >= max_lights) {
-					continue;
-				}
-
 				Transform3D light_transform = light_instance->transform;
 				const real_t distance = p_camera_transform.origin.distance_to(light_transform.origin);
 
@@ -928,16 +984,14 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					}
 				}
 
-				spot_light_sort[spot_light_count].light_instance = light_instance;
-				spot_light_sort[spot_light_count].light = light;
-				spot_light_sort[spot_light_count].depth = distance;
-				spot_light_count++;
+				LightInstanceDepthSort candidate;
+				candidate.light_instance = light_instance;
+				candidate.light = light;
+				candidate.depth = distance;
+				candidate.reach = distance - (light->param[RSE::LIGHT_PARAM_RANGE]);
+				light_candidates[1].push_back(candidate);
 			} break;
 			case RSE::LIGHT_AREA: {
-				if (area_light_count >= max_lights) {
-					continue;
-				}
-
 				Transform3D light_transform = light_instance->transform;
 				const real_t distance = p_camera_transform.origin.distance_to(light_transform.origin);
 
@@ -953,30 +1007,25 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					}
 				}
 
-				area_light_sort[area_light_count].light_instance = light_instance;
-				area_light_sort[area_light_count].light = light;
-				area_light_sort[area_light_count].depth = distance;
-				area_light_count++;
+				LightInstanceDepthSort candidate;
+				candidate.light_instance = light_instance;
+				candidate.light = light;
+				candidate.depth = distance;
+				candidate.reach = distance - (light->param[RSE::LIGHT_PARAM_RANGE] + light->area_size.length() * 0.5f);
+				light_candidates[2].push_back(candidate);
 			}
 		}
 
 		light_instance->last_pass = RSG::rasterizer->get_frame_number();
 	}
 
-	if (omni_light_count) {
-		SortArray<LightInstanceDepthSort> sorter;
-		sorter.sort(omni_light_sort, omni_light_count);
-	}
+	omni_light_count = _select_light_candidates(light_candidates[0], omni_light_sort, "omni");
+	spot_light_count = _select_light_candidates(light_candidates[1], spot_light_sort, "spot");
+	area_light_count = _select_light_candidates(light_candidates[2], area_light_sort, "area");
 
-	if (spot_light_count) {
-		SortArray<LightInstanceDepthSort> sorter;
-		sorter.sort(spot_light_sort, spot_light_count);
-	}
-
-	if (area_light_count) {
-		SortArray<LightInstanceDepthSort> sorter;
-		sorter.sort(area_light_sort, area_light_count);
-	}
+	_sort_lights_by_depth(omni_light_sort, omni_light_count);
+	_sort_lights_by_depth(spot_light_sort, spot_light_count);
+	_sort_lights_by_depth(area_light_sort, area_light_count);
 
 	bool using_forward_ids = forward_id_storage->uses_forward_ids();
 
@@ -1020,7 +1069,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 		Transform3D light_transform = light_instance->transform;
 
 		float sign = light->negative ? -1 : 1;
-		Color linear_col = light->color.srgb_to_linear();
+		Color linear_col = light->linear_color;
 
 		light_data.attenuation = light->param[RSE::LIGHT_PARAM_ATTENUATION];
 
