@@ -4,9 +4,13 @@ extends Node3D
 ## Four modes: occlusion off, CLOD single pass (every selected group in depth,
 ## colour trimmed), CLOD two passes (groups occluded when last tested are left
 ## out of depth too) and two passes plus MultiMesh instance occlusion (colour
-## only). Three fixed views,
+## only), and that plus MultiMesh two-pass occlusion (instances occluded when
+## last tested are left out of depth too). Three fixed views,
 ## alternating mode order, pipelines warmed first. Prints GPU frame time and
 ## the depth-stage times from RD timestamps. Not a correctness test.
+## With the user argument --commands=ab every mode also runs with
+## rendering/geometry/cluster_lod/compact_commands off (one indirect record per
+## group), alternating with the compact streams in the same process.
 
 signal stages_ready(stages: Dictionary)
 
@@ -14,13 +18,15 @@ const BLOCKS := 8
 const SPACING := 26.0
 const BUILDING := 18.0
 const FRAMES := 240
-const MODES: Array[String] = ["off", "single", "two_pass", "two_pass+mm"]
+const MODES: Array[String] = ["off", "single", "two_pass", "two_pass+mm", "two_pass+mm2"]
 const VIEWS: Array[String] = ["street", "corner", "aerial"]
 var _camera: Camera3D
 var _objects := 0
 var _source_triangles := 0
 var _props := 0
 var _prop_triangles := 0
+# [mode index, compact commands] pairs, run in this order and reversed.
+var _cases: Array[Array] = []
 
 
 func _dense_mesh() -> ArrayMesh:
@@ -50,8 +56,8 @@ func _ready() -> void:
 	var world := WorldEnvironment.new()
 	world.environment = environment
 	add_child(world)
-	# No shadows: shadow passes draw CLOD meshes from source geometry, which
-	# would dominate the frame and does not depend on occlusion.
+	# No shadows: shadow passes do not depend on occlusion (shadow_clod.gd
+	# measures them).
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, 30, 0)
 	add_child(sun)
@@ -127,6 +133,11 @@ func _ready() -> void:
 	_camera.far = 600.0
 	add_child(_camera)
 	_camera.current = true
+	var ab := OS.get_cmdline_user_args().has("--commands=ab")
+	for mode in MODES.size():
+		_cases.append([mode, true])
+		if ab:
+			_cases.append([mode, false])
 	_run.call_deferred()
 
 
@@ -147,10 +158,17 @@ func _view(index: int) -> void:
 		_camera.look_at(Vector3.ZERO)
 
 
-func _mode(index: int) -> void:
+func _case_name(test: Array) -> String:
+	return MODES[test[0]] + ("" if test[1] else "/records")
+
+
+func _mode(test: Array) -> void:
+	var index: int = test[0]
+	ProjectSettings.set_setting("rendering/geometry/cluster_lod/compact_commands", test[1])
 	ProjectSettings.set_setting("rendering/geometry/cluster_lod/occlusion_enabled", index > 0)
 	ProjectSettings.set_setting("rendering/geometry/cluster_lod/occlusion_two_pass", index >= 2)
-	ProjectSettings.set_setting("rendering/geometry/multimesh_gpu_culling/occlusion", index == 3)
+	ProjectSettings.set_setting("rendering/geometry/multimesh_gpu_culling/occlusion", index >= 3)
+	ProjectSettings.set_setting("rendering/geometry/multimesh_gpu_culling/occlusion_two_pass", index == 4)
 
 
 func _read_stages() -> void:
@@ -204,29 +222,32 @@ func _run() -> void:
 	const KEYS: Array[String] = ["gpu", "depth", "phase1", "hzb", "phase2", "mm_occlusion", "opaque"]
 	for view in VIEWS.size():
 		_view(view)
-		for warm in MODES.size():
+		for warm in _cases:
 			_mode(warm)
 			for frame in 60:
 				await RenderingServer.frame_post_draw
 		var samples := {}
-		for mode in MODES:
+		for test in _cases:
+			var mode := _case_name(test)
 			samples[mode] = {}
 			for key in KEYS:
 				samples[mode][key] = [] as Array[float]
 		for repeat in 2:
-			for k in MODES.size():
-				var m := k if repeat == 0 else MODES.size() - 1 - k
-				_mode(m)
+			for k in _cases.size():
+				var test: Array = _cases[k if repeat == 0 else _cases.size() - 1 - k]
+				var mode := _case_name(test)
+				_mode(test)
 				for frame in 30:
 					await RenderingServer.frame_post_draw
 				for frame in FRAMES:
 					await RenderingServer.frame_post_draw
-					samples[MODES[m]].gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
+					samples[mode].gpu.append(RenderingServer.viewport_get_measured_render_time_gpu(rid))
 					RenderingServer.call_on_render_thread(_read_stages)
 					var stages: Dictionary = await stages_ready
 					for key in stages:
-						samples[MODES[m]][key].append(stages[key])
-		for mode in MODES:
+						samples[mode][key].append(stages[key])
+		for test in _cases:
+			var mode := _case_name(test)
 			var row := PackedStringArray()
 			for key in KEYS:
 				row.append("%s_p50=%.3f" % [key, _percentile(samples[mode][key], 0.5)])
@@ -234,11 +255,11 @@ func _run() -> void:
 			# A bench whose stages did not run measures nothing.
 			if _percentile(samples[mode].gpu, 0.5) <= 0.0 or _percentile(samples[mode].depth, 0.5) <= 0.0 or _percentile(samples[mode].opaque, 0.5) <= 0.0:
 				printerr("HZB_BENCH_FAIL: %s view=%s mode=%s has no GPU or stage times" % [driver, VIEWS[view], mode])
-			print("HZB_BENCH: %s view=%s mode=%-11s %s" % [driver, VIEWS[view], mode, " ".join(row)])
+			print("HZB_BENCH: %s view=%s mode=%-19s %s" % [driver, VIEWS[view], mode, " ".join(row)])
 		# Counters after timing: polling records for 120 frames, which the next
 		# view's warm-up (240 frames) covers.
 		for m in MODES.size():
-			_mode(m)
+			_mode([m, true])
 			for frame in 8:
 				await RenderingServer.frame_post_draw
 			var after := Engine.get_frames_drawn()
@@ -251,5 +272,5 @@ func _run() -> void:
 			var expect_occlusion := m > 0 and VIEWS[view] != "aerial"
 			if int(stats.get("clod_groups_visible", 0)) <= 0 or (expect_occlusion and int(stats.get("hzb_groups_occluded", 0)) <= 0) or (m == 3 and int(stats.get("hzb_instances_occluded", 0)) <= 0):
 				printerr("HZB_BENCH_FAIL: %s view=%s mode=%s did not exercise CLOD or occlusion: %s" % [driver, VIEWS[view], MODES[m], stats])
-			print("HZB_BENCH_STATS: %s view=%s mode=%-11s clod_groups_visible=%d clod_triangles_visible=%d hzb_groups_occluded=%d hzb_triangles_occluded=%d hzb_triangles_deferred=%d hzb_triangles_recovered=%d multimesh_instances_visible=%d hzb_instances_occluded=%d" % [driver, VIEWS[view], MODES[m], stats.get("clod_groups_visible", -1), stats.get("clod_triangles_visible", -1), stats.get("hzb_groups_occluded", -1), stats.get("hzb_triangles_occluded", -1), stats.get("hzb_triangles_deferred", -1), stats.get("hzb_triangles_recovered", -1), stats.get("multimesh_instances_visible", -1), stats.get("hzb_instances_occluded", -1)])
+			print("HZB_BENCH_STATS: %s view=%s mode=%-11s clod_groups_visible=%d clod_triangles_visible=%d hzb_groups_occluded=%d hzb_triangles_occluded=%d hzb_triangles_deferred=%d hzb_triangles_recovered=%d multimesh_instances_visible=%d hzb_instances_occluded=%d multimesh_depth_instances=%d clod_surfaces=%d meshes_occluded=%d meshes_depth_deferred=%d" % [driver, VIEWS[view], MODES[m], stats.get("clod_groups_visible", -1), stats.get("clod_triangles_visible", -1), stats.get("hzb_groups_occluded", -1), stats.get("hzb_triangles_occluded", -1), stats.get("hzb_triangles_deferred", -1), stats.get("hzb_triangles_recovered", -1), stats.get("multimesh_instances_visible", -1), stats.get("hzb_instances_occluded", -1), stats.get("multimesh_depth_instances", -1), stats.get("clod_surfaces", -1), stats.get("meshes_occluded", -1), stats.get("meshes_depth_deferred", -1)])
 	get_tree().quit(0)

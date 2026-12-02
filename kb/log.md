@@ -1,5 +1,50 @@
 # Update log
 
+## 2026-12-02 (diginaat intake: geometry and occlusion)
+
+Taken from diginaat's fork (Diginaat/godot `dev`, commits `d2b8f81716`
+`bd91e2aa16` `65baada4b0` `111078c8b3` `1e85ad2566` `b31fae70f0`
+`d510700073` `07695fcfd3` `67bf618001` `708942ec4d` `ab296ee937`
+`ab0c8b779b`). Cluster LOD stays on by default: diginaat's D041 (off) was
+not taken ([decisions](../knowledge/TECHNICAL_DECISIONS.md)).
+
+* **Added**: [Cluster LOD debug draw mode](/project/resident-clod-raster.md#debug-view)
+  (`Viewport.DEBUG_DRAW_CLUSTER_LOD`, editor Display Advanced > Cluster LOD).
+* **Added**: [per-instance cluster LOD](/project/resident-clod-raster.md#per-instance-control)
+  (`MeshInstance3D.cluster_lod`, `INSTANCE_FLAG_USE_CLUSTER_LOD`,
+  `rendering/geometry/cluster_lod/mesh_instance_default`, false: no
+  enter-tree cooking existed before, so the old behavior is kept).
+* **Added**: [GPU occlusion for CPU render list meshes](/project/mesh-occlusion.md)
+  (`rendering/geometry/mesh_occlusion/enabled`, default on).
+* **Changed**: the `rendering/geometry/*` settings are registered in
+  `RenderingServer::init()`, so they exist with every rendering method;
+  their defaults are unchanged.
+* **Added**: [two-pass MultiMesh occlusion](/project/multimesh-two-pass.md)
+  (`multimesh_gpu_culling/occlusion_two_pass`), with batched selection
+  dispatches (valley 96-101% of one pass, street grid 9-11% faster).
+* **Fixed**: [cluster LOD skipped repeat-batched elements](/project/clod-skipped-for-batched-elements.md):
+  CLOD-eligible surfaces are no longer batched (street grid 14-37% faster).
+* **Added**: [two-pass depth for CPU list meshes](/project/mesh-occlusion.md#two-pass-depth-2026-11-24-gpu-first-plan-g3)
+  (`mesh_occlusion/two_pass`) and [for the GPU path](/project/mesh-occlusion.md#two-pass-depth-for-the-gpu-path-2026-11-24)
+  (`gpu_instances/occlusion_two_pass`); CLOD viewport budget 2^20 groups
+  and 16,384 draws.
+* **Resolved**: [CLOD two-pass zero draws](/project/clod-two-pass-zero-draws.md)
+  by [compact CLOD commands](/project/compact-clod-commands.md):
+  `RenderingDevice::draw_list_draw_indirect_count()`,
+  `SUPPORTS_DRAW_INDIRECT_COUNT`, `cluster_lod/compact_commands`
+  (`hzb_bench` GPU frame 2.2-5.5x faster on Vulkan, 1.6-3.3x on D3D12).
+* **Added**: [shadow CLOD](/project/shadow-clod.md) (`cluster_lod/shadows`,
+  `cluster_lod/shadow_error_texels` 1.0): shadow stage 0.86-0.93 to
+  0.08-0.10 ms in diginaat's `shadow_clod_bench` (driver not taken into
+  this fork; bench.py is the only benchmark driver; the scene is in
+  `misc/large_world_test_project/shadow_clod.tscn`).
+* **Fixed**: the valley smoke's "disabled" mode also turns off
+  `mesh_occlusion/enabled` and `gpu_instances/occlusion`, so no HZB is
+  built there.
+* **Updated**: [mesh occlusion](/project/mesh-occlusion.md):
+  `mesh_occlusion_bench.tscn`; CPU-list batches stay local while mesh
+  occlusion is on (street GPU frame 1.043 to 0.570 ms).
+
 ## 2026-12-02 (diginaat intake: DDGI fixes)
 
 Taken from diginaat's fork (Diginaat/godot `dev`, commits `9c13aba514`

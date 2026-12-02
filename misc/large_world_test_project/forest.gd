@@ -209,7 +209,12 @@ func _capture(enabled: bool, frames := 32) -> Image:
 	ProjectSettings.set_setting("rendering/geometry/multimesh_gpu_culling/shadows", enabled)
 	ProjectSettings.set_setting("rendering/geometry/cluster_lod/enabled", enabled)
 	ProjectSettings.set_setting("rendering/geometry/cluster_lod/error_pixels", 0.0)
+	# Finest groups in the shadow passes too (shadow CLOD), so shadows match the source.
+	ProjectSettings.set_setting("rendering/geometry/cluster_lod/shadow_error_texels", 0.0)
 	ProjectSettings.set_setting("rendering/geometry/cluster_lod/occlusion_enabled", enabled)
+	# The HZB is also built for mesh occlusion and the GPU path's occlusion; off in the source view.
+	ProjectSettings.set_setting("rendering/geometry/mesh_occlusion/enabled", enabled)
+	ProjectSettings.set_setting("rendering/geometry/gpu_instances/occlusion", enabled)
 	for frame in frames:
 		await RenderingServer.frame_post_draw
 	RenderingServer.call_on_render_thread(_read_profile)
@@ -217,7 +222,8 @@ func _capture(enabled: bool, frames := 32) -> Image:
 	for stage in profile.size():
 		var count: int = profile[stage]
 		if enabled and _overview and stage == 0:
-			if count != 0:
+			# MultiMesh HZB occlusion tests fully visible instances too (keep_fully_inside).
+			if count != 0 and not bool(ProjectSettings.get_setting("rendering/geometry/multimesh_gpu_culling/occlusion")):
 				_failures.append("fully visible MultiMesh still dispatched GPU culling")
 		elif enabled and _overview and stage == 3:
 			pass # The overview lies beyond the directional shadow distance.

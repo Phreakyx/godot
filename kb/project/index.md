@@ -25,6 +25,12 @@
 * [Native MultiMesh culling](/project/native-multimesh-culling.md) - opt-in GPU frustum tests, stable IDs, viewport-owned commands and fallback
 * [Cluster hierarchy cooker](/project/cluster-hierarchy-cooker.md) - source-index LOD trees, boundary locks, checked resource and complete reference cuts
 * [GPU cluster selection](/project/gpu-cluster-selection.md) - ancestor-veto cuts, projected-error/frustum selection and guarded native commands
+* [Two-pass MultiMesh occlusion](/project/multimesh-two-pass.md) - hidden-last-frame instances left out of the depth pre-pass; exact; street grid 7-12% faster, open valley 1-7% slower
+* [Cluster LOD skips repeat-batched elements](/project/clod-skipped-for-batched-elements.md) - shared meshes with same-shader materials batched since material tables, so no CLOD; fixed (G5): CLOD-eligible surfaces are not batched
+* [CLOD two-pass costs more than it saves](/project/clod-two-pass-zero-draws.md) - one indirect record per group in every pass, mostly empty; two_pass 27-32% slower than off in hzb_bench; resolved by compact command streams
+* [Cluster LOD in shadow passes](/project/shadow-clod.md) - every cascade, spot and cube face selects its own cut with the error in shadow-map texels; shadow stage 9-11x faster, GPU frame 2.2-2.6x in shadow_clod_bench
+* [Compact CLOD command streams](/project/compact-clod-commands.md) - selection and HZB kernels append only drawn groups, passes draw with a GPU count; hzb_bench GPU frame 2.2-5.5x faster on Vulkan, 1.6-3.3x on D3D12
+* [GPU occlusion for CPU render list meshes](/project/mesh-occlusion.md) - HZB-tested indirect draws for every opaque CPU-list mesh (lightmapped, skinned, fading...); exact images, 20 of 20 hidden meshes skipped; batches kept local, street bench GPU frame 1.043 to 0.570 ms
 * [Resident CLOD raster](/project/resident-clod-raster.md) - native storage, viewport commands, original vertex/material pipelines and conventional fallback
 * [Cluster scene import](/project/cluster-scene-import.md) - final-source cook/cache, shared meshes, unsupported fallback and optimized shadows
 * [Current-frame CLOD HZB](/project/current-frame-clod-hzb.md) - farthest-depth reduction, opaque-only rejection and conservative current-frame recovery

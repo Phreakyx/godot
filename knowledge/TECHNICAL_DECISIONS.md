@@ -901,3 +901,13 @@ editor, and the next open shows no warning. The dialog gets its width at
 construction (`set_min_size`); with the width only passed to
 `popup_centered()`, its first popup was about 600 px tall with empty space.
 The several-projects path builds but was not clicked through.
+
+## D041 (diginaat 1b4a9bfdbf, cluster LOD off by default): not taken
+
+diginaat's fork turned `rendering/geometry/cluster_lod/enabled` off by
+default on 2026-11-27 (its D041). This fork does not take it: cluster LOD
+stays on (D035, user decision D-03 of Phase 3.2), and no taken commit
+depends on it. The per-node control that came with the intake
+(`MeshInstance3D.cluster_lod`, `rendering/geometry/cluster_lod/mesh_instance_default`,
+false) only decides whether a mesh without cluster data is cooked at enter
+tree; meshes that already have cluster data still draw with cluster LOD.

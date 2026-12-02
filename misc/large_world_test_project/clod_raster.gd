@@ -18,9 +18,14 @@ var _expect_hzb := true
 func _ready() -> void:
 	ProjectSettings.set_setting(OCCLUSION, true)
 	# The HZB timestamp counts every build of the shared pyramid; only CLOD
-	# may build it here (the GPU path and MultiMesh occlusion are on by default).
+	# may build it here (the GPU path, MultiMesh and mesh occlusion are on by default).
 	ProjectSettings.set_setting("rendering/geometry/gpu_instances/occlusion", false)
 	ProjectSettings.set_setting("rendering/geometry/multimesh_gpu_culling/occlusion", false)
+	ProjectSettings.set_setting("rendering/geometry/mesh_occlusion/enabled", false)
+	# Camera CLOD only: shadow passes keep the source mesh here, so the
+	# receiver pixels below show that camera cuts never reach them (shadow
+	# passes with their own cut: shadow_clod.gd).
+	ProjectSettings.set_setting("rendering/geometry/cluster_lod/shadows", false)
 	_camera = Camera3D.new()
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_camera.size = 12
