@@ -67,15 +67,17 @@ contract pins stay for every candidate: they pin behavior, not a backend.
 
 State after the MSVC series (2026-12-02). Each candidate was measured on
 MSVC by rules frozen before its series; an MSVC rejection is final, so the
-two rejected hash candidates were deleted before the Linux session, and
-their code is last at `8129fdd89f`. The allocator stays, off by default,
-because the Linux session still measures its process-wide override (value
-3, ALLOC-04) on GCC and Clang; its fate is decided after that.
+two rejected hash candidates were deleted, and their code is last at
+`8129fdd89f`. The allocator's value 2 was rejected on MSVC; its code stays
+in the tree, off by default, because Phase 3.3 re-judges value 1 under the
+revised allocator rule (user decision 2026-12-02). ALLOC-04, the Linux
+process-wide override (value 3), was dropped unmeasured (user decision
+2026-12-02: no Linux series).
 
 | Candidate | Macro and value | MSVC outcome | State |
 | --- | --- | --- | --- |
 | HASH-08, `tkh2` | `FORK_BACKEND_TABLE_KEY_HASH=1` (128-bit fold) | Micro gate PASS; engine FAIL in the series and its repeat | Deleted, last at `8129fdd89f`; [table-key hash](/project/table-key-hash.md) |
-| ALLOC-03, `alloc2` | `FORK_BACKEND_ALLOCATOR=2` (purge delay 0) | Micro information only; engine FAIL | Kept, default 0, until ALLOC-04; [mimalloc](/project/mimalloc-allocator.md) |
+| ALLOC-03, `alloc2` | `FORK_BACKEND_ALLOCATOR=2` (purge delay 0) | Micro information only; engine FAIL: value 2 rejected on MSVC | Kept, default 0; value 1 re-judged in Phase 3.3 under the revised allocator rule (user decision 2026-12-02); [mimalloc](/project/mimalloc-allocator.md) |
 | HASH-09, `smallr` | `FORK_BACKEND_HASHMAP_SMALL=8`, Variant keys out | Micro gate PASS; engine FAIL, HASH-09 not met | Deleted, last at `8129fdd89f`; [small map](/project/hashmap-small-map.md) |
 
 Remaining macros: `FORK_BACKEND_SELFTEST` (read by no container) and

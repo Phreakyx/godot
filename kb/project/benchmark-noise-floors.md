@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: A/A noise floors on the i9-14900K (MSVC, GCC, Clang)
-description: The largest paired difference between two same-source builds for every suite workload, metric and build type, and for every micro case, on MSVC, GCC and Clang; frame floors 1-15% (cheap Linux frames up to 53% from one round), level 0.3-8%, gdbench cases median 2-4%, micro cases median 5-7%; perf counters next to the Linux medians; Linux peak memory of the small workloads still to measure. MSVC layout floors (Phase 3.1, three twins): frame rows up to 18.8%, one-sided offsets of 5-10% where A/A was 1-2%, case medians about doubled.
+description: The largest paired difference between two same-source builds for every suite workload, metric and build type, and for every micro case, on MSVC, GCC and Clang; frame floors 1-15% (cheap Linux frames up to 53% from one round), level 0.3-8%, gdbench cases median 2-4%, micro cases median 5-7%; perf counters next to the Linux medians; Linux peak memory of the small workloads not measured (BENCH-13 dropped 2026-12-02, MSVC decides). MSVC layout floors (Phase 3.1, three twins, BENCH-12 met): frame rows up to 18.8%, one-sided offsets of 5-10% where A/A was 1-2%, case medians about doubled.
 tags: [benchmark, noise-floor, msvc, gcc, clang, linux, i9-14900K, phase-2]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T03:00:00Z }
@@ -182,15 +182,18 @@ micro_engine on template_release, per compiler) are left out of
 `floors.json`, so `compare` reports `NO-FLOOR` for them, not a verdict.
 The runner now hashes in chunks and refuses a child peak that is not
 above its own (`bench_linux.child_peak_bytes`); the next CachyOS session
-re-measures these floors (`aa --workloads all` per compiler). Editor
+would have re-measured these floors (`aa --workloads all` per compiler);
+BENCH-13 dropped that (below). Editor
 startup, the level and micro_engine on editor peaked above the runner,
 so their floors are real. See
 [the mistake](/mistakes/child-peak-rss-inherits-the-runners.md).
 
-**Moved to Phase 3.1 (BENCH-13, 2026-11-23).** Phase 3 ended without a
-Linux series, so the Linux peak-memory floors of the small workloads and
-the Linux tiny-maps micro floors are measured in Phase 3.1; `floors.json`
-is unchanged.
+**Dropped (BENCH-13, user decision 2026-12-02).** Phase 3 moved the Linux
+peak-memory floors of the small workloads and the Linux tiny-maps micro
+floors to Phase 3.1 (BENCH-13). Phase 3.1 dropped them unmeasured: MSVC
+results decide, and there is no Linux series, so no Linux floors or
+layout floors are measured. The 34 entries stay out of `floors.json`
+and read `NO-FLOOR`.
 
 ## Counters (perf stat, one pass per binary after the timed rounds)
 
@@ -469,6 +472,17 @@ previous 685.8 MB (683.9-689.5, 0.54% at most), control 684.1 MB
 previous 1641-1645 ms, control 1640-1643 ms, candidate (mimalloc)
 1434-1436 ms. One level per binary; the first S0 run read the same
 (previous 683.7 MB, control 685.4 MB, candidate 681.8 MB, all within 0.49%).
+
+# Phase 3.1 outcome
+
+- **BENCH-12 met on MSVC.** 1975 `layout|...|msvc` keys (910 engine rows,
+  1065 micro cases) from the twins K = 1-3; 505 of the 576 Phase 3 rows
+  beyond their A/A floor are within the effective floor. The two-level
+  editor_startup peak was the shared doc cache, fixed by a cache per
+  binary (peaks within 1.06% of each binary's median).
+- **BENCH-13 dropped** by the user's decision of 2026-12-02: MSVC decides,
+  with no Linux series and no Linux floors or layout floors. The 34 Linux
+  peak floors of the small workloads stay `NO-FLOOR`.
 
 # Allocation counts in the A/A run
 

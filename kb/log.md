@@ -1,5 +1,28 @@
 # Update log
 
+## 2026-12-02 (Phase 3.1 outcome on MSVC)
+
+* **Updated**: [container contracts](/project/container-contracts.md):
+  "Phase 3.1 candidates": alloc2 is "value 2 rejected on MSVC; value 1
+  re-judged in Phase 3.3 under the revised allocator rule (user decision
+  2026-12-02)", code kept, off by default; ALLOC-04 dropped unmeasured
+  (no Linux series). tkh2 and smallr deleted, code last at `8129fdd89f`.
+* **Updated**: [noise floors](/project/benchmark-noise-floors.md): new
+  section "Phase 3.1 outcome". BENCH-12 met on MSVC (1975 layout keys,
+  1065 micro; 505 of 576 Phase 3 rows within the effective floor; the
+  editor_startup peak was the shared doc cache, fixed per binary);
+  BENCH-13 dropped (user decision 2026-12-02), the 34 Linux peak floors
+  stay `NO-FLOOR`. Description and index line updated.
+* **Updated**: [family shares](/project/family-shares.md): Phase 3.1
+  outcomes for allocation (value 2 FAIL on 30 rows, value 1 to Phase 3.3)
+  and hash tables (HASH-08 and HASH-09 FAIL (engine), deleted); the
+  formatting (Phase 4) and trees/lists skips confirmed by the user on
+  2026-12-02. Description and index line updated.
+* **Updated**: [unit-test baseline](/project/unit-test-baseline.md):
+  Phase 3.1 final (MSVC, `0985a8eaeb`): 1597/1597, 9 skipped, `*Fork*`
+  100/100 in the tests and dev tests builds, equal to 03.1-06; smoke and
+  the runner unit tests passed.
+
 ## 2026-12-02 (Phase 3.1: candidates share one control, no previous build, MSVC decides)
 
 * **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): user

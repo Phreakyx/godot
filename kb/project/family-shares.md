@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Container family shares and build-or-skip decisions (i9-14900K, MSVC, GCC, Clang)
-description: Each container family's share of every suite workload on editor and template_release with MSVC, GCC and Clang, its best plausible speedup, max gain against the target workload's A/A floor and the final decision; build allocation (34.0% of scene:instance on GCC), hash tables (15.7% of scene:reparent on GCC) and CowData (23.2% of script:script on Clang); Variant containers kept on the table (build) by the maintainer against the rule's skip, on two Linux workloads that clear their floors; skip formatting and trees/lists.
+description: Each container family's share of every suite workload on editor and template_release with MSVC, GCC and Clang, its best plausible speedup, max gain against the target workload's A/A floor and the final decision; build allocation (34.0% of scene:instance on GCC), hash tables (15.7% of scene:reparent on GCC) and CowData (23.2% of script:script on Clang); Variant containers kept on the table (build) by the maintainer against the rule's skip, on two Linux workloads that clear their floors; skip formatting and trees/lists (confirmed 2026-12-02); Phase 3 and 3.1 accepted no allocation or hash candidate.
 tags: [benchmark, profiling, containers, allocation, hashing, msvc, gcc, clang, linux, i9-14900K, phase-2]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T22:00:00Z }
@@ -214,6 +214,14 @@ default, revised in Phase 3.1), and the per-map node pool was within noise
 on its target and failed on 82 rows ([node pool](/project/hashmap-node-pool.md);
 deleted). Both were rejected on MSVC, which is final; no Linux series ran.
 
+**Phase 3.1 outcome (2026-12-02): nothing accepted.** Value 2 of the
+mimalloc candidate (ALLOC-03, purge delay 0) kept `script:script`
+template_release at -23.65% with the gdbench peak within noise in the
+purge sweep, then read FAIL (engine) in its MSVC series on 30 REGRESSION
+rows: value 2 is rejected on MSVC. The code stays, off by default; Phase
+3.3 re-judges value 1 under the revised allocator rule (user decision
+2026-12-02). ALLOC-04 (the Linux override) was dropped unmeasured.
+
 ## Hash tables
 
 Largest share: GCC `scene:reparent:10000` editor 15.7% (Clang 15.4%,
@@ -244,6 +252,15 @@ baseline, every hash candidate was rejected on MSVC, which is final:
 both targets faster) and the [small map](/project/hashmap-small-map.md)
 (engine, `scene:script` faster) are kept, off by default, for Phase 3.1.
 The share is still there to win: Phase 3.1 revises the kept two.
+
+**Phase 3.1 outcome (2026-12-02): nothing accepted.** HASH-08 (the
+table-key hash with a 128-bit fold) passed the micro gate and read FAIL
+(engine) on MSVC in its series and the repeat. HASH-09 (the small map
+with Variant keys out) read FAIL (engine) on 11 rows:
+`dict_i64_insert_16` +82.18% and `dict_variant_insert_16` +85.41% in
+template_release, though its target `scene:script:10000` template_release
+was -10.93%. Both were rejected on MSVC and deleted (code last at
+`8129fdd89f`).
 
 ## Variant containers
 
@@ -297,6 +314,9 @@ so no published factor (Ryu[^ryu] for floats, say) can change it:
 `%` operator is the largest allocation caller on MSVC); a fix there is an
 allocation candidate.
 
+**Skip confirmed by the user (2026-12-02).** Phase 4 (formatting) is not
+run: the largest share is 1.9% (GCC), 1.4% on MSVC.
+
 ## Trees/lists
 
 Largest share: Clang `scene:instance:10000` template_release 1.3% (GCC
@@ -304,6 +324,9 @@ and MSVC 0.9%). RBMap and RBSet are within 0.9-1.5x of the fastest tree
 control (`std::map`, `gtl::btree`) in the micro tier
 (`rbmap_str_insert_256` 1.47x the best on MSVC). Max gain 0.4% against
 8.31% (and on GCC 0.3% against 1.33%): **skip**.
+
+**Skip confirmed by the user (2026-12-02).** The trees/lists verdict is
+not run: the largest share is 1.3% (Clang), 0.9% on MSVC.
 
 # Against the Ryzen hypothesis and the near-noise concern
 

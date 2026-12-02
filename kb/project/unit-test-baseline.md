@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Unit-test baseline per stage of the groundwork phase
-description: Full --test results of the tests build at each stage (pre-sync first), so a later failure is compared with the stage before it; pre-sync 143b8865d6 passes 1482/1482, post-sync, post-NVIDIA and C++20 (MSVC) 1497/1497, contracts (MSVC) 1564/1564, 3 skipped each; the bench cases (MSVC) add 10 skipped [Bench] cases, 1564/1564 with 13 skipped (6 cases, 9 skipped, since 02-10); contracts (GCC) and (Clang) on CachyOS 1570/1570 with 9 skipped, [Fork] 67/67 on GCC, Clang and the GCC dev build. Phase 3 final (MSVC): 1595/1595, 9 skipped; on GCC and Clang 1601/1601, 9 skipped, [Fork] 98/98, and 99/99 in the dev builds with the three kept macros on.
+description: Full --test results of the tests build at each stage (pre-sync first), so a later failure is compared with the stage before it; pre-sync 143b8865d6 passes 1482/1482, post-sync, post-NVIDIA and C++20 (MSVC) 1497/1497, contracts (MSVC) 1564/1564, 3 skipped each; the bench cases (MSVC) add 10 skipped [Bench] cases, 1564/1564 with 13 skipped (6 cases, 9 skipped, since 02-10); contracts (GCC) and (Clang) on CachyOS 1570/1570 with 9 skipped, [Fork] 67/67 on GCC, Clang and the GCC dev build. Phase 3 final (MSVC): 1595/1595, 9 skipped; on GCC and Clang 1601/1601, 9 skipped, [Fork] 98/98, and 99/99 in the dev builds with the three kept macros on. Phase 3.1 final (MSVC, 0985a8eaeb): 1597/1597, 9 skipped, [Fork] 100/100 in the tests and dev tests builds.
 tags: [testing, baseline, phase-1]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-19T23:21:34Z }
@@ -48,6 +48,7 @@ off as old. No full `--test` run of this fork had been recorded before.
 | Phase 3 final (GCC) | `19e5e4ad26` | 1601 | 1601 | 0 | 9 | 602053 passed, 0 failed | `SUCCESS!` |
 | Phase 3 final (Clang) | `19e5e4ad26` | 1601 | 1601 | 0 | 9 | 602044 passed, 0 failed | `SUCCESS!` |
 | Phase 3.1 hash deletion (MSVC) | `dev` after `8129fdd89f` | 1597 | 1597 | 0 | 9 | 602193 passed, 0 failed | `SUCCESS!` |
+| Phase 3.1 final (MSVC) | `0985a8eaeb` | 1597 | 1597 | 0 | 9 | 602193 passed, 0 failed | `SUCCESS!` |
 
 Doctest summary of the pre-sync run, verbatim:
 
@@ -248,6 +249,14 @@ default build of 03.1-04, the two deleted `[Fork][Backends]` CHECKs);
 build and 94 (7441) in the template_release tests build, the public hash
 output pins included. `devtools/test/smoke.ps1` passed on the editor
 build of the same tree.
+
+**Phase 3.1 final** (plan 03.1-08, 2026-12-02, MSVC, `0985a8eaeb`; no
+engine code changed since the hash deletion): full `--test` 1597 cases,
+1597 passed, 0 failed, 9 skipped (602193 assertions), equal to 03.1-06;
+`*Fork*` 100 cases (7530) in the tests build and 100 (7530) in the dev
+tests build; the public hash output pins unchanged since `02ed552e67`.
+`devtools/test/smoke.ps1` and `devtools/bench/test_bench.py` (114 tests)
+passed on the same tree.
 
 # Smoke on the same tree
 
