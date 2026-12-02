@@ -586,6 +586,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 			if (pipeline_key.ubershader) {
 				pipeline_key.shader_specialization = {};
+				// The one bit an ubershader pipeline keeps (sc_ddgi_probe_capture());
+				// only color passes read it.
+				pipeline_key.shader_specialization.ddgi_probe_capture = pipeline_key.version == SceneShaderForwardClustered::PIPELINE_VERSION_COLOR_PASS && pipeline_specialization.ddgi_probe_capture;
 				pipeline_key.cull_mode = RD::POLYGON_CULL_DISABLED;
 			} else {
 				pipeline_key.shader_specialization = pipeline_specialization;
@@ -928,6 +931,31 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 }
 
 void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append) {
+	// Shrink a buffer that the last 120 frames used less than a quarter of
+	// (a large scene unloaded), at the frame's first fill, which copies
+	// nothing earlier. Shadow passes append, so a frame's need is its peak.
+	// Empty fills count too: a list that stays empty gives its buffer back.
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	if (instance_buffer_peak_frame[p_render_list] != frame) {
+		const uint32_t capacity = instance_buffer[p_render_list].get_size(0u) / sizeof(SceneState::InstanceData);
+		const bool low = capacity > 4u * INSTANCE_DATA_BUFFER_MIN_SIZE && instance_buffer_peak[p_render_list] < capacity / 4;
+		instance_buffer_low_frames[p_render_list] = low ? instance_buffer_low_frames[p_render_list] + 1 : 0;
+		if (!p_append && instance_buffer_low_frames[p_render_list] >= 120) {
+			const uint32_t new_size = Math::nearest_power_of_2_templated(MAX(uint32_t(INSTANCE_DATA_BUFFER_MIN_SIZE), instance_buffer_peak[p_render_list]));
+			instance_buffer[p_render_list].uninit();
+			instance_buffer[p_render_list].set_storage_size(0u, new_size * sizeof(SceneState::InstanceData));
+			if (p_req_element_count == 0) {
+				// Nothing maps it below; the render pass binds it (as for an empty list).
+				instance_buffer[p_render_list].prepare_for_upload();
+			}
+			curr_gpu_ptr[p_render_list] = nullptr;
+			instance_buffer_low_frames[p_render_list] = 0;
+		}
+		instance_buffer_peak[p_render_list] = 0;
+		instance_buffer_peak_frame[p_render_list] = frame;
+	}
+	instance_buffer_peak[p_render_list] = MAX(instance_buffer_peak[p_render_list], p_req_element_count);
+
 	if (p_req_element_count > 0) {
 		if (instance_buffer[p_render_list].get_size(0u) < p_req_element_count * sizeof(SceneState::InstanceData)) {
 			instance_buffer[p_render_list].uninit();
@@ -2292,25 +2320,21 @@ void RenderForwardClustered::_render_3d_upscaling(const RenderDataRD *p_render_d
 	}
 }
 
-void RenderForwardClustered::_gpu_instance_table_build_record(uint32_t p_slot, GPUInstanceTable::Record &r_record) const {
+bool RenderForwardClustered::_gpu_instance_table_build_record(uint32_t p_slot, GPUInstanceTable::Record &r_record, float *r_prev_transform) const {
 	memset(&r_record, 0, sizeof(r_record));
 	r_record.generation = gpu_instance_slots.get_generation(p_slot);
 	const GeometryInstanceForwardClustered *inst = p_slot < gpu_instance_owners.size() ? gpu_instance_owners[p_slot] : nullptr;
 	if (inst == nullptr) {
-		return; // Free slot: zeroes with an even generation.
+		return false; // Free slot: zeroes with an even generation.
 	}
 	// Same values as _fill_instance_data writes, minus the per-view flags
 	// (fade, motion, GI) that _fill_render_list adds for each pass.
 	const bool store_transform = inst->store_transform_cache;
 	RendererRD::MaterialStorage::store_transform_transposed_3x4(store_transform ? inst->transform : Transform3D(), r_record.transform);
-	RendererRD::MaterialStorage::store_transform_transposed_3x4(store_transform ? inst->prev_transform : Transform3D(), r_record.prev_transform);
+	RendererRD::MaterialStorage::store_transform_transposed_3x4(store_transform ? inst->prev_transform : Transform3D(), r_prev_transform);
 	r_record.flags = inst->base_flags | (inst->non_uniform_scale ? uint32_t(INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE) : 0u);
 	r_record.instance_uniforms_ofs = uint32_t(inst->shader_uniforms_offset);
 	r_record.layer_mask = inst->layer_mask;
-	r_record.lightmap_uv_scale[0] = inst->lightmap_uv_scale.position.x;
-	r_record.lightmap_uv_scale[1] = inst->lightmap_uv_scale.position.y;
-	r_record.lightmap_uv_scale[2] = inst->lightmap_uv_scale.size.x;
-	r_record.lightmap_uv_scale[3] = inst->lightmap_uv_scale.size.y;
 	for (uint32_t axis = 0; axis < 3; axis++) {
 		r_record.aabb_position[axis] = inst->transformed_aabb.position[axis];
 		r_record.aabb_size[axis] = inst->transformed_aabb.size[axis];
@@ -2322,6 +2346,14 @@ void RenderForwardClustered::_gpu_instance_table_build_record(uint32_t p_slot, G
 		r_record.gpu_flags |= GPUInstanceTable::GPU_FLAG_CAN_SDFGI;
 	}
 	r_record.lod_scale = inst->lod_model_scale * inst->lod_bias;
+	return memcmp(r_prev_transform, r_record.transform, sizeof(r_record.transform)) != 0;
+}
+
+void RenderForwardClustered::_gpu_instance_table_release_prev(uint32_t p_slot) {
+	if (p_slot < gpu_instance_prev_entries.size() && gpu_instance_prev_entries[p_slot] != UINT32_MAX) {
+		gpu_instance_prev_table.free(gpu_instance_prev_entries[p_slot]);
+		gpu_instance_prev_entries[p_slot] = UINT32_MAX;
+	}
 }
 
 void RenderForwardClustered::_gpu_instance_table_check_element(const GeometryInstanceForwardClustered *p_instance, const SceneState::InstanceData &p_data) {
@@ -2333,9 +2365,12 @@ void RenderForwardClustered::_gpu_instance_table_check_element(const GeometryIns
 	const GPUInstanceTable::Record &record = gpu_instance_table.get_record(slot);
 	gpu_instance_table_elements_checked++;
 	// The record's flags are the view-independent part of the element's flags.
-	const bool same = memcmp(record.transform, p_data.transform, sizeof(record.transform)) == 0 &&
-			memcmp(record.prev_transform, p_data.prev_transform, sizeof(record.prev_transform)) == 0 &&
-			memcmp(record.lightmap_uv_scale, p_data.lightmap_uv_scale, sizeof(record.lightmap_uv_scale)) == 0 &&
+	const uint32_t prev_entry = record.gpu_flags >> GPUInstanceTable::GPU_FLAG_PREV_SHIFT;
+	const GPUInstancePrevTable::Entry *prev = prev_entry ? gpu_instance_prev_table.get(prev_entry - 1) : nullptr;
+	const float *prev_transform = prev ? prev->transform : record.transform;
+	const bool same = (prev_entry == 0 || prev != nullptr) &&
+			memcmp(record.transform, p_data.transform, sizeof(record.transform)) == 0 &&
+			memcmp(prev_transform, p_data.prev_transform, sizeof(record.transform)) == 0 &&
 			record.instance_uniforms_ofs == p_data.instance_uniforms_ofs &&
 			record.layer_mask == p_data.layer_mask &&
 			(record.flags & ~p_data.flags) == 0 &&
@@ -2360,6 +2395,8 @@ void RenderForwardClustered::_update_gpu_instance_table() {
 			gpu_instance_table_active = false;
 			gpu_instance_table_checking = false;
 			gpu_instance_table.free_buffer();
+			gpu_instance_prev_table.clear();
+			gpu_instance_prev_entries.clear();
 		}
 		return;
 	}
@@ -2372,6 +2409,28 @@ void RenderForwardClustered::_update_gpu_instance_table() {
 	}
 
 	_update_dirty_geometry_instances(); // Base flags and uniform offsets current.
+	// Slots past the highest in use hold no instance (the table can shrink).
+	const uint32_t slot_count = gpu_instance_slots.get_capacity();
+	for (uint32_t slot = slot_count; slot < gpu_instance_prev_entries.size(); slot++) {
+		_gpu_instance_table_release_prev(slot);
+	}
+	if (gpu_instance_prev_entries.size() > slot_count) {
+		gpu_instance_prev_entries.resize(slot_count);
+	}
+	gpu_instance_table.truncate(slot_count);
+	// Instances that stop moving free their entries and leave holes below
+	// the ones still moving (every instance has one on the frame it is
+	// created): the buffer and the per-frame upload span would keep the
+	// size of the largest burst. When fewer than half the entries in use
+	// are live, free them all; rebuilding their records packs them again.
+	if (gpu_instance_prev_table.get_used_count() > 2 * gpu_instance_prev_table.get_live_count() + GPUInstancePrevTable::MIN_CAPACITY) {
+		for (uint32_t slot = 0; slot < gpu_instance_prev_entries.size(); slot++) {
+			if (gpu_instance_prev_entries[slot] != UINT32_MAX) {
+				_gpu_instance_table_release_prev(slot);
+				gpu_instance_table.mark_dirty(slot);
+			}
+		}
+	}
 	const int validate = GLOBAL_GET_CACHED(int, "rendering/geometry/gpu_instance_table/validate");
 	// Self-test: leave the highest dirty slot's record stale (the element
 	// check must notice); upload() drops the lowest one (the buffer check must).
@@ -2388,11 +2447,29 @@ void RenderForwardClustered::_update_gpu_instance_table() {
 			continue;
 		}
 		GPUInstanceTable::Record record;
-		_gpu_instance_table_build_record(slot, record);
+		float prev_transform[12];
+		if (_gpu_instance_table_build_record(slot, record, prev_transform)) {
+			while (gpu_instance_prev_entries.size() <= slot) {
+				gpu_instance_prev_entries.push_back(UINT32_MAX);
+			}
+			uint32_t &entry = gpu_instance_prev_entries[slot];
+			if (entry == UINT32_MAX) {
+				entry = gpu_instance_prev_table.allocate();
+			}
+			if (entry < GPUInstanceTable::MAX_PREV_ENTRIES) {
+				gpu_instance_prev_table.set(entry, prev_transform);
+				record.gpu_flags |= (entry + 1) << GPUInstanceTable::GPU_FLAG_PREV_SHIFT;
+			} else {
+				ERR_PRINT_ONCE("Too many moving GPU instances: motion vectors of some are lost.");
+			}
+		} else {
+			_gpu_instance_table_release_prev(slot);
+		}
 		gpu_instance_table.set_record(slot, record);
 	}
 
 	gpu_instance_table.upload(validate == 2);
+	gpu_instance_prev_table.upload();
 	gpu_instance_table_checking = validate > 0;
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	if (validate > 0 && frame % 30 == 0 && frame != gpu_instance_table_frame) {
@@ -2640,7 +2717,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	_gpu_instances_begin_view(p_render_data, using_motion_pass, using_sdfgi, using_sdfgi || using_voxelgi || using_ddgi);
 	RID gpu_instance_commands = gpu_instances_view ? gpu_instances_view->commands_buffer : RID();
-	const RID gpu_instance_data = gpu_instances_view ? gpu_instances_view->output_buffer : RID();
+	const GPUInstanceBindings gpu_instance_data = gpu_instances_view ? GPUInstanceBindings{ gpu_instances_view->members_buffer, gpu_instances_view->buckets_buffer, gpu_instances_view->view_buffer } : GPUInstanceBindings();
 	RID gpu_instance_ids = gpu_instances_view ? gpu_instances_view->ids_buffer : RID();
 
 	RENDER_TIMESTAMP("Fill Render List");
@@ -2894,6 +2971,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	{
 		RID ddgi_resources[4];
 		base_specialization.ddgi_probe_capture = _probe_capture_ddgi(p_render_data, ddgi_resources);
+		// Reflection probes captured with DDGI light have their own ubershader
+		// pipelines (sc_ddgi_probe_capture()): asked for as soon as a view uses
+		// DDGI, so they compile in the background before a capture needs them.
+		const RID env = p_render_data->environment;
+		if (base_specialization.ddgi_probe_capture || (env.is_valid() && environment_get_ddgi_enabled(env) && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/reflections/probe_capture_ddgi"))) {
+			global_pipeline_data_required.use_ddgi_probe_capture = true;
+		}
 	}
 
 	if (depth_pre_pass) { //depth pre pass
@@ -4275,7 +4359,7 @@ bool RenderForwardClustered::_probe_capture_ddgi(const RenderDataRD *p_render_da
 	return _ddgi_get_capture_resources(r_resources[0], r_resources[1], r_resources[2], r_resources[3]);
 }
 
-RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas, RID p_visible_ids, RID p_gpu_instances, RID p_gpu_instance_ids) {
+RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas, RID p_visible_ids, const GPUInstanceBindings &p_gpu_instances, RID p_gpu_instance_ids) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 
@@ -4741,20 +4825,19 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		uniforms.push_back(u);
 	}
 	{
-		// Instance data the GPU path wrote for this view.
-		RD::Uniform u;
-		u.binding = 47;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.append_id(p_gpu_instances.is_valid() ? p_gpu_instances : scene_shader.default_vec4_xform_buffer);
-		uniforms.push_back(u);
-	}
-	{
-		// Which of those instances each GPU path draw reads (per bucket level).
-		RD::Uniform u;
-		u.binding = 48;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		u.append_id(p_gpu_instance_ids.is_valid() ? p_gpu_instance_ids : scene_shader.default_vec4_xform_buffer);
-		uniforms.push_back(u);
+		// What the GPU path's draws build their instance data from
+		// (gpu_instance_data() in scene_forward_clustered_inc.glsl), and which
+		// members each draw reads (48, per bucket level).
+		const bool gpu = p_gpu_instances.is_valid() && gpu_instance_table.get_buffer().is_valid();
+		const RID gpu_buffers[6] = { gpu ? gpu_instance_table.get_buffer() : RID(), p_gpu_instance_ids, gpu ? p_gpu_instances.members : RID(), gpu ? p_gpu_instances.buckets : RID(), gpu ? p_gpu_instances.view : RID(),
+			gpu ? gpu_instance_prev_table.get_buffer() : RID() };
+		for (uint32_t i = 0; i < 6; i++) {
+			RD::Uniform u;
+			u.binding = 47 + i;
+			u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+			u.append_id(gpu_buffers[i].is_valid() ? gpu_buffers[i] : scene_shader.default_vec4_xform_buffer);
+			uniforms.push_back(u);
+		}
 	}
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);
 }
@@ -4987,7 +5070,7 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
 	}
 	// The GPU instance path's bindings (see _setup_render_pass_uniform_set); SDFGI
 	// draws don't use it, but the shader declares them.
-	for (uint32_t binding : { 47u, 48u }) {
+	for (uint32_t binding : { 47u, 48u, 49u, 50u, 51u, 52u }) {
 		RD::Uniform u;
 		u.binding = binding;
 		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
@@ -5764,6 +5847,12 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 					// Reflection probe can't be rendered in multiview.
 					pipeline_key.framebuffer_format_id = _get_reflection_probe_color_framebuffer_format_for_pipeline(octmap_use_storage);
 					_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+					if (p_global.use_ddgi_probe_capture) {
+						// Captures with DDGI light draw with their own ubershader pipelines.
+						pipeline_key.shader_specialization.ddgi_probe_capture = true;
+						_mesh_compile_pipeline_for_surface(p_surface.shader, p_surface.mesh_surface, true, p_surface.instanced, p_source, pipeline_key, r_pipeline_pairs);
+						pipeline_key.shader_specialization.ddgi_probe_capture = false;
+					}
 				}
 
 				// View count is assumed to be 2 as the configuration is dependent on the viewport. It's likely a safe assumption for stereo rendering.
@@ -6547,9 +6636,11 @@ RenderForwardClustered::~RenderForwardClustered() {
 		shadow_receivers.shader.version_free(shadow_receivers.version);
 	}
 	if (mesh_hiz.reduce_version.is_valid()) {
-		for (RID pipeline : mesh_hiz.reduce_pipelines) {
-			if (pipeline.is_valid()) {
-				RD::get_singleton()->free_rid(pipeline);
+		for (const auto &pipelines : mesh_hiz.reduce_pipelines) {
+			for (RID pipeline : pipelines) {
+				if (pipeline.is_valid()) {
+					RD::get_singleton()->free_rid(pipeline);
+				}
 			}
 		}
 		mesh_hiz.reduce_shader.version_free(mesh_hiz.reduce_version);
