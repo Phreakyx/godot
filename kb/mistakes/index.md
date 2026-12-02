@@ -1,5 +1,7 @@
 # Mistakes
 
+* [Ruled out scrolling with a jump smaller than the probe grid](/mistakes/jump-smaller-than-the-grid.md) - a short teleport scrolls the volume; move farther than the grid to reset it
+
 * [Copy benchmark retained-byte omission](/mistakes/copy-benchmark-retained-bytes.md) - populate memory metrics per workload in untimed passes; zero defaults are not measured zero
 
 * [Benchmark snapshot dependencies](/mistakes/benchmark-snapshot-dependencies.md) - validate infrastructure against original sources; declare generated prerequisites and optional dependency fingerprints
@@ -11,6 +13,8 @@ that prevents it. Read these before testing or measuring. Add one whenever
 something goes wrong: a false claim, a wasted rebuild, a test that
 measured the wrong thing, a correction from the user.
 What worked is in [successes](/successes/).
+
+* [Bisected before reading the KB](/mistakes/bisected-before-reading-the-kb.md) - search kb/ for the symptom before any rebuild; GPU regressions: render graph switches first
 
 * [Windows Compatibility Appraiser busied the bench CPUs](/mistakes/windows-appraiser-busies-bench-cpus.md) - on-demand scans from InventorySvc after new binaries are built; stop the service or wait them out, never raise --max-load
 

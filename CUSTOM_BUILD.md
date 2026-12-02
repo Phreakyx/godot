@@ -334,6 +334,11 @@ straight line otherwise.
     current on the main thread again after the separate render thread
     ends, so its `finalize()` runs at exit (without it the guard skipped
     the shutdown and objects leaked). Drop it if upstream fixes the same.
+  - The timestamp fence after DDGI (`capture_timestamp("After DDGI")` at the
+    end of `RenderForwardClusteredPT::_ddgi_process()`): without it the
+    render graph reorders later work into DDGI and the probes flicker in
+    spots. See
+    [kb/ddgi/findings/render-graph-bounce-loss.md](kb/ddgi/findings/render-graph-bounce-loss.md).
   - The weather module (`modules/weather/`: wind, `Weather`, profiles, effects),
     the wind in `GrassField3D`'s default material and
     `PhysXCloth3D.use_global_wind`. See [WEATHER.md](WEATHER.md).
@@ -646,9 +651,9 @@ binary instead (the names `devtools\build\build.ps1` gives it), for example
 
 | Check | Command | Expect |
 | --- | --- | --- |
-| PhysX GPU, D3D12 | `--verbose --path <godot-physx-example> --quit-after 600` (and again with `--editor`) | `PhysX 5.10.0 initialized [GPU]` |
+| PhysX GPU, D3D12 | `--verbose --disable-vsync --path <godot-physx-example> --quit-after 600` (and again with `--editor`, which runs first) | `PhysX 5.10.0 initialized [GPU]` |
 | Path tracer, Vulkan | The DDGI test project's room with `--pt=1`, `--rendering-driver vulkan` | Noisy path-traced image; no "Raytracing not supported" warning |
-| DDGI | The DDGI test project's interior with `--measure` | Renders and measures without errors |
+| DDGI | The DDGI test project's interior with `--measure` | Renders and measures without errors; flicker_px at most 1% |
 
 Unit tests: `devtools\build\build.ps1 -Tests`, then
 `bin\godot.windows.editor.x86_64.tests.console.exe --test`; compare the summary

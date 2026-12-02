@@ -1,5 +1,36 @@
 # Update log
 
+## 2026-12-02 (diginaat intake: DDGI fixes)
+
+Taken from diginaat's fork (Diginaat/godot `dev`, commits `9c13aba514`
+`3cd2f2fc60` `81911bd763` `c2847b6f21` `16efb58392` `647923e4c8`).
+
+* **Fixed**: [automatic reflections leaked an instance every frame on the dummy renderer](/ddgi/findings/headless-auto-reflection-leak.md).
+* **Fixed**: [scrolled probes traced at another probe's position](/ddgi/findings/negative-modulo-scroll.md)
+  (brown squares on floors with `infinite_world`).
+* **Mistake**: [ruled out scrolling with a jump smaller than the probe grid](/mistakes/jump-smaller-than-the-grid.md).
+* **Seen again**: [render graph finding](/ddgi/findings/render-graph-bounce-loss.md):
+  DDGI probes flicker in spots since 0.10.1 (`flicker_px` 8-16%, baseline
+  0.18%); `GODOT_RG_REORDER=0` or `GODOT_RG_FULL_BARRIERS=1` restore it.
+  Fixed with a timestamp fence after `_ddgi_process()` (GPU cost
+  unchanged); the untracked access is still open. Smoke fails above 1%
+  `flicker_px`.
+* **Added**: [sync points at labels](/successes/sync-point-at-labels.md).
+* **Mistake**: [bisected before reading the KB](/mistakes/bisected-before-reading-the-kb.md).
+* **Protocol**: a DDGI test run with `--frames` alone never quits; noted in
+  [the protocol](/tooling/ddgi-test-protocol.md).
+* **Smoke**: both PhysX runs use `--disable-vsync`; the editor run stays
+  first (it writes the class cache a fresh clone lacks), so diginaat's
+  first-run import step was not taken.
+* **Added**: [DDGI stability research](/ddgi/improvements/stability-research.md)
+  and [Low preset flicker](/ddgi/findings/low-quality-ray-noise.md).
+* **Changed**: the Low DDGI preset is 128 rays x 512 probes per frame
+  instead of 64 x 1024 (flicker at Medium's level, same cost, slower to
+  follow light changes).
+* **Added**: `rendering/global_illumination/ddgi/brightness_clamp`
+  (default 0.1, Low and Custom quality only), RTXGI's per-update
+  brightness clamp.
+
 ## 2026-12-02 (Phase 3.1 outcome on MSVC)
 
 * **Updated**: [container contracts](/project/container-contracts.md):
