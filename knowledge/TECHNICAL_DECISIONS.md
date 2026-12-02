@@ -911,3 +911,18 @@ depends on it. The per-node control that came with the intake
 (`MeshInstance3D.cluster_lod`, `rendering/geometry/cluster_lod/mesh_instance_default`,
 false) only decides whether a mesh without cluster data is cooked at enter
 tree; meshes that already have cluster data still draw with cluster LOD.
+
+## D042 — Variable rate shading is off by default
+
+Taken from diginaat's fork (its D042, `759613f102`), together with the
+adaptive VRS commit it turns off (`c3a59a9f6d`), so the net default is
+Disabled, as upstream. 2026-11-27, at diginaat's request.
+`rendering/vrs/mode` defaults to Disabled (0) again, as upstream; it was
+Adaptive (3) since G2 (2026-11-24). Adaptive VRS stays available per
+project and per viewport. Measured the same day (`light_bench`, diginaat's
+driver, not taken into this fork; 1080p, RTX 5070): on Vulkan the adaptive
+pass about paid for itself (0 lights 0.243 ms with it, 0.238 without); on
+D3D12 it cost 0.205 ms and the opaque pass took the same time with it as
+without, so the rate image did not lower the shading there (two D3D12
+driver bugs, fixed in `b489d1ea23`; see
+[kb/project/d3d12-vrs-attachment.md](../kb/project/d3d12-vrs-attachment.md)).

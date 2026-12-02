@@ -1,5 +1,29 @@
 # Update log
 
+## 2026-12-02 (diginaat intake: adaptive VRS)
+
+Taken from diginaat's fork (Diginaat/godot `dev`, commits `c3a59a9f6d`
+`759613f102` `b489d1ea23`). The pair is taken together: adaptive VRS came
+in on by default and its D042 turned it off again, so `rendering/vrs/mode`
+stays Disabled, as before.
+
+* **Added**: [adaptive variable rate shading](/project/adaptive-vrs.md)
+  (GPU-first plan G2): `Viewport.VRS_ADAPTIVE`,
+  `rendering/vrs/adaptive_threshold` (0.1), fixture `vrs_adaptive.tscn`.
+  Pixel-compare fixtures pin VRS off.
+* **Added**: mistake [doctool with --gdscript-docs](/mistakes/doctool-gdscript-docs-flag.md).
+* **Decided**: `rendering/vrs/mode` defaults to Disabled (D042 in
+  [decisions](../knowledge/TECHNICAL_DECISIONS.md)): Adaptive cost
+  0.205 ms on D3D12 with no opaque saving before the fix below, and broke
+  even on Vulkan.
+* **Fixed**: [attachment VRS on D3D12](/project/d3d12-vrs-attachment.md):
+  the rate image was filed as a colour attachment and never bound, and the
+  driver's maximum texel size (8) made RD build 8 pixel tiles for a 16
+  pixel GPU tile. Both also in upstream. Adaptive VRS on D3D12 went from
+  27-39 dB to 47.5-47.9 dB at threshold 0.1, like Vulkan. The adaptive
+  kernel reduces with subgroup sums and has direct "VRS Adaptive"
+  timestamps.
+
 ## 2026-12-02 (diginaat intake: geometry and occlusion)
 
 Taken from diginaat's fork (Diginaat/godot `dev`, commits `d2b8f81716`

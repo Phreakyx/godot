@@ -14,6 +14,8 @@ something goes wrong: a false claim, a wasted rebuild, a test that
 measured the wrong thing, a correction from the user.
 What worked is in [successes](/successes/).
 
+* [Ran doctool with --gdscript-docs from the repository root](/mistakes/doctool-gdscript-docs-flag.md) - 567 stray XMLs and unrelated doc rewrites; use `--doctool .` alone and keep only the change's hunks
+
 * [Bisected before reading the KB](/mistakes/bisected-before-reading-the-kb.md) - search kb/ for the symptom before any rebuild; GPU regressions: render graph switches first
 
 * [Windows Compatibility Appraiser busied the bench CPUs](/mistakes/windows-appraiser-busies-bench-cpus.md) - on-demand scans from InventorySvc after new binaries are built; stop the service or wait them out, never raise --max-load

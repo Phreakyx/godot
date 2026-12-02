@@ -31,6 +31,8 @@
 * [Cluster LOD in shadow passes](/project/shadow-clod.md) - every cascade, spot and cube face selects its own cut with the error in shadow-map texels; shadow stage 9-11x faster, GPU frame 2.2-2.6x in shadow_clod_bench
 * [Compact CLOD command streams](/project/compact-clod-commands.md) - selection and HZB kernels append only drawn groups, passes draw with a GPU count; hzb_bench GPU frame 2.2-5.5x faster on Vulkan, 1.6-3.3x on D3D12
 * [GPU occlusion for CPU render list meshes](/project/mesh-occlusion.md) - HZB-tested indirect draws for every opaque CPU-list mesh (lightmapped, skinned, fading...); exact images, 20 of 20 hidden meshes skipped; batches kept local, street bench GPU frame 1.043 to 0.570 ms
+* [Adaptive variable rate shading](/project/adaptive-vrs.md) - GPU picks each tile's shading rate from the previous frame; off by default (D042), a project opts in; 2-5% on the valley, 3.6x on an expensive-shader floor, ~47 dB PSNR
+* [Attachment VRS on D3D12 did nothing, then used the wrong tile size](/project/d3d12-vrs-attachment.md) - rate image never bound and 8 vs 16 pixel tiles (upstream bugs too); fixed, adaptive VRS 47.5-47.9 dB on both drivers
 * [Resident CLOD raster](/project/resident-clod-raster.md) - native storage, viewport commands, original vertex/material pipelines and conventional fallback
 * [Cluster scene import](/project/cluster-scene-import.md) - final-source cook/cache, shared meshes, unsupported fallback and optimized shadows
 * [Current-frame CLOD HZB](/project/current-frame-clod-hzb.md) - farthest-depth reduction, opaque-only rejection and conservative current-frame recovery
