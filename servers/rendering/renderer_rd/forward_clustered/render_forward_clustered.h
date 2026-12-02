@@ -44,11 +44,13 @@
 #include "servers/rendering/renderer_rd/forward_clustered/render_raytracing.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/mesh_clod_select.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/mesh_hiz_occlude.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/mesh_hiz_reduce.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/forward_clustered/mesh_occlusion.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/gpu_instance_cull.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/multimesh_cull.glsl.gen.h"
 
@@ -100,7 +102,7 @@ protected:
 	SceneShaderForwardClustered scene_shader;
 
 public:
-	static constexpr uint32_t GEOMETRY_STATISTICS_WORDS = 30;
+	static constexpr uint32_t GEOMETRY_STATISTICS_WORDS = 34;
 	// MultiMesh culling words of shadow passes start here (same layout as the main view's).
 	static constexpr uint32_t GEOMETRY_STATISTICS_SHADOW_OFFSET = 12;
 	virtual Dictionary gpu_geometry_get_statistics(const Ref<RenderSceneBuffers> &p_render_buffers) override;
@@ -140,6 +142,11 @@ public:
 			};
 			LocalVector<Draw> draws;
 			LocalVector<uint32_t> command_words; // As uploaded to `commands`.
+			// Per workgroup of the batched modes (scatter, split, phase 2): its
+			// draw and its workgroup in that draw (multimesh_cull.glsl group_draws).
+			RID group_draws;
+			uint32_t group_capacity = 0;
+			uint32_t group_count = 0;
 			// HZB occlusion (main view only): the frustum-visible instances that
 			// are not behind the depth pre-pass, compacted into a second ID and
 			// command buffer that only the opaque colour passes use.
@@ -150,23 +157,57 @@ public:
 			uint32_t occluded_draw_capacity = 0;
 			uint32_t occlusion_input_capacity = 0;
 			bool occlusion_ready = false;
+			// Two-pass occlusion (main view): the depth pre-pass draws the
+			// instances visible last frame (phase 1); after the HZB test a
+			// second depth pass draws the visible ones phase 1 left out.
+			// History: one word per instance of each MultiMesh transform
+			// buffer, ping-ponged; history_layout maps a transform buffer to
+			// its (offset, instance count) in the buffer written last.
+			RID history[2];
+			uint32_t history_capacity = 0;
+			uint32_t history_write = 0; // Buffer written this frame.
+			HashMap<RID, Vector2i> history_layout;
+			RID phase1_ids;
+			RID phase1_commands;
+			RID phase2_ids;
+			RID phase2_commands;
+			uint32_t phase_id_capacity = 0;
+			uint32_t phase_draw_capacity = 0;
+			bool two_pass = false;
 		};
 		// Main view and shadow passes keep separate buffers: shadow draws run
 		// between the main view's culling dispatch and its opaque draws.
 		MultiMeshCullBuffers multimesh_cull;
 		MultiMeshCullBuffers multimesh_shadow_cull;
 		struct MeshCLODBuffers {
+			// Command streams, 5-word indirect records in group_capacity slots
+			// at each surface's offset. Compact streams hold only the drawn
+			// groups, counted per surface in `counts`; otherwise every group has
+			// its record (zero instances when not drawn).
+			enum Stream {
+				STREAM_SELECTED, // `commands`: the selection's output.
+				STREAM_COLOR, // `color_commands`: selected minus HZB-occluded.
+				STREAM_PHASE1, // `depth_commands`: two-pass phase-1 depth.
+				STREAM_PHASE2, // `phase2_commands`: two-pass phase-2 depth.
+				STREAM_MAX,
+			};
 			RID commands;
 			RID inputs;
+			// One word per group: first index when selected, UINT32_MAX otherwise.
+			RID selection;
+			// STREAM_MAX regions of draw_capacity words: per-surface draw counts.
+			RID counts;
 			uint32_t group_capacity = 0;
 			uint32_t draw_capacity = 0;
 			RID occlusion_inputs;
 			uint32_t occlusion_capacity = 0;
 			bool active = false;
-			// Two-pass occlusion: phase-1 and phase-2 depth commands (same layout
-			// as `commands`), and one history word per group. History slots are
-			// keyed by surface cache and kept while the surface keeps its group
-			// count; a stale slot only costs a phase-2 draw.
+			bool compact = false;
+			RID color_commands;
+			// Two-pass occlusion: phase-1 and phase-2 depth commands, and one
+			// history word per group. History slots are keyed by surface cache
+			// and kept while the surface keeps its group count; a stale slot only
+			// costs a phase-2 draw.
 			RID depth_commands;
 			RID phase2_commands;
 			uint32_t pass_command_capacity = 0;
@@ -186,6 +227,31 @@ public:
 			bool occlusion_ready = false;
 			bool two_pass = false;
 		} mesh_clod;
+		// HZB occlusion of the CPU render list's opaque meshes: one tested
+		// record per element and one indirect command per opaque list element
+		// (only tested elements draw through theirs).
+		struct MeshOcclusionBuffers {
+			RID elements;
+			uint32_t element_capacity = 0;
+			RID commands;
+			uint32_t command_capacity = 0;
+			RID view;
+			LocalVector<uint8_t> tested; // Per opaque list element: drawn through its command.
+			uint32_t count = 0;
+			bool ready = false;
+			// Two-pass: GPU instance slots of each tested element's instances,
+			// the per-slot history (1: occluded when last tested) and the
+			// phase-1 and phase-2 depth commands (one per opaque list element).
+			RID slots;
+			uint32_t slot_capacity = 0;
+			RID history;
+			uint32_t history_capacity = 0;
+			RID phase1_commands;
+			uint32_t phase1_capacity = 0;
+			RID phase2_commands;
+			uint32_t phase2_capacity = 0;
+			bool two_pass = false;
+		} mesh_occlusion;
 		// Depth pyramid shared by CLOD and MultiMesh HZB occlusion, built once
 		// per frame from the (phase-1) depth pre-pass.
 		struct HZB {
@@ -368,14 +434,65 @@ protected:
 	struct MultiMeshCull {
 		MultimeshCullShaderRD shader;
 		RID version;
-		RID pipelines[5]; // Cull, scan, scatter, HZB occlusion, scan without statistics.
+		RID pipelines[7]; // Cull, scan, scatter, HZB occlusion, scan without statistics, two-pass phase-1 split, two-pass phase 2.
 	} multimesh_cull;
 	void _prepare_mesh_clod(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_buffers);
+	// Whether this frame's opaque list may draw cluster LOD (settings, view).
+	bool _mesh_clod_frame_enabled(const RenderDataRD *p_render_data, const RenderBufferDataForwardClustered *p_buffers) const;
+	// One surface's view for the selection kernel (Selection in mesh_clod_select.glsl).
+	struct MeshCLODInput {
+		float planes[6][4];
+		float camera_projection[4];
+		float forward_near[4];
+		uint32_t params[4];
+	};
+	struct MeshCLODWork {
+		RID groups;
+		uint32_t group_count = 0;
+		const RendererRD::MeshStorage::ClusterStreaming *streaming = nullptr;
+	};
+	// The selection's view of one pass: frustum planes, eye, pixels per world
+	// unit at distance 1 (orthographic: per world unit) and the error bound.
+	struct MeshCLODView {
+		Vector<Plane> planes;
+		Vector3 eye;
+		Vector3 forward;
+		float projection_scale = 0.0f;
+		float z_near = 0.0001f;
+		bool orthogonal = false;
+		float error_pixels = 1.0f;
+	};
+	bool _mesh_clod_make_input(const Transform3D &p_transform, const MeshCLODView &p_view, uint32_t p_group_count, uint32_t p_command_offset, MeshCLODInput &r_input) const;
+	bool _mesh_clod_pipelines();
+	void _mesh_clod_dispatch(const LocalVector<MeshCLODWork> &p_work, RID p_inputs, RID p_commands, RID p_selection, RID p_counts, RID p_statistics, bool p_compact);
+	// Cluster LOD in shadow passes (rendering/geometry/cluster_lod/shadows):
+	// each pass's eligible elements get a selection against the pass's view
+	// with the error in shadow map texels; all passes of a batch are selected
+	// in one compute list by _render_shadow_process() and drawn from one
+	// command buffer.
+	bool _mesh_clod_shadows_enabled() const;
+	void _mesh_clod_shadow_append(uint32_t p_from, uint32_t p_count, const Projection &p_projection, const Transform3D &p_transform, uint32_t p_height);
+	void _mesh_clod_shadow_dispatch();
 	struct MeshCLOD {
 		MeshClodSelectShaderRD shader;
 		RID version;
 		RID pipelines[2]; // Resident selection, and residency-aware selection for streamed surfaces.
 		bool multi_draw = false;
+		bool indirect_count = false; // RD::SUPPORTS_DRAW_INDIRECT_COUNT: compact command streams.
+		struct Shadow {
+			LocalVector<MeshCLODInput> inputs;
+			LocalVector<MeshCLODWork> work;
+			uint32_t total_groups = 0;
+			RID commands;
+			RID selection;
+			RID inputs_buffer;
+			RID counts;
+			RID statistics; // The kernel's counters; not read back (shadow passes have no CLOD statistics).
+			uint32_t group_capacity = 0;
+			uint32_t draw_capacity = 0;
+			bool compact = false;
+			bool active = false; // Selected for this batch's passes.
+		} shadow;
 	} mesh_clod;
 	// HZB shared by CLOD and MultiMesh occlusion. _hzb_possible() is the cheap
 	// part of the conditions, known before culling; _setup_hzb() runs before the
@@ -387,10 +504,24 @@ protected:
 	// passes; the depth pre-pass keeps the frustum-culled instances.
 	bool _setup_multimesh_occlusion(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_buffers);
 	void _occlude_multimesh(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_buffers);
+	// Two-pass occlusion: selects the phase-1 depth instances (visible last frame).
+	void _split_multimesh_occlusion(RenderBufferDataForwardClustered *p_buffers);
+	// Rank (p_rank_mode), scan and scatter of the main view's MultiMesh
+	// instances into an ID and command buffer pair.
+	void _dispatch_multimesh_selection(RD::ComputeListID p_compute, RenderBufferDataForwardClustered *p_buffers, uint32_t p_rank_mode, RID p_ids, RID p_commands, const RD::Uniform *p_extra, uint32_t p_extra_count);
+	// One dispatch of p_groups workgroups for the batched multimesh_cull modes
+	// (the group count goes in the push constant; wide dispatches use y).
+	static void _dispatch_multimesh_batched(RD::ComputeListID p_compute, uint32_t p_groups);
 	// GPU path instances (rendering/geometry/gpu_instances/occlusion): the
 	// colour passes draw the members the HZB cannot prove hidden.
 	bool _setup_gpu_instances_occlusion(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_buffers);
 	void _occlude_gpu_instances(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_buffers);
+	// HZB occlusion of the meshes the CPU render list draws in the opaque
+	// colour pass (rendering/geometry/mesh_occlusion/enabled).
+	bool _setup_mesh_occlusion(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_buffers, bool p_depth_shadow_mesh);
+	void _split_mesh_occlusion(RenderBufferDataForwardClustered *p_buffers);
+	void _occlude_meshes(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_buffers);
+	void _dispatch_mesh_occlusion(RenderBufferDataForwardClustered *p_buffers, uint32_t p_mode, const RD::Uniform *p_pyramid);
 	// HZB occlusion of resident CLOD groups. Setup runs before the depth
 	// pre-pass; with two passes the split restricts the pre-pass to groups
 	// visible when last tested, and after the HZB test the recovered groups
@@ -409,6 +540,9 @@ protected:
 		RID occlude_version;
 		RID occlude_pipeline;
 		RID split_pipeline;
+		MeshOcclusionShaderRD mesh_occlusion_shader;
+		RID mesh_occlusion_version;
+		RID mesh_occlusion_pipelines[2]; // HZB test, two-pass phase-1 split.
 	} mesh_hiz;
 
 	struct RenderListParameters;
@@ -475,8 +609,12 @@ protected:
 		bool use_material_feedback = false;
 		RID multimesh_cull_commands;
 		RID mesh_clod_commands;
-		bool mesh_clod_only = false; // Draw only CLOD elements (phase-2 depth of two-pass occlusion).
+		RID mesh_clod_counts; // Compact CLOD streams: per-surface draw counts (invalid: one record per group).
+		uint32_t mesh_clod_count_offset = 0; // Bytes: the stream's region in mesh_clod_counts.
+		bool depth_phase2_only = false; // Draw only CLOD and GPU-culled MultiMesh elements (phase-2 depth of two-pass occlusion).
 		RID gpu_instance_commands; // GPU path draw buckets' indirect commands.
+		RID mesh_occlusion_commands; // CPU list elements tested against the HZB: one command per element.
+		const uint8_t *mesh_occlusion_tested = nullptr; // Per element: draw through its command.
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
 			elements = p_elements;
@@ -591,6 +729,7 @@ protected:
 			uint32_t multimesh_motion_vectors_current_offset;
 			uint32_t multimesh_motion_vectors_previous_offset;
 			uint32_t multimesh_visible_ids_offset;
+			uint32_t cluster_lod_group; // Cluster LOD debug draw only: the drawn group, UINT32_MAX otherwise.
 			PushConstantUbershader ubershader;
 		};
 
@@ -755,6 +894,7 @@ protected:
 		uint32_t multimesh_cull_lod; // GPU LOD level count << 24 | visible IDs reserved per level.
 		uint32_t multimesh_cull_last_lod; // Index LOD of the last GPU LOD level; level 0 is lod_index.
 		uint32_t mesh_clod_offset;
+		uint32_t mesh_clod_draw; // The surface's index in the CLOD selection (its draw count slot).
 		uint32_t gpu_bucket; // GPU path draw bucket (UINT32_MAX: none); its indirect command.
 		uint32_t gpu_first; // The bucket's first record in the GPU path's instance data.
 	};
@@ -766,8 +906,12 @@ protected:
 	_FORCE_INLINE_ void _render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2());
+	// Points a render list at one CLOD command stream (none if CLOD is not active).
+	static void _set_mesh_clod_stream(RenderListParameters &r_params, const RenderBufferDataForwardClustered *p_buffers, uint32_t p_stream);
 
-	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true);
+	// Whether an opaque list surface may draw cluster LOD (instance, material, resident data).
+	bool _mesh_clod_surface_eligible(const GeometryInstanceSurfaceDataCache *p_surface) const;
+	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true, bool p_unbatch_clod = false, bool p_local_batches = false);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false, bool p_alpha_only = false);
 
 	HashMap<Size2i, RID> sdfgi_framebuffer_size_cache;
@@ -1102,6 +1246,21 @@ protected:
 		RID occlusion_buffer;
 		uint32_t occluded_command_capacity = 0;
 		uint32_t occluded_id_capacity = 0;
+		// Two-pass occlusion (gpu_instance_cull.glsl): history per table slot
+		// (1: occluded when last tested), whether each member is in phase 1,
+		// and the phase-1 and phase-2 depth lists (layout of commands_buffer
+		// and ids_buffer). two_pass: the current view's camera run wrote them.
+		RID history_buffer;
+		RID phase1_buffer;
+		RID phase1_commands_buffer;
+		RID phase1_ids_buffer;
+		RID phase2_commands_buffer;
+		RID phase2_ids_buffer;
+		uint32_t history_capacity = 0;
+		uint32_t phase1_capacity = 0;
+		uint32_t phase_command_capacity = 0;
+		uint32_t phase_id_capacity = 0;
+		bool two_pass = false;
 		uint32_t member_capacity = 0;
 		uint32_t bucket_capacity = 0;
 		uint32_t command_capacity = 0;
@@ -1190,6 +1349,10 @@ protected:
 	// the CPU list must draw them.
 	bool _gpu_instances_shadow_pass(const RenderShadowData *p_shadow_data, const RenderSceneDataRD &p_scene_data, uint32_t p_render_list_from, SceneState::ShadowPass &r_pass, int *p_render_info);
 	void _gpu_instances_free_scenario(GPUInstanceScenario *p_scenario);
+	// Two-pass occlusion: grows the scenario's lists and clears phase 1.
+	bool _gpu_instances_prepare_two_pass(GPUInstanceScenario &p_scenario);
+	// Bindings 14-17 of gpu_instance_cull.glsl: phase-1 lists in the camera run, phase-2 lists in the occlusion run.
+	static void _gpu_instances_bind_two_pass(const GPUInstanceScenario &p_scenario, RID p_commands, RID p_ids, LocalVector<RD::Uniform> &r_uniforms);
 	// The LOD inputs of a cull run (GPUInstanceCullParams), for the CPU's
 	// copy of its level choice.
 	struct GPUInstanceLODView {
