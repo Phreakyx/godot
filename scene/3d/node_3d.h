@@ -199,7 +199,6 @@ protected:
 	void set_ignore_transform_notification(bool p_ignore);
 
 	_FORCE_INLINE_ void _update_local_transform() const;
-	void _update_global_transform_chain() const;
 	_FORCE_INLINE_ void _update_rotation_and_scale() const;
 
 	void _set_vi_visible(bool p_visible) { data.vi_visible = p_visible; }
@@ -266,9 +265,6 @@ public:
 	void set_global_rotation_degrees(const Vector3 &p_euler_degrees);
 
 	Vector3 get_position() const;
-	// Where the local transform is, for prefetching
-	// (SceneTree::_process_group()). Reads nothing.
-	_FORCE_INLINE_ const void *_get_local_transform_address() const { return &data.local_transform; }
 
 	EulerOrder get_rotation_order() const;
 	Vector3 get_rotation() const;
