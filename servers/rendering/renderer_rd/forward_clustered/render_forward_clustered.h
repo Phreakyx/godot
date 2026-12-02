@@ -351,7 +351,17 @@ protected:
 
 	void _update_render_base_uniform_set();
 	RID _setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index);
-	RID _setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas = false, RID p_visible_ids = RID(), RID p_gpu_instances = RID(), RID p_gpu_instance_ids = RID());
+	// What the scene shader reads for GPU path draws (bindings 47 and 49 to
+	// 51, gpu_instance_data()): the instance table, a scenario's members and
+	// buckets, and its view flags. Invalid: no GPU path draws.
+	struct GPUInstanceBindings {
+		RID members;
+		RID buckets;
+		RID view;
+		bool is_valid() const { return members.is_valid() && buckets.is_valid() && view.is_valid(); }
+	};
+
+	RID _setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas = false, RID p_visible_ids = RID(), const GPUInstanceBindings &p_gpu_instances = GPUInstanceBindings(), RID p_gpu_instance_ids = RID());
 	void _prepare_multimesh_culling(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_buffers);
 	void _prepare_multimesh_shadow_culling(RenderBufferDataForwardClustered *p_buffers);
 	// TAA and upscalers shift NDC x/y by the jitter (Projection::add_jitter_offset).
@@ -536,7 +546,9 @@ protected:
 	struct MeshHiZ {
 		MeshHizReduceShaderRD reduce_shader;
 		RID reduce_version;
-		RID reduce_pipelines[2];
+		// mesh_hiz_reduce.glsl: [first level ? 0 : 1][levels per dispatch - 1].
+		static constexpr uint32_t REDUCE_LEVELS = 4;
+		RID reduce_pipelines[2][REDUCE_LEVELS];
 		MeshHizOccludeShaderRD occlude_shader;
 		RID occlude_version;
 		RID occlude_pipeline;
@@ -813,6 +825,12 @@ protected:
 
 		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
+		// Shrinking the instance buffers (grow_instance_buffer()): the most
+		// elements a frame needed, the frame, and how many frames in a row
+		// needed less than a quarter of the buffer.
+		uint32_t instance_buffer_peak[RENDER_LIST_MAX] = {};
+		uint64_t instance_buffer_peak_frame[RENDER_LIST_MAX] = {};
+		uint32_t instance_buffer_low_frames[RENDER_LIST_MAX] = {};
 
 		LightmapCaptureData *lightmap_captures = nullptr;
 		uint32_t max_lightmap_captures;
@@ -852,7 +870,7 @@ protected:
 			// GPU path draws of the pass (invalid: none).
 			RID gpu_commands;
 			RID gpu_ids;
-			RID gpu_instances;
+			GPUInstanceBindings gpu_instances;
 			uint32_t gpu_batch_pass = UINT32_MAX; // Its slot in the shadow batch, until _gpu_instances_shadow_flush() sets the buffers.
 		};
 
@@ -1116,6 +1134,8 @@ protected:
 	/* GPU instance table (rendering/geometry/gpu_instance_table/*) */
 
 	GPUInstanceTable gpu_instance_table;
+	GPUInstancePrevTable gpu_instance_prev_table;
+	LocalVector<uint32_t> gpu_instance_prev_entries; // Indexed by slot; the slot's previous transform entry, or UINT32_MAX.
 	LocalVector<GeometryInstanceForwardClustered *> gpu_instance_owners; // Indexed by slot; null when free.
 	bool gpu_instance_table_active = false;
 	uint64_t gpu_instance_table_frame = UINT64_MAX; // Last frame a validation was requested.
@@ -1131,7 +1151,9 @@ protected:
 			gpu_instance_table.mark_dirty(p_slot);
 		}
 	}
-	void _gpu_instance_table_build_record(uint32_t p_slot, GPUInstanceTable::Record &r_record) const;
+	// Returns whether the previous transform (r_prev_transform) differs from the transform.
+	bool _gpu_instance_table_build_record(uint32_t p_slot, GPUInstanceTable::Record &r_record, float *r_prev_transform) const;
+	void _gpu_instance_table_release_prev(uint32_t p_slot);
 	void _update_gpu_instance_table();
 
 	/* GPU path for eligible instances (rendering/geometry/gpu_instances/*, gpu_instances.cpp) */
@@ -1238,7 +1260,7 @@ protected:
 			uint32_t visible_capacity = 0; // In words.
 			uint32_t pass_capacity = 0;
 		} shadow_batch;
-		RID output_buffer; // InstanceData per member, written per view.
+		RID view_buffer; // The view flags gpu_instance_data() reads, written per camera view.
 		RID ids_buffer; // Members drawn per bucket level, written per view.
 		// HZB occlusion: the colour passes' commands and IDs (same layout as
 		// commands_buffer and ids_buffer), and the test's camera.
@@ -1475,6 +1497,7 @@ protected:
 				uint32_t use_32_bit_shadows : 1;
 				uint32_t use_shadow_cubemaps : 1;
 				uint32_t use_shadow_dual_paraboloid : 1;
+				uint32_t use_ddgi_probe_capture : 1; // Reflection probes captured with DDGI light.
 			};
 		};
 	};

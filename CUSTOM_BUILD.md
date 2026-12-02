@@ -367,6 +367,41 @@ straight line otherwise.
     light bits. Also `Light::linear_color` and
     `LightStorage::_sort_lights_by_depth()`. See
     [kb/project/light-fill-cpu.md](kb/project/light-fill-cpu.md).
+  - In the Forward+ ubershader, `scene_instance_load()` (the drawn instance
+    loaded once per stage; `SCENE_INSTANCE()` reads that copy) and
+    `sc_ddgi_probe_capture()` as pipeline constant 1
+    (`pso_ubershader_packed_1`). The C++ side is the ubershader key's
+    `ddgi_probe_capture` bit in `_render_list_template()` and
+    `GlobalPipelineData::use_ddgi_probe_capture`. If upstream adds
+    ubershader pipeline constants, keep constant 1 free or move this one.
+    See [kb/project/ubershader-cold-compile.md](kb/project/ubershader-cold-compile.md).
+  - The HZB reduction writes four levels per dispatch
+    (`mesh_hiz_reduce.glsl` with `LEVELS`, `MeshHiZ::reduce_pipelines[2][4]`,
+    the loop in `_build_hzb()`). See
+    [kb/project/hzb-fused-reduce.md](kb/project/hzb-fused-reduce.md).
+  - The GPU instance path's instance data built in the scene shader (OD10
+    in [docs/optimization/DECISIONS.md](docs/optimization/DECISIONS.md)):
+    `gpu_instance_data()` and `scene_instance_load()` in
+    `scene_forward_clustered_inc.glsl` (bindings 47 and 49 to 51), the
+    calls in every pipeline, `GPUInstanceBindings`, and the scenario's
+    `view_buffer`. If upstream adds an `InstanceData` field, set it in
+    `gpu_instance_data()` too. See
+    [kb/project/gpu-instance-data-in-shader.md](kb/project/gpu-instance-data-in-shader.md).
+    The previous transform is not in the table record (OD12):
+    `GPUInstancePrevTable`, the entry in `gpu_flags` from bit 8, binding
+    52, and the compaction in `_update_gpu_instance_table()`. No lightmap
+    UV scale in the record either (OD13): if the GPU path takes
+    lightmapped instances, it must come back. See
+    [kb/project/prev-transform-table.md](kb/project/prev-transform-table.md).
+  - Memory given back after a large scene is unloaded (OD9 in
+    [docs/optimization/DECISIONS.md](docs/optimization/DECISIONS.md)):
+    lowest-first `GPUInstanceSlots` with `get_capacity()` as the highest
+    slot in use, `gpu_buffer_fits()` in `gpu_buffer_capacity.h`, the
+    shrink in `SceneState::grow_instance_buffer()`,
+    `RenderingDevice::_trim_staging_blocks()` and
+    `_trim_transfer_workers()` (upstream code; drop them if upstream
+    frees staging memory itself). See
+    [kb/project/vram-shrink-after-unload.md](kb/project/vram-shrink-after-unload.md).
   - The weather module (`modules/weather/`: wind, `Weather`, profiles, effects),
     the wind in `GrassField3D`'s default material and
     `PhysXCloth3D.use_global_wind`. See [WEATHER.md](WEATHER.md).

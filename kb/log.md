@@ -1,5 +1,47 @@
 # Update log
 
+## 2026-12-02 (diginaat intake: GPU instances, VRAM and HZB)
+
+Taken from diginaat's fork (Diginaat/godot `dev`, nine code commits
+`f2d842e5b2` `a13022fd84` `4068d256d9` `18066d4ca1` `a343a7202c`
+`2cc1bf4cef` `6b98223a37` `3144de0138` `219f18d51e` and their docs). The
+engine performance brief `docs/optimization/` came with it, without its
+scene and core parts (OD3, OD4, OD8, OD11), which come with that group.
+diginaat's stock comparison project was not taken; the level bench
+numbers below are diginaat's.
+
+* **Added**: [fork code in the ubershader](/project/ubershader-cold-compile.md):
+  the ubershader loads the drawn instance once per stage, and the DDGI
+  probe capture bit is a pipeline constant of capture ubershaders. Cold
+  shader bench: ubershader driver CPU 545 to 496 s, stall 48.4 to 44.3 s.
+* **Added**: [VRAM of the GPU-driven systems cut](/project/gpu-buffer-vram.md):
+  growing GPU buffers get an eighth of headroom above 65,536 elements,
+  and the HZB starts at half resolution. city_extreme 475 to 415 MB, a
+  1k-node scene 80.2 to 72.2 MB.
+* **Added**: [HZB build bound by barriers](/project/hzb-fused-reduce.md):
+  the reduction writes four levels per dispatch. HZB 0.018 to 0.010 ms
+  (small_1k), 0.033 to 0.021 ms (forest_map).
+* **Added**: [VRAM after an unload](/project/vram-shrink-after-unload.md):
+  slots, GPU instance buffers, CPU list instance buffers, the upload
+  staging ring and the transfer worker staging buffers shrink. small_1k
+  after massive_100k 300 to 83 MB; city_extreme 415 to 287 MB. Shrinking
+  render list buffers to 4,096 elements was dropped.
+* **Added**: [instance data built in the shader](/project/gpu-instance-data-in-shader.md):
+  no per-member `InstanceData` copy (OD10). city_extreme 287 to 232 MB,
+  massive_100k GPU 0.948 to 0.903 ms.
+* **Added**: [previous transform table](/project/prev-transform-table.md):
+  previous transforms only for instances that moved, and no lightmap UV
+  scale (OD12, OD13); record 160 to 96 bytes, city_extreme 232 to 219 MB.
+* **Added**: [moving instance quantize](/project/moving-instance-quantize.md):
+  BVH bounds of moving instances quantized with floor instead of fmodf
+  (OD14), city_extreme frame 8.55 to 8.42 ms; finer cull chunks and the
+  main thread culling a chunk were dropped.
+* **Added**: [GPU-path occlusion cost](/project/gpu-occlusion-cost.md):
+  open instance cases pay 0.02-0.03 ms GPU for occlusion with nothing to
+  hide; levels save 0.9-3.4 ms; defaults kept.
+* **Added**: [case alone hid the leak](/mistakes/case-alone-hid-the-leak.md):
+  the OD12 span leak showed only when dynamic_20k ran after another case.
+
 ## 2026-12-02 (diginaat intake: TLAS reuse and skinning)
 
 Taken from diginaat's fork (Diginaat/godot `dev`, commits `22853c28c9`
