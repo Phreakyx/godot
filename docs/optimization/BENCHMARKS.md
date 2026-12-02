@@ -104,32 +104,6 @@ Same method; OD12 against OD13:
 | town | 1.165 / 1.169 | 0.630 / 0.621 |
 | city_extreme | 8.553 / 8.421 | 5.225 / 5.103 |
 
-## O2: deep chains (OD11, 2026-11-27)
-
-`scene_bench.ps1`, 3 rounds, builds alternated (stock: same machine, 2 rounds):
-
-| Scenario | Stock 4.7.2 | Before | After |
-| --- | --- | --- | --- |
-| deep 10k | 0.547 | 0.465 | 0.432 |
-| deep 100k | 18.15 | 18.67 | 15.09 |
-| reparent 10k | 0.076 | 0.072 | - |
-| reparent 100k | 1.398 | 1.328 | - |
-
-wide, parents, sparse, heavy, script and native: unchanged within spread.
-
-## O2 and O5: process loop (2026-11-27)
-
-`devtools/test/scene_bench.gd`, headless, frame ms, medians of 3 rounds
-with the builds alternated. Editor build `production=yes
-debug_symbols=yes`. Stock: Godot 4.7.2 official, 2 rounds, same machine.
-
-| Scenario | Stock 4.7.2 | Before | After OD3 | After OD3 and OD4 |
-| --- | --- | --- | --- | --- |
-| script 10k | 2.33 | 1.486 | 1.178 | 1.141 |
-| script 100k | 44.4-45.6 | 36.1 | 33.1 | 23.6 |
-| native 10k | 0.123-0.127 | 0.148 | 0.148 | 0.145 |
-| native 100k | 4.16-4.20 | 2.71 | 2.70 | 2.53 |
-
 ## O4: cold shader stall (2026-11-27)
 
 `devtools/test/shader_bench.ps1 -Cold -Mv` (120 materials), Vulkan. The
@@ -155,9 +129,3 @@ static view, frames 150-350, Vulkan. Fork with `--table --gpu-instances
 
 forest_map (default `gpu_intervals.gd` scene): HZB 0.033 to 0.021 ms,
 frame 1.490 to 1.462 ms.
-
-## O5: native property access (2026-11-27)
-
-`scene_bench.ps1`, 3 alternated rounds, median frame ms (before / after
-OD8): script 10k 1.132 / 1.075, script 100k 23.59 / 22.13, native 10k
-0.147 / 0.147, native 100k 2.53 / 2.50; sparse and mixed within spread.

@@ -31,23 +31,6 @@ farther or equal depth, so the test stays conservative.
   levels.
 - Occlusion: the counts in `mesh_occlusion_bench` did not change.
 
-## OD3 (2026-11-27): GDScript notifications allocate only for scripts with `_notification()`
-
-`GDScriptInstance::notification()` built a list of the inheritance chain
-(a heap allocation) for every notification, before it looked for
-`_notification()`. It now looks first and returns when no script in the
-chain defines it. The order of the calls is unchanged when one does.
-
-## OD4 (2026-11-27): the process loop prefetches what dispatch and scripts read
-
-`SceneTree::_process_group()` prefetches two more lines of a node eight
-places ahead: the script instance pointer and the first line after
-`Node`. Four places ahead, for a node that is still in the tree, it reads
-the script instance pointer and prefetches the script instance, the
-instance ID and a Node3D's local transform. Extra lines go only to
-scripted nodes: prefetching more for every node slowed native processing
-of 100k nodes by 20-25% (more misses in flight than the core keeps).
-
 ## OD5 (2026-11-27): the ubershader loads the drawn instance once per stage
 
 `SCENE_INSTANCE(field)` chose the CPU or the GPU path's instance buffer
@@ -74,17 +57,6 @@ now also reduces its tile in shared memory to the next three levels;
 `LEVELS` is a shader variant (eight pipelines), so a dispatch binds only
 the levels it writes, never one image twice. Results are bit-identical
 (`hzb.gd`). small_1k HZB 0.010 ms, forest_map 0.033 to 0.021 ms.
-
-## OD8 (2026-11-27): native properties use validated calls when the types fit
-
-`Object::get_native()` and `set_native()` called getters and setters with
-`MethodBind::call()`, which checks and converts every argument. Getters
-now use `validated_call()` (their arguments are known), and setters do
-when the value has the declared type. Objects, arrays, dictionaries,
-converted values, vararg binds, default arguments and returning setters
-keep `call()`. Done in core, not as compile-time calls in GDScript: a
-script on a subclass can meet a property registered again, which the
-per-object member lookup handles. scene_bench script 100k -6%.
 
 ## OD9 (2026-11-27): buffers and the staging ring shrink after a large scene is gone
 
@@ -123,17 +95,6 @@ city_extreme 287 to 232 MB, massive_100k GPU -5%, cold shader stall
 unchanged, images and motion vectors equal to the CPU path (also with
 the ubershader forced). Cost: three more storage buffer bindings in the
 render pass set.
-
-## OD11 (2026-11-27): global transforms of dirty chains update in a loop
-
-`Node3D::get_global_transform()` recursed into the parent for each dirty
-level (a call, a 48-byte return copy and a dirty check per level).
-`_update_global_transform_chain()` collects the node and its dirty
-ancestors (64 per pass; longer chains resolve their upper part first)
-and updates them top down in place, with the same local, top-level and
-`disable_scale` rules. scene_bench deep 100k 18.7 to 15.1 ms, deep 10k
--7%, other scenarios within spread. A unit test covers chains over 64
-levels (it fails with the overflow step removed).
 
 ## OD12 (2026-11-27): previous transforms only for instances that moved
 
