@@ -8363,7 +8363,6 @@ void RenderingDevice::draw_command_insert_label(String p_label_name, const Color
 void RenderingDevice::draw_command_end_label() {
 	ERR_RENDER_THREAD_GUARD();
 
-
 	draw_graph.end_label();
 }
 
