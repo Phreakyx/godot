@@ -329,8 +329,8 @@ PhysX module updates as their own commit
     [docs/shader-permutations/memory.md](docs/shader-permutations/memory.md).
   - The GPU geometry paths are on by default (`rendering/geometry/gpu_instances/*`,
     `gpu_instance_table`, `multimesh_gpu_culling/*`, `cluster_lod/*` and its
-    streaming; `GLOBAL_DEF`s in `render_forward_clustered.cpp` and
-    `mesh_storage.cpp`, defaults in `ProjectSettings.xml`). See D035 in
+    streaming; `GLOBAL_DEF`s in `servers/rendering/rendering_server.cpp`,
+    defaults in `ProjectSettings.xml`). See D035 in
     [knowledge/TECHNICAL_DECISIONS.md](knowledge/TECHNICAL_DECISIONS.md).
   - Far directional cascades kept between frames
     (`directional_shadow/far_cascade_update_interval`): the cache in
