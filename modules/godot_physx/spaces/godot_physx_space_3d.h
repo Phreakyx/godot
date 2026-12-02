@@ -30,11 +30,14 @@
 
 #pragma once
 
+#include "core/math/dynamic_bvh.h"
 #include "core/math/math_funcs.h"
 #include "core/math/vector3.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
+#include "core/variant/dictionary.h"
 #include "servers/physics_3d/physics_server_3d.h"
 
 namespace physx {
@@ -77,6 +80,21 @@ class GodotPhysXSpace3D {
 	HashSet<GodotPhysXBody3D *> awake_bodies; // active as of the last step()
 	HashSet<GodotPhysXBody3D *> contact_reporters; // bodies with contact monitoring on
 	HashSet<GodotPhysXArea3D *> areas;
+	// The areas each step has to look at -- usually few of many (most areas are passive: monitorable, monitoring
+	// off): with a monitor callback (their events, area-area polls) and with a gravity / damping / wind override.
+	HashSet<GodotPhysXArea3D *> monitoring_areas;
+	HashSet<GodotPhysXArea3D *> override_areas;
+	// The areas holding area-overlap records (has_area_overlaps()): only these are told when an area leaves (#39:
+	// telling every area made removing n areas O(n^2), 155 ms for 9,300). Kept by _detect_area_overlaps(), the only
+	// place records are added, and by unregister_area().
+	HashSet<GodotPhysXArea3D *> area_overlap_trackers;
+	// The area-area polling's broad phase (#38): a bounds tree of the areas a step polls (monitorable, layers that
+	// can meet a monitoring area's), so each monitoring area only visits the ones its bounds meet, not all of them.
+	// A leaf is moved only when its area's bounds change. area_by_rid finds the areas a monitoring area was touching
+	// (their exits).
+	DynamicBVH area_poll_tree;
+	HashMap<RID, GodotPhysXArea3D *> area_by_rid;
+	uint64_t area_poll_step = 0;
 	HashSet<GodotPhysXParticleFluid3D *> fluids;
 	HashSet<GodotPhysXCloth3D *> cloths;
 	HashSet<GodotPhysXSoftBody3D *> soft_bodies;
@@ -94,6 +112,34 @@ class GodotPhysXSpace3D {
 	HashSet<GodotPhysXBody3D *> area_damped_bodies;
 
 public:
+	// What the last step cost, by stage, for PhysX.space_get_step_stats(). Timed with a handful of clock reads per step;
+	// the actor counts are bumped where a body or area actor enters or leaves the scene.
+	struct StepStats {
+		uint64_t step_usec = 0; // the whole of step(), the stages below together
+		uint64_t pre_solve_usec = 0; // force integration callbacks, constant forces, separation rays, motor wakes
+		uint64_t area_overrides_usec = 0; // area gravity / damping / wind onto bodies
+		uint64_t area_overlaps_usec = 0; // area-vs-area overlap polls
+		uint64_t simulate_usec = 0; // PxScene::simulate(): flushing scene changes, starting the step's tasks
+		uint64_t fetch_results_usec = 0; // waiting for the solve, contact reports
+		uint64_t sync_back_usec = 0; // moved bodies, fluids, cloth, soft bodies pulled back
+		uint64_t callbacks_usec = 0; // call_queries() after the step: body state and area events (nodes and scripts)
+		uint32_t actors_added = 0; // body / area actors that entered the scene for this step
+		uint32_t actors_removed = 0; // ... and left it
+		uint32_t synced_bodies = 0; // bodies whose new state went to their node
+	};
+
+private:
+	StepStats step_stats;
+	uint32_t pending_actors_added = 0;
+	uint32_t pending_actors_removed = 0;
+
+public:
+	void count_actor_added() { pending_actors_added++; }
+	void count_actor_removed() { pending_actors_removed++; }
+	const StepStats &get_step_stats() const { return step_stats; }
+	// The last step's stats plus PhysX's own simulation statistics; call on the physics thread, between steps.
+	Dictionary get_step_stats_dictionary() const;
+
 	// The bodies PhysX reported moving in the last step (eENABLE_ACTIVE_ACTORS): what the module's GI refreshes.
 	const HashSet<GodotPhysXBody3D *> &get_awake_bodies() const { return awake_bodies; }
 
@@ -197,7 +243,10 @@ public:
 		}
 	}
 
-	void register_area(GodotPhysXArea3D *p_area) { areas.insert(p_area); }
+	void register_area(GodotPhysXArea3D *p_area);
+	// After an area's callbacks or overrides changed.
+	void update_area_role(GodotPhysXArea3D *p_area);
+	bool is_override_area(GodotPhysXArea3D *p_area) const { return override_areas.has(p_area); }
 	void unregister_area(GodotPhysXArea3D *p_area);
 
 	void register_fluid(GodotPhysXParticleFluid3D *p_fluid) { fluids.insert(p_fluid); }
