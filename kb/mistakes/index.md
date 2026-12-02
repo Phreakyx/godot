@@ -1,5 +1,7 @@
 # Mistakes
 
+* [A core change on the GDExtension call path passed every gate](/mistakes/gdextension-call-path-outside-the-gate.md) - no gate has a GDExtension or a release template; call-path changes get a review against GDExtension binds and a template_release build or a godot-cpp smoke
+
 * [The forest pixel tests went stale when GPU occlusion became the default](/mistakes/pixel-tests-stale-after-default-change.md) - a default flip runs every pixel and stage test of its area and updates their disabled modes; a test failing before a change is fixed or recorded first
 
 * [The export template was built before the new module](/mistakes/template-older-than-the-module.md) - build the template after the module's last config change; check the class is in the template before an exported run

@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Unit-test baseline per stage of the groundwork phase
-description: Full --test results of the tests build at each stage (pre-sync first), so a later failure is compared with the stage before it; pre-sync 143b8865d6 passes 1482/1482, post-sync, post-NVIDIA and C++20 (MSVC) 1497/1497, contracts (MSVC) 1564/1564, 3 skipped each; the bench cases (MSVC) add 10 skipped [Bench] cases, 1564/1564 with 13 skipped (6 cases, 9 skipped, since 02-10); contracts (GCC) and (Clang) on CachyOS 1570/1570 with 9 skipped, [Fork] 67/67 on GCC, Clang and the GCC dev build. Phase 3 final (MSVC): 1595/1595, 9 skipped; on GCC and Clang 1601/1601, 9 skipped, [Fork] 98/98, and 99/99 in the dev builds with the three kept macros on. Phase 3.1 final (MSVC, 0985a8eaeb): 1597/1597, 9 skipped, [Fork] 100/100 in the tests and dev tests builds. Post-merge 4.8-rc1 (MSVC, 11d1001d21): 1599/1599, 9 skipped. Phase 3.2 final (MSVC, b06ed5360c): 1612/1612, 9 skipped, [Fork] 100/100 in the tests and dev tests builds.
+description: Full --test results of the tests build at each stage (pre-sync first), so a later failure is compared with the stage before it; pre-sync 143b8865d6 passes 1482/1482, post-sync, post-NVIDIA and C++20 (MSVC) 1497/1497, contracts (MSVC) 1564/1564, 3 skipped each; the bench cases (MSVC) add 10 skipped [Bench] cases, 1564/1564 with 13 skipped (6 cases, 9 skipped, since 02-10); contracts (GCC) and (Clang) on CachyOS 1570/1570 with 9 skipped, [Fork] 67/67 on GCC, Clang and the GCC dev build. Phase 3 final (MSVC): 1595/1595, 9 skipped; on GCC and Clang 1601/1601, 9 skipped, [Fork] 98/98, and 99/99 in the dev builds with the three kept macros on. Phase 3.1 final (MSVC, 0985a8eaeb): 1597/1597, 9 skipped, [Fork] 100/100 in the tests and dev tests builds. Post-merge 4.8-rc1 (MSVC, 11d1001d21): 1599/1599, 9 skipped. Phase 3.2 final (MSVC, b06ed5360c): 1612/1612, 9 skipped, [Fork] 100/100 in the tests and dev tests builds. Phase 3.2 after the D-02 revert (MSVC, e4b3e325fd): 1611/1611, 9 skipped, [Fork] 100/100 in the tests and dev tests builds.
 tags: [testing, baseline, phase-1]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-19T23:21:34Z }
@@ -51,6 +51,7 @@ off as old. No full `--test` run of this fork had been recorded before.
 | Phase 3.1 final (MSVC) | `0985a8eaeb` | 1597 | 1597 | 0 | 9 | 602193 passed, 0 failed | `SUCCESS!` |
 | post-merge 4.8-rc1 (MSVC) | `11d1001d21` | 1599 | 1599 | 0 | 9 | 602285 passed, 0 failed | `SUCCESS!` |
 | Phase 3.2 final (MSVC) | `b06ed5360c` | 1612 | 1612 | 0 | 9 | 618064 passed, 0 failed | `SUCCESS!` |
+| Phase 3.2 after revert (MSVC) | `e4b3e325fd` | 1611 | 1611 | 0 | 9 | 617762 passed, 0 failed | `SUCCESS!` |
 
 Phase 3.2 (the 4.8-rc1 sync, [fork-sync-2026-12](/project/fork-sync-2026-12.md)):
 the merge adds 2 cases (upstream's `[Span] Floating-point equality` for
@@ -59,7 +60,12 @@ float and double); the intake adds 13: 7 `[GlyphHull]` (NVIDIA N8), 4
 `[SceneTree][Node3D]` global transforms of long chains and 1
 `[GPUInstanceSlots]` capacity shrink (diginaat). `*Fork*` gives 100/100
 in the tests and the dev tests build after the merge (1508 skipped) and
-at the end (1521 skipped).
+at the end (1521 skipped). The scene and core perf group was reverted
+after the code review (`780313e185`); at `e4b3e325fd` the full run has
+1611 cases, 1611 passed, 0 failed, 9 skipped (617762 assertions): its
+`[SceneTree][Node3D]` case and that case's 302 assertions went with it.
+`*Fork*` gives 100/100 (7530 assertions, 1520 skipped) in the tests and
+the dev tests build.
 
 Doctest summary of the pre-sync run, verbatim:
 

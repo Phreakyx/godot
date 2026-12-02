@@ -1,5 +1,20 @@
 # Update log
 
+## 2026-12-02 (Phase 3.2: D-02 reverted after the sync review)
+
+* **Updated**: [the 2026-12 sync](/project/fork-sync-2026-12.md): the
+  scene and core perf group (`b06ed5360c`) reverted by `780313e185`; its
+  validated property calls crash GDExtension property get and set in
+  release templates and hand Variant-typed GDExtension setters a raw
+  value pointer. Its three kb concepts are gone. `e4b3e325fd` fixes a
+  clang-format blank line, the D035 preserve rule's file and the forest
+  MultiMesh cull check. Gate after the revert: smoke, `forest.ps1`, full
+  `--test` 1611/1611 (9 skipped), `*Fork*` 100/100 twice.
+* **Updated**: [unit-test baseline](/project/unit-test-baseline.md)
+  (Phase 3.2 after revert), [stale forest pixel tests](/mistakes/pixel-tests-stale-after-default-change.md)
+  (a check is fixed by pinning the setting, never by skipping it).
+* **Mistake**: [a core change on the GDExtension call path passed every gate](/mistakes/gdextension-call-path-outside-the-gate.md).
+
 ## 2026-12-02 (Phase 3.2: 4.8-rc1 sync)
 
 * **Added**: [the 2026-12 sync](/project/fork-sync-2026-12.md): Godot

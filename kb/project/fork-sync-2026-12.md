@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Sync to Godot 4.8-rc1, PhysX module 68d83dbee5, NVIDIA N5/N6/N8 and the diginaat intake (2026-12)
-description: The mid-milestone sync of Phase 3.2 (user decision 2026-12-02); 4.8-rc1 merged with three combined conflicts, PhysX module updated with three master adaptations, NVIDIA N5, N6 and N8 ported, 52 diginaat commits taken as nine grouped commits; final MSVC run 1612/1612 with 9 skipped, Fork 100/100, smoke passes.
+description: The mid-milestone sync of Phase 3.2 (user decision 2026-12-02); 4.8-rc1 merged with three combined conflicts, PhysX module updated with three master adaptations, NVIDIA N5, N6 and N8 ported, 52 diginaat commits taken as nine grouped commits; final MSVC run 1612/1612 with 9 skipped, Fork 100/100, smoke passes. The scene and core perf group (D-02) was reverted after the code review (GDExtension property get and set broken); 1611/1611 after the revert.
 tags: [sync, upstream, physx, nvidia, diginaat, testing, phase-3.2]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-12-02T19:51:24Z }
@@ -14,7 +14,7 @@ generated: { by: claude_code/claude-opus-5-5, at: 2026-12-02T19:51:24Z }
 | Godot upstream | `b070e63b16` (4.8-beta4) | `7c97c29779` (4.8-rc1, godot-builds tag `4.8-rc1`, "Built from commit" of that release; 154 commits, 76 of them upstream's own PR merges) | `--no-ff` merge `11d1001d21`, second parent `7c97c297793ce4711679491d34693a5719a79ebe` |
 | PhysX module (uno1982/godot `feature/physx5-module`) | `1302f909ca` | `68d83dbee5` (41 module commits, 108 files) | 3-way patch, commit `fbc61b893e` |
 | NVIDIA-RTX/godot `nvidia-pt-dlss` | `49a825dc52` (N1, N2 taken) | `49a825dc52` (no change), groups N8, N6, N5 | three `NVIDIA:` commits, `684b665f5b`, `90f9f88191`, `18d427c09b` (see [NVIDIA](#nvidia)) |
-| diginaat (former maintainer's fork, active again) | `13e860dfbe` checked, nothing taken | `dev` `e385c9795d`: 52 of 82 own commits | nine `diginaat:` group commits, `6bb485f26c` to `b06ed5360c` (see [diginaat](#diginaat)) |
+| diginaat (former maintainer's fork, active again) | `13e860dfbe` checked, nothing taken | `dev` `e385c9795d`: 52 of 82 own commits, 48 after the D-02 revert | nine `diginaat:` group commits, `6bb485f26c` to `b06ed5360c`; the last one reverted by `780313e185` (see [diginaat](#diginaat) and [after the review](#after-the-review)) |
 
 The sync ran mid-milestone by user decision (2026-12-02), against the
 "When" line of the sync policy, so Phase 3.3 judges the allocator on the
@@ -125,6 +125,7 @@ an MSVC editor build and `devtools/test/smoke.ps1` before the next one
 | Phase 3.1 final | `0985a8eaeb` | 1597 | 0 | 9 |
 | post-merge 4.8-rc1 | `11d1001d21` | 1599 | 0 | 9 |
 | Phase 3.2 final | `b06ed5360c` | 1612 | 0 | 9 |
+| Phase 3.2 after revert | `e4b3e325fd` | 1611 | 0 | 9 |
 
 * +2 at the merge: upstream's `[Span] Floating-point equality` for float
   and double.
@@ -132,6 +133,8 @@ an MSVC editor build and `devtools/test/smoke.ps1` before the next one
   (level streaming), 1 `[SceneTree][Node3D]` global transforms of long
   chains (scene and core perf), 1 `[GPUInstanceSlots]` capacity shrink
   (GPU instances group).
+* -1 after the revert: the `[SceneTree][Node3D]` case went with its group
+  (302 fewer assertions, 617762).
 * `--test-case="*Fork*"`: 100/100 in the tests and the dev tests build,
   after the merge and at the end. The emoji-run case of the allocator
   audit still passes.
@@ -141,8 +144,9 @@ an MSVC editor build and `devtools/test/smoke.ps1` before the next one
   those values) and 0.00% to 0.02% after the render-graph fence
   (`81911bd763`).
 * The scene and core perf group added two MSVC warnings in diginaat's code
-  (`node_3d.cpp` C4834, `scene_tree.cpp` C4458), left as they are so
-  Phase 3.3 measures the code as diginaat wrote it.
+  (`node_3d.cpp` C4834, `scene_tree.cpp` C4458), left as they were so
+  Phase 3.3 would measure the code as diginaat wrote it. They fail the
+  `dev_mode=yes` (werror) CI builds and went with the group's revert.
 
 See the [unit-test baseline](/project/unit-test-baseline.md).
 
@@ -172,7 +176,9 @@ that time (D-08). None of N5, N6 or N8 touches `core/` or `main/`.
 diginaat's fork is active again (2026-11). Of its 82 own non-merge commits
 on `dev`, 52 were taken as nine group commits in this order, each authored
 by the identity of its last code commit, with every source SHA in the
-body and no copied co-author trailer.
+body and no copied co-author trailer. The last group (D-02) was reverted
+after the code review, so 48 stay, as eight groups
+([after the review](#after-the-review)).
 
 | Group | Source commits | What | Outcome |
 | --- | --- | --- | --- |
@@ -184,7 +190,7 @@ body and no copied co-author trailer.
 | GPU instances, VRAM and HZB | 18 (`f2d842e5b2` .. `957eff26cf`) | Smaller ubershader pipelines, half-resolution HZB with four levels per dispatch, buffers with an eighth of headroom and shrunk after unload, instance data in the scene shader, previous-transform side table | `72950a08e3` |
 | Level streaming | `b39ed6129f` `8d1f37b2e8` | `modules/level_streaming`, export hook `get_runtime_dependencies()` | `115254cbc6` |
 | PowerShell 5.1 build | `25a943b080` | Native stderr no longer stops `build.ps1`; AccessKit in setup | `fe45fddfbd` |
-| Scene and core perf (D-02) | 5 (`003c409f49` `073e8b1a08` `5a4506bd9f`, docs `ee2f09e71c` `2621240f39`) | Native properties through validated calls, GDScript notification early-out, process-loop prefetch, dirty global transforms in a loop | `b06ed5360c`, last, revertible as one unit |
+| Scene and core perf (D-02) | 5 (`003c409f49` `073e8b1a08` `5a4506bd9f`, docs `ee2f09e71c` `2621240f39`) | Native properties through validated calls, GDScript notification early-out, process-loop prefetch, dirty global transforms in a loop | `b06ed5360c`, last; reverted by `780313e185` after review: GDExtension property get and set crash in release templates (CR-01), Variant-typed GDExtension setters get a raw value pointer (CR-02) |
 
 Not taken: `osc_gi` (17 commits on `dev` plus `e30b46da00` on
 `module/osc-gi`; deferred while it moves, its own phase if wanted); D041
@@ -218,7 +224,11 @@ modes did not turn those off; nothing ran the scripts until this sync.
 diginaat's `67bf618001` fixed `forest_map`'s disabled mode; `forest.gd`
 was fixed in the geometry group commit (source view without mesh and GPU
 path occlusion, `shadow_error_texels` pinned to 0, MultiMesh cull expected
-in the fully visible view). Both pass after the intake. The rule is in
+in the fully visible view). Both pass after the intake. The last part left
+the fully visible view's cull check dead (it only counted with MultiMesh
+occlusion off, which is on by default); `e4b3e325fd` pins
+`multimesh_gpu_culling/occlusion` off in that view instead, so a cull
+dispatch there fails again (WR-05). The rule is in
 [the stale pixel tests mistake](/mistakes/pixel-tests-stale-after-default-change.md).
 
 # Images (D-11)
@@ -256,18 +266,57 @@ only the scene outside the panel.
 * No intake group failed its build, tests, smoke or image check, so
   nothing was deferred under D-12.
 
+# After the review
+
+The phase's code review, after the push, found two critical bugs in the
+scene and core perf group (D-02), both in diginaat `073e8b1a08`'s validated
+calls in `Object::get_native()` and `set_native()`:
+
+* CR-01: they call `MethodBind::get_argument_type()`.
+  `GDExtensionMethodBind` builds its type array only with
+  `DEBUG_ENABLED`, so in `template_release` any get or set of a GDExtension
+  class property dereferences null.
+* CR-02: a setter with a `Variant` parameter counted as validated, and
+  `GDExtensionMethodBind::validated_call()` (its ptrcall fallback) then
+  hands it an `int64_t*`, a `String*` or null instead of a `Variant*`, in
+  every build.
+
+`780313e185` reverts the whole group with its docs: the `core/object` rows
+of "Diverged core files", its two preserve items, three kb concepts and
+the `docs/optimization` and `docs/scene-runtime/MEMORY.md` parts. That also
+takes out the two MSVC warnings that fail the `dev_mode=yes` CI builds
+(WR-01) and the in-place global-transform write that broke the
+atomic-copies contract of `get_global_transform()` (WR-02). It conflicted
+only in `kb/log.md`. `e4b3e325fd` fixes three small findings: a double
+blank line in `RenderingDevice::draw_command_end_label()` that clang-format
+rewrites (IN-01), the D035 preserve rule's file name (IN-02), and the
+forest MultiMesh check (WR-05, see [diginaat](#diginaat)).
+
+Gate at `e4b3e325fd` (MSVC): editor, tests and dev tests builds;
+`devtools/test/smoke.ps1` passes (DDGI interior `flicker_px` 0.00%);
+`forest.ps1` passes, and fails on "fully visible MultiMesh still dispatched
+GPU culling" alone when MultiMesh occlusion is left on in the overview;
+full `--test` 1611/1611 with 9 skipped; `*Fork*` 100/100 in the tests and
+dev tests builds. Every gate had passed with the bugs in: none loads a
+GDExtension or runs a release template
+([the mistake](/mistakes/gdextension-call-path-outside-the-gate.md)).
+
 # Hand-off to Phase 3.3
 
 * Reference: official Godot 4.8-rc1 builds from the merge's second parent
   `7c97c297793ce4711679491d34693a5719a79ebe` in its own worktree, with the
   same flags as the fork.
-* D-02 information side: this tree with commit `b06ed5360c` (diginaat
-  `003c409f49`, `073e8b1a08`, `5a4506bd9f` and their docs) reverted,
-  built in a worktree like the reference. The revert touches only that
-  code and its docs; it conflicts at most in doc hubs (`CUSTOM_BUILD.md`,
-  `kb/log.md`), never in a source file.
-* A time REGRESSION beyond the effective floor on the real engine
-  workloads reverts the commit; its numbers go to `kb/`.
+* D-02 was taken (`b06ed5360c`, diginaat `003c409f49`, `073e8b1a08`,
+  `5a4506bd9f` and their docs) and then reverted (`780313e185`) after the
+  review, before any measurement: `dev` no longer has it. Taking it again
+  needs CR-01 and CR-02 fixed (no `get_argument_type()` on GDExtension
+  binds, types read the way GDScript reads them; a `Variant` parameter not
+  validated), the two warnings and the in-place transform write fixed,
+  and a GDExtension check in its gate
+  ([the mistake](/mistakes/gdextension-call-path-outside-the-gate.md)).
+  It is then judged like any candidate: a time REGRESSION beyond the
+  effective floor on the real engine workloads keeps it out; its numbers
+  go to `kb/`.
 
 # Covers
 
@@ -277,5 +326,5 @@ only the scene outside the panel.
 * SYNC-02: `modules/godot_physx/` (commit `fbc61b893e`)
 * SYNC-03: `684b665f5b`, `90f9f88191`, `18d427c09b`
 * SYNC-04: the nine diginaat commits, the sync log row and diginaat line,
-  "Diverged core files" (rows for `core/object/object.cpp` and `.h`), the
-  "When" line
+  "Diverged core files" (rows for `core/object/object.cpp` and `.h`, gone
+  again with the revert), the "When" line

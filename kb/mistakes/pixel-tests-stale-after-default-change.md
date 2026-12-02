@@ -21,6 +21,10 @@ generated: { by: claude_code/claude-opus-5-5, at: 2026-12-02T19:51:24Z }
   fixes came with the intake (diginaat `67bf618001` for `forest_map`, a
   test fix in `forest.gd`); see
   [the 2026-12 sync](/project/fork-sync-2026-12.md).
+- That `forest.gd` fix skipped the fully visible view's "MultiMesh still
+  dispatched GPU culling" check unless MultiMesh occlusion was off, which
+  it never is by default, so the check could not fail. `e4b3e325fd` pins
+  `multimesh_gpu_culling/occlusion` off for that view instead.
 
 # Rule
 
@@ -29,3 +33,5 @@ generated: { by: claude_code/claude-opus-5-5, at: 2026-12-02T19:51:24Z }
   to turn the new feature off too.
 - A test that fails before a change is fixed or recorded first; its
   failure is never read as the change's.
+- A check that a new default breaks is fixed by pinning that setting in
+  the test, never by skipping the check under the default.

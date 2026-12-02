@@ -170,8 +170,13 @@ diginaat checked 2026-12-02: `dev` `e385c9795d`, `nvidia-dlss-physx`
 commits as nine grouped commits: DDGI fixes; geometry and occlusion;
 adaptive VRS; lights and shadows; TLAS reuse and skinning; GPU instances,
 VRAM and HZB; the level streaming module; the PowerShell 5.1 build and
-AccessKit setup; scene and core perf (last, so Phase 3.3 can revert it as
-one unit). Not taken: `osc_gi` (18 commits, deferred while it moves), D041
+AccessKit setup; scene and core perf (last, so it reverts as one unit).
+The scene and core perf group was reverted after review (`780313e185`):
+its validated property calls crash GDExtension property access in release
+templates and hand Variant-typed GDExtension setters a raw value pointer.
+48 commits stay, as eight groups; its 3 code and 2 docs commits went
+(`2621240f39` only in part: its HZB half stays with the GPU instances
+group). Not taken: `osc_gi` (18 commits, deferred while it moves), D041
 `1b4a9bfdbf` (cluster LOD off by default; D035 kept), its upstream merge
 `94fc09c62d` (inside 4.8-rc1), its PhysX update `ca9be074b1` (superseded
 by `68d83dbee5`), the stock 4.7.2 comparison (`907a1d9ad9`, `3dccf626c2`,
