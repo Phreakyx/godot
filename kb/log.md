@@ -1,5 +1,23 @@
 # Update log
 
+## 2026-12-02 (diginaat intake: level streaming module)
+
+Taken from diginaat's fork (Diginaat/godot `dev`, commits `b39ed6129f`
+`8d1f37b2e8`), without `8d1f37b2e8`'s `test_hash_set.cpp` change: this
+fork already had the same GCC fix.
+
+* **Added**: [built-in level streamer](/project/level-streaming.md)
+  (`modules/level_streaming`: `LevelStreamer3D`, `LevelStreamCell3D`,
+  gizmo, export plugin; engine hook
+  `EditorExportPlugin::get_runtime_dependencies()`), setup in
+  `docs/level-streaming.md`, acceptance fixture
+  `misc/level_streaming_test_project` with `devtools/test/level_streaming.sh`.
+  diginaat's exported release runs: 6 of 6 pass; streamed p99 1.35 ms vs
+  1.30 ms preloaded (within noise); boundary frames p99 7.6 ms, all in
+  the teleport thrash; cold teleport ready in 25-34 ms.
+* **Added**: level streaming doctests (4 cases, 51 assertions).
+* **Mistake**: [template older than the module](/mistakes/template-older-than-the-module.md).
+
 ## 2026-12-02 (diginaat intake: GPU instances, VRAM and HZB)
 
 Taken from diginaat's fork (Diginaat/godot `dev`, nine code commits
