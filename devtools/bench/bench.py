@@ -3,16 +3,18 @@
   python devtools/bench/bench.py check
   python devtools/bench/bench.py fetch
   python devtools/bench/bench.py aa --workloads scene:instance:10000 --builds editor,template_release
-  python devtools/bench/bench.py compare --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev
+  python devtools/bench/bench.py compare --candidate x1=FORK_BACKEND_X=1 --candidate x2=FORK_BACKEND_X=2
       --target scene:churn:10000 --workloads scene:churn:10000,scene:instance:10000
+  python devtools/bench/bench.py verdict --series <series>/x1 --rows scene:churn:10000@template_release
   python devtools/bench/bench.py profile --workload scene:instance:10000 --build template_release
 
 `check` reads the machine state (power plan, core parking, idle compilers, bench-CPU load, Game Mode,
 the runner lock) and prints every value. `aa` builds a control (extra_suffix bench) and an A/A twin
-(bench.aa) and measures the noise floor. `compare` runs three binaries: the previous commit (built in a
-git worktree under devtools/out/bench/wt/), the candidate (same source plus --defines) and the
-same-source control; the verdict compares the candidate with the control only. Every series runs one
-discarded cold round, plans its rounds within --budget, then alternates the order every other round.
+(bench.aa) and measures the noise floor. `compare` runs one or more candidates (same source plus their
+defines, binary bench.<name>) and one shared same-source control; no other commit is built. Each
+candidate is judged against the control alone, into <series>/<name>/summary.csv and counts.csv. Every
+series runs one discarded cold round, plans its rounds within --budget, then alternates the order
+([candidates..., control], reversed on even rounds).
 `profile` samples one workload on the existing bench control exe with devtools/profile/sampler.exe and
 writes its TSV, analyze.py summary and family shares under devtools/out/bench/profile/.
 On Linux (bench_linux.py) the same commands build with scons (--compiler gcc|clang), `--counters` adds one
@@ -838,6 +840,33 @@ def series_verdict(series, rows):
     return result[0], lines
 
 
+CANDIDATE_NAME = re.compile(r"[a-z0-9_]+")
+# Not candidate names: the other sides, and the series subdirectories a candidate's outputs would land in.
+RESERVED_NAMES = ("control", "aa", "build", "counters", "editor_cache")
+
+
+def parse_candidates(values):
+    """--candidate NAME=DEFINES: (name, defines) pairs, split at the first "=" (alloc2=FORK_BACKEND_ALLOCATOR=2)."""
+    pairs, seen = [], set()
+    for value in values:
+        name, _, defines = value.partition("=")
+        if not CANDIDATE_NAME.fullmatch(name) or name in RESERVED_NAMES or name in seen or not defines.strip():
+            raise ValueError(f"--candidate {value!r}: needs NAME=DEFINES with a unique NAME of a-z, 0-9 and _"
+                             f" (not {', '.join(RESERVED_NAMES)}) and non-empty DEFINES")
+        seen.add(name)
+        pairs.append((name, defines.strip()))
+    return pairs
+
+
+def write_candidate(out, label, summary, count_rows):
+    """One candidate's summary.csv and counts.csv under <out>/<label>/, read by verdict --series <out>/<label>."""
+    path = Path(out) / label
+    path.mkdir(parents=True, exist_ok=True)
+    write_csv(path / "summary.csv", summary)
+    if count_rows:
+        write_csv(path / "counts.csv", count_rows)
+
+
 def print_rules(n):
     k = wins_needed(n)
     print(f"RULES n={n} k={k} (one-sided sign test, chance passes below 5%)")
@@ -849,7 +878,8 @@ def print_rules(n):
 
 
 def ensure_worktree(sha, create):
-    """The previous commit in its own git worktree, so the live tree stays as it is; custom.py copied in."""
+    """A commit in its own git worktree, so the live tree stays as it is; custom.py copied in. Unused since
+    series have no previous side (2026-12-02); kept for Phase 3.3's official Godot reference side."""
     path = OUT / "wt" / sha[:7]
     if not path.is_dir():
         if not create:
@@ -877,7 +907,8 @@ def write_csv(path, rows):
 
 
 def run_series(args, sides):
-    """sides: the binaries in round-1 order, each {label, suffix, variant, defines, root, commit}."""
+    """sides: the binaries in round-1 order, each {label, suffix, variant, defines, commit}, all built from the
+    live tree; in compare the control is last and every other side is a candidate."""
     mode = args.command
     workloads = [(spec, *parse_workload(spec)) for spec in args.workloads.split(",")]
     builds = args.builds.split(",")
@@ -893,8 +924,6 @@ def run_series(args, sides):
         checks, problems = run_checks(mask, args.max_load, args.counters)
         if problems:
             raise RuntimeError("Refusing to start; nothing was changed.\n" + "\n".join(problems))
-    if mode == "compare":
-        sides[0]["root"] = ensure_worktree(sides[0]["commit"], not args.skip_build)
     # (build type, tests build) pairs some workload runs on: micro_engine runs the bench tests build.
     kinds = sorted({(b, is_tests(name)) for _, name, _ in workloads for b in builds if runs_on(name, b)})
     if not args.skip_build and checks["disk_free_gb"] < MIN_BUILD_FREE_GB:
@@ -904,9 +933,8 @@ def run_series(args, sides):
     if not args.skip_build:
         for build, tests in kinds:
             for side in sides:
-                source_root = side["root"] if side["root"] != ROOT else None
-                osb.build(build, side["variant"], side["defines"], source_root, tests)
-    exes = {(b, s["label"], t): osb.engine_exe(b, s["suffix"] + (".tests" if t else ""), s["root"])
+                osb.build(build, side["variant"], side["defines"], None, tests)
+    exes = {(b, s["label"], t): osb.engine_exe(b, s["suffix"] + (".tests" if t else ""))
             for b, t in kinds for s in sides}
     missing = [str(exe.relative_to(ROOT)) for exe in exes.values() if not exe.is_file()]
     if missing:
@@ -938,8 +966,7 @@ def run_series(args, sides):
             {
                 "build": build, "label": s["label"], "exe": exes[build, s["label"], tests].name, "commit": s["commit"],
                 "build_ps1_args" if os.name == "nt" else "build_command":
-                    osb.build_args(build, s["variant"], s["defines"], "<worktree>" if s["root"] != ROOT else None,
-                                   tests),
+                    osb.build_args(build, s["variant"], s["defines"], None, tests),
                 "scons_args": osb.scons_args(build, s["variant"], s["defines"], tests),
                 "cppdefines": osb.bench_defines(s["defines"]),
             }
@@ -1115,15 +1142,24 @@ def run_series(args, sides):
         meta["counter_events"] = osb.COUNTER_EVENTS
     (out / "meta.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
     ordered = sorted_items(items)
-    summary = summarize_aa(args, ordered, builds, values, n_of, meta) if mode == "aa" else \
-        summarize_compare(args, ordered, builds, values, n_of, meta)
-    if found_counters is not None:
-        add_counter_columns(summary, found_counters, labels)
-    write_csv(out / "summary.csv", summary)
-    count_rows = summarize_counts(mode, ordered, builds, counts)
-    if count_rows:
-        write_csv(out / "counts.csv", count_rows)
-    print(f"\nraw.csv, summary.csv and meta.json in {out}")
+    if mode == "aa":
+        summary = summarize_aa(args, ordered, builds, values, n_of, meta)
+        if found_counters is not None:
+            add_counter_columns(summary, found_counters, labels)
+        write_csv(out / "summary.csv", summary)
+        count_rows = summarize_counts(mode, ordered, builds, counts)
+        if count_rows:
+            write_csv(out / "counts.csv", count_rows)
+        print(f"\nraw.csv, summary.csv and meta.json in {out}")
+        return
+    for side in sides[:-1]:  # each candidate against the shared control, as if it ran alone
+        label = side["label"]
+        print(f"\nCANDIDATE {label}: {side['defines']}")
+        summary = summarize_compare(args, ordered, builds, values, n_of, meta, label)
+        if found_counters is not None:
+            add_counter_columns(summary, found_counters, (label, "control"))
+        write_candidate(out, label, summary, summarize_counts(mode, ordered, builds, counts, label))
+    print(f"\nraw.csv and meta.json in {out}; summary.csv and counts.csv in {out / '<candidate>'}")
 
 
 def counter_pass(workloads, builds, labels, exes, ctx, mask, out):
@@ -1252,12 +1288,12 @@ def pct(value):
     return value if isinstance(value, str) else f"{value * 100:.2f}%"
 
 
-def summarize_compare(args, items, builds, values, n_of, meta):
+def summarize_compare(args, items, builds, values, n_of, meta, label):
+    """One candidate (label) against the control; the other candidates' values are never read."""
     floors = load_floors(args.floors)
     machine = floor_meta(meta)
     targets = set(args.target.split(","))
     summary = []
-    print()
 
     def median(series):
         return statistics.median(series.values()) if series else float("nan")
@@ -1270,15 +1306,14 @@ def summarize_compare(args, items, builds, values, n_of, meta):
                 if not runs_on(name, build):
                     print(f"VERDICT {item} {metric} {build}: {only_on(name)}")
                     summary.append({
-                        "workload": item, "metric": metric, "build": build, "n": 0, "previous_median": "",
-                        "candidate_median": "", "control_median": "", "median_diff": "", "previous_median_diff": "",
+                        "workload": item, "metric": metric, "build": build, "n": 0,
+                        "candidate_median": "", "control_median": "", "median_diff": "",
                         "wins": "", "losses": "", "aa_floor": "", "layout_floor": "", "floor": "",
                         "rule": "accept" if is_target else "regression", "verdict": only_on(name),
                     })
                     continue
-                prev, cand, ctrl = (values.get((item, metric, build, label), {})
-                                    for label in ("previous", "candidate", "control"))
-                diffs, prev_diffs = paired_diffs(ctrl, cand), paired_diffs(ctrl, prev)
+                cand, ctrl = (values.get((item, metric, build, side), {}) for side in (label, "control"))
+                diffs = paired_diffs(ctrl, cand)
                 wins, losses = wins_losses(diffs)
                 aa_floor, layout_floor, floor = effective_floor(
                     floors, floor_key(name, d["case"], metric, build, COMPILER), machine, n_of[spec])
@@ -1286,54 +1321,52 @@ def summarize_compare(args, items, builds, values, n_of, meta):
                 if token == "NO-FLOOR":
                     token = floor  # NO-FLOOR, RE-MEASURE-AA (machine changed since the A/A run) or NO-LAYOUT-FLOOR
                 med = statistics.median(diffs) if diffs else float("nan")
-                prev_med = statistics.median(prev_diffs) if prev_diffs else float("nan")
                 shown_floor = f"{pct(floor)} (A/A {pct(aa_floor)}, layout {pct(layout_floor)})"
-                print(f"{item} {metric} {build}: previous {median(prev):.3f}, candidate {median(cand):.3f},"
-                      f" control {median(ctrl):.3f}; candidate vs control {med * 100:+.2f}%"
+                print(f"{item} {metric} {build}: {label} {median(cand):.3f}, control {median(ctrl):.3f};"
+                      f" {label} vs control {med * 100:+.2f}%"
                       f" (wins {wins} losses {losses} of {len(diffs)}, k={wins_needed(len(diffs))});"
-                      f" previous vs control {prev_med * 100:+.2f}%; floor {shown_floor};"
+                      f" floor {shown_floor};"
                       f" {'accept' if is_target else 'regression'} rule")
                 print(f"VERDICT {item} {metric} {build}: {token}", flush=True)
                 summary.append({
                     "workload": item, "metric": metric, "build": build, "n": len(diffs),
-                    "previous_median": median(prev), "candidate_median": median(cand), "control_median": median(ctrl),
-                    "median_diff": med, "previous_median_diff": prev_med, "wins": wins, "losses": losses,
+                    "candidate_median": median(cand), "control_median": median(ctrl),
+                    "median_diff": med, "wins": wins, "losses": losses,
                     "aa_floor": "" if isinstance(aa_floor, str) else aa_floor,
                     "layout_floor": "" if isinstance(layout_floor, str) else layout_floor,
                     "floor": "" if isinstance(floor, str) else floor, "rule": "accept" if is_target else "regression",
                     "verdict": token,
                 })
             if runs_on(name, build):
-                print_info(item, d, build, values, ("previous", "candidate", "control"))
+                print_info(item, d, build, values, (label, "control"))
     return summary
 
 
-def summarize_counts(mode, items, builds, counts):
-    """COUNTS lines: A/A determinism in aa mode, the D-06 count rule (candidate vs control) in compare mode."""
+def summarize_counts(mode, items, builds, counts, label="candidate"):
+    """COUNTS lines: A/A determinism in aa mode, the D-06 count rule (candidate label vs control) in compare mode."""
     summary = []
     for item, (_, name, _, d) in items:
         for build in sorted(b for b in builds if runs_on(name, b)):
             for metric in sorted(d["counts"]):
-                series = {label: counts.get((item, metric, build, label), {})
-                          for label in ("control", "aa", "previous", "candidate")}
-                shown = {label: f"{min(s.values())}..{max(s.values())}" if s else "n/a" for label, s in series.items()}
+                series = {column: counts.get((item, metric, build, side), {})
+                          for column, side in (("control", "control"), ("aa", "aa"), ("candidate", label))}
+                shown = {column: f"{min(s.values())}..{max(s.values())}" if s else "n/a" for column, s in series.items()}
                 if mode == "aa":
                     token = aa_counts(series["control"], series["aa"])
                     print(f"COUNTS {item} {metric} {build}: {token} (control {shown['control']}, aa {shown['aa']})")
                 else:
                     token = compare_counts(series["control"], series["candidate"])
-                    print(f"COUNTS {item} {metric} {build}: previous {shown['previous']}, candidate"
-                          f" {shown['candidate']}, control {shown['control']}")
+                    print(f"COUNTS {item} {metric} {build}: {label} {shown['candidate']}, control {shown['control']}")
                     print(f"VERDICT {item} {metric} {build}: {token}", flush=True)
                 summary.append({"workload": item, "metric": metric, "build": build, "verdict": token,
-                                **{f"{label}_counts": shown[label] for label in series}})
+                                **{f"{column}_counts": shown[column] for column in series}})
     return summary
 
 
 # --- container micro-benchmark (BENCH-04): one standalone process prints every case ---
 
 MICRO_SOURCE = ROOT / "devtools/bench/micro/containers_bench.cpp"
-# The previous side compiles these from --prev (an include directory before the tree); the rest comes from the tree.
+# The container and String sources the harness compiles from the tree; their sha256 goes into meta.json.
 MICRO_HEADERS = (
     "core/templates/vector.h", "core/templates/cowdata.h", "core/templates/a_hash_map.h", "core/templates/hash_map.h",
     "core/templates/hash_set.h", "core/templates/hashfuncs.h", "core/templates/hashfuncs.cpp",
@@ -1439,6 +1472,21 @@ def layout_sentinel(summary):
     return sum(abs(r["median_diff"]) > r["floor"] for r in rows), len(rows)
 
 
+def micro_counts(cases, control_rows, candidate_rows, label):
+    """counts.csv rows of one micro candidate: live_bytes and allocs of its first process against the control's."""
+    ctrl_of, cand_of = ({r["case"]: r for r in rows} for rows in (control_rows, candidate_rows))
+    count_rows = []
+    for case in cases:
+        ctrl, cand = ctrl_of[case], cand_of[case]
+        for field in ("live_bytes", "allocs"):
+            token = "INCREASE" if int(cand[field]) > int(ctrl[field]) else "NO-INCREASE"
+            count_rows.append({"workload": f"micro/{case}", "metric": field, "build": MICRO_BUILD,
+                               "control": ctrl[field], "candidate": cand[field], "verdict": token})
+            if cand[field] != ctrl[field]:
+                print(f"COUNTS micro/{case} {field}: control {ctrl[field]}, {label} {cand[field]}: {token}")
+    return count_rows
+
+
 def extract_string_methods(ustring_cpp, dest):
     text = ustring_cpp.read_text(encoding="utf-8")
     methods = []
@@ -1484,29 +1532,15 @@ def build_micro(side, build_dir, controls):
     """Compile one side; returns its meta entry (sources and their sha256)."""
     shutil.rmtree(build_dir, ignore_errors=True)
     build_dir.mkdir(parents=True)
-    src = ROOT
-    if side["prev"]:
-        src = build_dir / "src"  # the container headers at --prev, shadowing the tree
-        for name in MICRO_HEADERS:
-            try:
-                content = git("show", f"{side['commit']}:{name}")
-            except subprocess.CalledProcessError:
-                continue  # absent at that commit: the tree's copy is used (recorded below)
-            (src / name).parent.mkdir(parents=True, exist_ok=True)
-            (src / name).write_bytes(content)
     string_methods = build_dir / "string_methods.cpp"
-    extract_string_methods(src / "core/string/ustring.cpp", string_methods)
-    modern = int("uint64_t hash_buffer64(" in (src / "core/templates/hashfuncs.h").read_text(encoding="utf-8"))
+    extract_string_methods(ROOT / "core/string/ustring.cpp", string_methods)
+    modern = int("uint64_t hash_buffer64(" in (ROOT / "core/templates/hashfuncs.h").read_text(encoding="utf-8"))
     inputs = [MICRO_SOURCE, ROOT / "core/os/memory.cpp", ROOT / "core/os/fork_alloc_counters.cpp", string_methods,
-              src / "core/templates/hashfuncs.cpp", ROOT / "core/os/fork_mimalloc.c"]
-    includes = ([src] if src != ROOT else []) + [ROOT, ROOT / "platform" / PLATFORM,
-                                                 ROOT / "thirdparty/mimalloc/include"] + controls
+              ROOT / "core/templates/hashfuncs.cpp", ROOT / "core/os/fork_mimalloc.c"]
+    includes = [ROOT, ROOT / "platform" / PLATFORM, ROOT / "thirdparty/mimalloc/include"] + controls
     defines = [f"BENCH_MODERN_HASH={modern}"] + (["BENCH_CONTROLS"] if controls else []) + side["defines"]
     version = osb.compile_micro(build_dir, inputs, includes, defines)
-    sources = {rel(ROOT / name): sha_file(ROOT / name) for name in (rel(MICRO_SOURCE), *MICRO_TREE_INPUTS)}
-    for name in MICRO_HEADERS:
-        path = src / name if (src / name).is_file() else ROOT / name
-        sources[name] = sha_file(path) + ("" if path.is_relative_to(build_dir) or not side["prev"] else " (tree)")
+    sources = {name: sha_file(ROOT / name) for name in (rel(MICRO_SOURCE), *MICRO_TREE_INPUTS, *MICRO_HEADERS)}
     return {"label": side["label"], "commit": side["commit"], "exe": rel(build_dir / osb.MICRO_EXE),
             "defines": defines, "flags": osb.MICRO_FLAGS + osb.MICRO_LINK,
             "c_flags": osb.MICRO_C_FLAGS,
@@ -1532,10 +1566,8 @@ def run_micro(args, sides):
             "base_defines": getattr(args, "base_defines", ""),
             "control_variant": base_variant(args.base_defines) if getattr(args, "base_defines", "") else None}
     (out / "meta.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
-    # The tree sides must still match what was built ("changed after build").
+    # Every side must still match what was built ("changed after build").
     for side in sides:
-        if side["prev"]:
-            continue
         for name, digest in built[side["label"]]["sources"].items():
             if sha_file(ROOT / name) != digest:
                 raise RuntimeError(f"{name} changed after the {side['label']} build")
@@ -1581,32 +1613,31 @@ def run_micro(args, sides):
     items = [(f"micro/{case}", ("micro", "micro", [], {"case": case, "metrics": ("ns_per_op",), "counts": (),
                                                         "info": (), "time": "ns_per_op"})) for case in cases]
     n_of, builds = {"micro": args.samples}, [MICRO_BUILD]
-    summary = summarize_aa(args, items, builds, values, n_of, meta) if args.aa else \
-        summarize_compare(args, items, builds, values, n_of, meta)
     medians = {case: statistics.median(values[(f"micro/{case}", "ns_per_op", MICRO_BUILD, "control")].values())
                for case in cases}
-    ratios = fastest_controls(medians)
-    for row in summary:
-        ratio, best = ratios.get(row["workload"][len("micro/"):], ("", ""))
-        row["fastest_control"], row["ratio_to_fastest_control"] = best, ratio
-        if best:
-            print(f"RATIO {row['workload']}: {ratio:.2f}x the fastest control ({best}, control binary medians)")
-    if not args.aa:
+    ratios = fastest_controls(medians)  # control binary only: the same for every candidate
+    for case, (ratio, best) in ratios.items():
+        print(f"RATIO micro/{case}: {ratio:.2f}x the fastest control ({best}, control binary medians)")
+
+    def with_ratios(summary):
+        for row in summary:
+            ratio, best = ratios.get(row["workload"][len("micro/"):], ("", ""))
+            row["fastest_control"], row["ratio_to_fastest_control"] = best, ratio
+        return summary
+
+    if args.aa:
+        write_csv(out / "summary.csv", with_ratios(summarize_aa(args, items, builds, values, n_of, meta)))
+        print(f"\nraw.csv, summary.csv and meta.json in {out}")
+        return
+    for side in sides[:-1]:  # each candidate against the shared control, as if it ran alone
+        label = side["label"]
+        print(f"\nCANDIDATE {label}: {' '.join(side['defines'])}")
+        summary = with_ratios(summarize_compare(args, items, builds, values, n_of, meta, label))
         moved, total = layout_sentinel(summary)
-        print(f"LAYOUT-SENTINEL: {moved} of {total} control rows moved" + (
+        print(f"LAYOUT-SENTINEL {label}: {moved} of {total} control rows moved" + (
             " (the run measured code layout, Pitfall 2)" if moved else "") + ("" if total else " (no control floors)"))
-        count_rows = []
-        for case in cases:
-            ctrl, cand = (next(r for r in refs[label] if r["case"] == case) for label in ("control", "candidate"))
-            for field in ("live_bytes", "allocs"):
-                token = "INCREASE" if int(cand[field]) > int(ctrl[field]) else "NO-INCREASE"
-                count_rows.append({"workload": f"micro/{case}", "metric": field, "control": ctrl[field],
-                                   "candidate": cand[field], "verdict": token})
-                if cand[field] != ctrl[field]:
-                    print(f"COUNTS micro/{case} {field}: control {ctrl[field]}, candidate {cand[field]}: {token}")
-        write_csv(out / "counts.csv", count_rows)
-    write_csv(out / "summary.csv", summary)
-    print(f"\nraw.csv, summary.csv and meta.json in {out}")
+        write_candidate(out, label, summary, micro_counts(cases, refs["control"], refs[label], label))
+    print(f"\nraw.csv and meta.json in {out}; summary.csv and counts.csv in {out / '<candidate>'}")
 
 
 # --- profile: a sampling profile of one workload (BENCH-07), with its family shares (BENCH-10) ---
@@ -1720,9 +1751,10 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check", help="read and print the machine state the series need; change nothing")
     aa = sub.add_parser("aa", help="A/A noise floor: control against a same-source twin")
-    compare = sub.add_parser("compare", help="previous, candidate and same-source control; verdict against the control")
+    compare = sub.add_parser("compare", help="one or more candidates and one same-source control; a verdict per"
+                             " candidate against the control")
     sub.add_parser("fetch", help="fetch every pinned third-party source into devtools/out/bench/src/ and check it")
-    micro = sub.add_parser("micro", help="container micro-benchmark: --aa, or previous, candidate and control")
+    micro = sub.add_parser("micro", help="container micro-benchmark: --aa, or candidates and one control")
     prof = sub.add_parser("profile", help="sampling profile of one workload with its family shares (no build)")
     judge = sub.add_parser("verdict", help="PASS (exit 0), FAIL (1), no summary.csv (2) or UNJUDGED (3) of a finished"
                            " series from its summary.csv (changes no rule)")
@@ -1741,10 +1773,10 @@ def main():
     micro.add_argument("--layout", type=int, choices=(1, 2, 3), default=None,
                        help="with --aa: the twin is the control plus FORK_LAYOUT_PAD_MICRO=K (build dir layoutK);"
                             " writes only layout| keys")
-    micro.add_argument("--name", default="cand", help="candidate label (its build directory)")
-    micro.add_argument("--defines", default="", help="space-separated macros for the candidate (/D)")
-    micro.add_argument("--base-defines", default="", help="space-separated baseline macros on control and candidate")
-    micro.add_argument("--prev", default=None, help="git ref of the previous side's container headers")
+    micro.add_argument("--candidate", action="append", default=[], metavar="NAME=DEFINES",
+                       help="repeatable: a candidate (label and build directory NAME) compiled with the macros after"
+                            " the first = (/D)")
+    micro.add_argument("--base-defines", default="", help="space-separated baseline macros on control and candidates")
     micro.add_argument("--target", default="", help="comma list of micro/<case> items judged by the accept rule")
     micro.add_argument("--samples", type=int, default=11, help="rounds after the warm-up pair (at least 5)")
     micro.add_argument("--floors", default=str(DEFAULT_FLOORS))
@@ -1771,13 +1803,13 @@ def main():
                          " writes only layout| keys")
     aa.add_argument("--build-only", action="store_true",
                     help="build the control and the twin, print BUILT lines and stop (no measuring)")
-    compare.add_argument("--name", default="cand", help="candidate label: build.ps1 -Variant, binary bench.<name>")
-    compare.add_argument("--defines", default="", help="space-separated macros for the candidate (cppdefines)")
-    compare.add_argument("--prev", required=True, help="git ref of the previous build, e.g. origin/dev")
+    compare.add_argument("--candidate", action="append", required=True, metavar="NAME=DEFINES",
+                         help="repeatable: a candidate (build.ps1 -Variant NAME, binary bench.<NAME>) built with the"
+                              " space-separated macros after the first =, e.g. alloc2=FORK_BACKEND_ALLOCATOR=2")
     compare.add_argument("--target", required=True, help="comma list of workloads judged by the accept rule")
     compare.add_argument("--base-defines", default="",
                          help="space-separated baseline macros: the control builds as variant b<hash> with them,"
-                              " the candidate with them plus --defines; the previous side is unchanged")
+                              " every candidate with them plus its own")
     compare.add_argument("--build-only", action="store_true",
                          help="build the binaries the series needs, print BUILT lines and stop (no measuring)")
     args = parser.parse_args()
@@ -1821,7 +1853,7 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     head = git("rev-parse", "HEAD").decode().strip()
-    control = {"label": "control", "suffix": "bench", "variant": None, "defines": None, "root": ROOT, "commit": head}
+    control = {"label": "control", "suffix": "bench", "variant": None, "defines": None, "commit": head}
     if args.command == "aa" and args.layout:
         sides = [control, {**control, "label": "aa", "suffix": f"bench.layout{args.layout}",
                            "variant": f"layout{args.layout}", "defines": f"FORK_LAYOUT_PAD={args.layout}"}]
@@ -1832,17 +1864,15 @@ def main():
         if unknown:
             parser.error(f"--target {', '.join(sorted(unknown))} is not in --workloads")
         try:
-            prev = git("rev-parse", "--verify", f"{args.prev}^{{commit}}").decode().strip()  # resolved once (T-02-07)
-        except subprocess.CalledProcessError:
-            parser.error(f"--prev {args.prev} is not a commit")
+            pairs = parse_candidates(args.candidate)
+        except ValueError as error:
+            parser.error(str(error))
         base = args.base_defines.strip()
-        previous = {**control, "label": "previous", "commit": prev}  # never on the baseline
         if base:
             control = {**control, "suffix": f"bench.{base_variant(base)}", "variant": base_variant(base),
                        "defines": base}
-        candidate = {**control, "label": "candidate", "suffix": f"bench.{args.name}", "variant": args.name,
-                     "defines": " ".join(d for d in (base, args.defines) if d) or None}
-        sides = [previous, candidate, control]
+        sides = [{**control, "label": name, "suffix": f"bench.{name}", "variant": name,
+                  "defines": " ".join(d for d in (base, defines) if d)} for name, defines in pairs] + [control]
     locked(args, run_series, sides)
 
 
@@ -1868,33 +1898,32 @@ def locked(args, run, sides):
 def main_micro(parser, args):
     if args.samples < MIN_ROUNDS:
         parser.error(f"Use at least {MIN_ROUNDS} samples: the sign test cannot pass below that")
-    if args.aa == bool(args.prev):
-        parser.error("Pass either --aa or --prev")
+    if args.aa == bool(args.candidate):
+        parser.error("Pass either --aa or at least one --candidate")
     if args.layout and not args.aa:
         parser.error("--layout measures a layout twin: pass it with --aa")
-    if "FORK_BACKEND_ALLOCATOR=3" in f"{args.defines} {args.base_defines}".split():
+    try:
+        pairs = parse_candidates(args.candidate)
+    except ValueError as error:
+        parser.error(str(error))
+    if "FORK_BACKEND_ALLOCATOR=3" in " ".join([args.base_defines, *(d for _, d in pairs)]).split():
         parser.error("FORK_BACKEND_ALLOCATOR=3 overrides malloc for the whole process: it is measured by compare"
                      " only (the micro build compiles mimalloc without -fno-builtin-malloc)")
     if not (ROOT / "core/profiling/profiling.gen.h").is_file():
         parser.error("Missing core/profiling/profiling.gen.h (SCons-generated): build Godot once first")
     head = git("rev-parse", "HEAD").decode().strip()
-    control = {"label": "control", "commit": head, "prev": False, "defines": []}
+    control = {"label": "control", "commit": head, "defines": []}
     if args.aa and args.layout:  # the harness's own pad (memory.cpp's FORK_LAYOUT_PAD would add a second one)
         sides = [control, {**control, "label": "aa", "dir": f"layout{args.layout}",
                            "defines": [f"FORK_LAYOUT_PAD_MICRO={args.layout}"]}]
     elif args.aa:
         sides = [control, {**control, "label": "aa"}]
     else:
-        try:
-            prev = git("rev-parse", "--verify", f"{args.prev}^{{commit}}").decode().strip()
-        except subprocess.CalledProcessError:
-            parser.error(f"--prev {args.prev} is not a commit")
         base = args.base_defines.split()
         if base:
             print(f"BASE {' '.join(base)} (control variant {base_variant(' '.join(base))})", flush=True)
-        sides = [{**control, "label": "previous", "commit": prev, "prev": True},
-                 {**control, "label": "candidate", "dir": args.name, "defines": base + args.defines.split()},
-                 {**control, "defines": base}]
+        sides = [{**control, "label": name, "dir": name, "defines": base + defines.split()} for name, defines in pairs]
+        sides.append({**control, "defines": base})
     locked(args, run_micro, sides)
 
 

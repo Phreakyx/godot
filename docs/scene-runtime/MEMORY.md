@@ -73,6 +73,6 @@ short; details go in the linked files.
    Read `kb/mistakes/iterated-builds-instead-of-design.md` and
    `kb/mistakes/renderer-bound-frame-for-scene-changes.md`.
 2. Read the roadmap row of the next milestone and the benchmark page.
-3. Run `python devtools/bench/bench.py compare --prev <previous commit>
-   --defines <macro> --target scene:<scenario>:<count> --workloads <touched
+3. Run `python devtools/bench/bench.py compare --candidate <name>=<macro>
+   --target scene:<scenario>:<count> --workloads <touched
    scenarios>` (see `devtools/bench/README.md`).

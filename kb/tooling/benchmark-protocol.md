@@ -1,7 +1,7 @@
 ---
 type: Playbook
 title: Benchmark protocol
-description: How a core change is measured and judged - A/A floors first, three binaries, alternating reversed rounds, the accept, regression and skip rules, the machine checks and what every run records.
+description: How a core change is measured and judged - A/A and layout floors first, candidates plus one shared same-source control (no previous build), alternating reversed rounds, the accept, regression and skip rules decided on MSVC, the machine checks and what every run records.
 tags: [benchmark, testing, measuring, protocol, performance]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-20T00:00:00Z }
@@ -65,19 +65,27 @@ runner prints the accept and regression rules before its first round.
   does not count) or any change to the machine setup. The runner stores the
   compiler version, BIOS, microcode and OS build with each floor and prints
   `RE-MEASURE-AA` instead of a verdict when one of them, or n, differs.
-- **Three binaries** per comparison, each with its own objects:
-  the previous build (the commit before the candidate's first commit, or
-  `origin/dev` while the candidate is uncommitted, built in a git worktree),
-  the candidate (the same source plus its `FORK_BACKEND_*` defines) and the
-  same-source control. The verdict compares the candidate with the control
-  only: the previous build shows how much code layout moved, and a layout
-  shift can't pass as a gain (see
+- **Candidates plus one shared control (2026-12-02, user decision 3).** A
+  series has one or more candidates (each the same source plus its
+  `FORK_BACKEND_*` defines, `--candidate NAME=DEFINES`) and one same-source
+  control, each binary with its own objects. Each candidate is judged
+  against the control as if it ran alone: sharing the control only saves
+  its runs, and a candidate's verdict never reads another candidate's
+  values. A layout shift can't pass as a gain (see
   [control build for layout effects](/successes/control-build-for-layout-effects.md)).
+- **No previous build (2026-12-02, user decision 3a).** Until Phase 3.1 a
+  series also ran the previous commit, built in a git worktree, to show how
+  much code layout moved. The layout floors (BENCH-12, below) now measure
+  that move with builds that change layout and nothing else, and the
+  previous build's check of those floors is done (Phase 3.1: 505 of 576
+  rows within the effective floor). No series builds or runs another
+  commit.
 - **One discarded cold round** per series: every new exe runs once before
   the measured rounds (driver and file caches are per exe,
   [warm runs on a new exe](/mistakes/warm-runs-on-a-new-exe.md)).
-- **Alternating rounds:** round 1 runs `[previous, candidate, control]`
-  (A/A: `[control, aa]`), every even round runs the reversed order, so slow
+- **Alternating rounds:** round 1 runs `[candidates..., control]`, the
+  candidates in the order given (A/A: `[control, aa]`), every even round
+  runs the reversed order, so slow
   drift (heat, background work) hits every binary the same way
   ([separate runs had an order bias](/mistakes/separate-runs-order-bias.md)).
 - **A failed sample is never a number.** A timeout, a script error, an
@@ -120,15 +128,21 @@ not deterministic, with its spread. The counts come from the
 carries (`allocs=`, `reallocs=` on the BENCH line); `aa` prints
 `COUNTS ... identical` or `COUNT-NONDETERMINISTIC (min..max)`, `compare`
 prints `ALLOC-INCREASE` or `NO-INCREASE`, and a binary without the counter
-(a previous build from before it) reads `n/a`.
+reads `n/a`.
 
 **Skip (D-07).** A family's max gain is `share x (1 - 1/speedup)`, with the
 measured share and the best plausible speedup of its internals. The family
 is skipped only when the max gain is strictly below the target workload's
 floor; "rejected, within noise" after the work is a valid outcome. The
-largest share across editor and `template_release` and across MSVC, GCC and
-Clang decides build or skip; acceptance must still hold on every one of
-them.
+largest share across editor and `template_release` decides build or skip.
+
+**MSVC decides every verdict (2026-12-02, user decision 2).** Accept,
+regression and skip are decided on Windows with MSVC against the
+same-source control. No Linux series is run and no Linux floor is
+measured; the GCC and Clang shares and floors already stored stay for the
+record. Linux builds (GCC and Clang) and passes its unit tests and
+`devtools/test/smoke_linux.sh` once before each release (CUSTOM_BUILD.md,
+"Sync policy").
 
 **Micro-benchmarks never decide acceptance alone.** Their third-party
 control rows are compiled identically into every side, so a control row
@@ -155,8 +169,9 @@ and before any candidate of Phase 3.1 is measured.
 - **Why.** Phase 3 judged candidates against the A/A floor alone: two
   builds of the same source with the same code layout. A candidate also
   moves the code of everything linked after it, and that move alone shifted
-  rows by more than their A/A floors (the `previous` build was beyond the
-  A/A floor on 131 to 163 of 910 rows in the four Phase 3 series). The
+  rows by more than their A/A floors (the previous build, run in every
+  series until 2026-12-02, was beyond the A/A floor on 131 to 163 of 910
+  rows in the four Phase 3 series). The
   layout floor measures that move with builds that change layout and
   nothing else.
 - **Twin.** A layout twin K is the control's exact source plus
@@ -215,17 +230,20 @@ and before any candidate of Phase 3.1 is measured.
   the alternating order) never. The A/A floors were measured in the cache-valid state, so
   no MSVC floor changes. Phase 3's `editor_startup` `peak_ws_mb`
   REGRESSION rows that read two levels were this artifact.
-- **PREV.** The previous side of every Phase 3.1 series is
+- **PREV (history).** The previous side of Phase 3.1's series was
   `02ed552e6702ec34d4375ae5b0a256baa7a08852` (Phase 3's final commit).
+  Retired on 2026-12-02: series have no previous side.
 - **Limits.**
   - Phase 3 decisions are not re-judged with the new floor; Phase 3
     series directories are read, never rewritten.
   - The floors are default-build floors. A series with a non-empty
     `--base-defines` is not used for a decision until its base has its own
     A/A and layout floors (03-REVIEW WR-03).
-  - `previous` is never used as a layout floor: it is another commit with
-    real code differences. It only checks the floor (how many of its
-    differences the effective floor covers).
+  - The previous build was never used as a layout floor: it is another
+    commit with real code differences, and it only checked the floor (how
+    many of its differences the effective floor covers). That check is done
+    (505 of 576 rows within the effective floor), and since 2026-12-02 the
+    previous build is no longer run.
 
 # Machine
 
@@ -272,11 +290,11 @@ and before any candidate of Phase 3.1 is measured.
   a second gets the sample that ends after it); rounds more than 5% off the
   series median are flagged in `raw.csv`. The package temperature can't be read on Windows without a
   kernel driver and is recorded as unavailable.
-- **Windows first, then one Linux session (D-15):** the Windows/MSVC
-  floors and shares come first; one CachyOS session then measures the GCC
-  and Clang floors and shares (compilers held with `IgnorePkg`). No
-  candidate is accepted without the Linux numbers. The Linux checks and
-  their fixes are in "Linux" below.
+- **Windows decides (2026-12-02, user decision 2; was D-15):** floors,
+  shares and verdicts are measured on Windows with MSVC only. No Linux
+  series or floors are run; Linux builds, tests and smokes once before each
+  release. The Linux adapter and its checks stay in "Linux" below for
+  reference.
 
 # Workloads
 
@@ -404,26 +422,28 @@ Godot's real container headers, `memory.cpp`, `fork_alloc_counters.cpp`,
 `ustring.cpp` (`operator==`, `hash()`, both `operator<`); only
 diagnostics are stubbed, and any diagnostic fails the run.
 
-- **Sides.** `--aa`: the control (working tree) and a second control build
-  in its own directory. `--prev <ref>`: previous (the container headers,
-  `hashfuncs.cpp` and `ustring.cpp` of `<ref>` in an include directory
-  before the tree), candidate (working tree plus `--defines`, as `/D`) and
-  control (working tree). All sides use the same flags: `/O2 /MT /Gy /Gw
+- **Sides (2026-12-02).** `--aa`: the control (working tree) and a second
+  control build in its own directory. Else one or more `--candidate
+  NAME=DEFINES` (working tree plus the defines, as `/D`, build directory
+  `NAME`), then the control (working tree); no side compiles another
+  commit's headers. All sides use the same flags: `/O2 /MT /Gy /Gw
   /EHsc /std:c++20 /Zc:__cplusplus /GR- /DDEBUG_ENABLED /DTOOLS_ENABLED
   /DWINDOWS_ENABLED /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS
   /DFORK_ALLOC_COUNTERS=1`, linked with `/OPT:REF /OPT:ICF`. `/EHsc` is
   there because Boost needs exceptions; every side gets it. `meta.json`
   records the flags, defines, the `cl` version and the sha256 of every
-  source per side; the tree sides are hashed again before the first sample
+  source per side; every side is hashed again before the first sample
   and the series stops if a file changed after its build.
 - **Rounds.** One warm-up pair (round 0, discarded), then `--samples`
-  rounds (default 11, at least 5), odd rounds in side order, even rounds
-  reversed, each process pinned to the bench CPUs. Every case is an item
-  `micro/<case>` with the metric `ns_per_op` and the build type
-  `standalone`: `aa` prints `FLOOR micro/<case> ns_per_op standalone` and
-  `--write-floors` stores it like any floor; `--prev` prints `VERDICT`
-  lines (`--target` names the cases judged by the accept rule, the others
-  get the regression rule).
+  rounds (default 11, at least 5), odd rounds in side order
+  (`[candidates..., control]`), even rounds reversed, each process pinned
+  to the bench CPUs. Every case is an item `micro/<case>` with the metric
+  `ns_per_op` and the build type `standalone`: `aa` prints `FLOOR
+  micro/<case> ns_per_op standalone` and `--write-floors` stores it like
+  any floor; a comparison prints, per candidate, `CANDIDATE <name>:
+  <defines>`, its `VERDICT` lines (`--target` names the cases judged by the
+  accept rule, the others get the regression rule) and `LAYOUT-SENTINEL
+  <name>: <k> of <n> control rows moved`.
 - **Parity.** Every case prints `ns_per_op`, `operations`, `live_bytes`
   (Godot bytes held by one container of the case at its end, read
   untimed), `allocs` (Godot allocations in the timed region) and an
@@ -511,7 +531,7 @@ diagnostics are stubbed, and any diagnostic fails the run.
   as `c_flags` and hashes the wrapper with the other tree sources. It is
   empty unless the side's
   defines set `FORK_BACKEND_ALLOCATOR=1` (the candidate of
-  `--defines "FORK_BACKEND_ALLOCATOR=1"`): then mimalloc is the side's
+  `--candidate alloc1=FORK_BACKEND_ALLOCATOR=1`): then mimalloc is the side's
   allocator under `memory.cpp`, and `live_bytes` still counts requested
   bytes, not mimalloc's per-block overhead.
 - **Never decides alone.** A micro row never accepts or rejects a
@@ -639,14 +659,17 @@ under 3 s get n = 11 (k = 9), the others n = 5 (k = 5). It prints the plan
 (workload, seconds per process, class, n, k, processes, minutes) and the
 total before round 1, and refuses a plan above `--budget` (default 30).
 `--rounds` sets n for every workload (5 or more). A/A runs have two
-binaries, comparisons three.
+binaries; a comparison has 1 + K (K candidates and the shared control,
+2026-12-02), so each added candidate costs one more process per workload
+and round. Before 2026-12-02 a comparison of one candidate ran three
+(with the previous build); now it runs two.
 
 **The suite.** `--workloads all` is `SUITE` in `bench.py`:
 `scene:instance:10000`, `scene:churn:10000`, `scene:reparent:10000`,
 `scene:script:10000`, `script:nodes`, `script:script`, `script:instance`,
 `gdbench`, `editor_startup`, `level`, `micro_engine`; the standalone
-container harness is the micro tier (`micro --aa`, `micro --prev`).
-Planned full compare on MSVC (i9-14900K, three binaries, editor and
+container harness is the micro tier (`micro --aa`, `micro --candidate`).
+Planned full compare on MSVC (i9-14900K, three binaries as of 02-10, editor and
 `template_release`, default n), from the cold rounds of `suite-10a`
 (02-10, n = 5, 912 `FLOOR` lines, no failed sample):
 
@@ -674,10 +697,13 @@ started in the same second as another gets a `-2` suffix):
 - `raw.csv`: every sample in run order (cold round as round 0): round,
   position, binary, build type, workload, case, metric, value, failed flag
   and reason, CPU and wall seconds, `clock_mhz`, `clock_flag`.
-- `summary.csv`: per workload, metric and build type the medians, the
-  median paired differences, wins, losses, the floor and the verdict.
-- `counts.csv`: per workload, count and build type the range of each
-  binary's counts and the count verdict.
+- `summary.csv` (A/A: at the series root; comparison: one per candidate
+  in `<series>/<name>/`, 2026-12-02): per workload, metric and build type
+  the candidate's and the control's medians, the median paired difference,
+  wins, losses, the floors and the verdict.
+- `counts.csv` (same place): per workload, count and build type the range
+  of the candidate's and the control's counts and the count verdict.
+  `bench.py verdict --series <series>/<name>` reads one candidate.
 - `meta.json`: commit, dirty flag and the sha256 of `git diff HEAD`, the
   binaries in round-1 order with their commit, `build.ps1` and SCons
   arguments and cppdefines, MSVC toolset and Visual Studio versions, CPU
@@ -703,6 +729,11 @@ date and machine state; the human-readable copy goes in `kb/` in the same
 commit.
 
 # Linux (CachyOS, D-15)
+
+**2026-12-02 (user decision 2):** no Linux series and no Linux floors are
+run; MSVC decides every verdict. Linux builds and passes its tests and
+smoke once before each release. This section stays for reference (the
+adapter, the checks and the stored GCC and Clang floors still work).
 
 CachyOS runs on the same PC (dual-boot), with the repository cloned on
 the Linux file system. `devtools/bench/bench_linux.py` gives `bench.py`
@@ -830,28 +861,28 @@ python devtools/bench/bench.py check
 python devtools/bench/bench.py fetch
 python devtools/bench/bench.py aa --workloads scene:instance:10000,scene:churn:10000 --write-floors
 python devtools/bench/bench.py aa --workloads script:script,gdbench,editor_startup --rounds 5
-python devtools/bench/bench.py compare --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev \
+python devtools/bench/bench.py compare --candidate x1=FORK_BACKEND_X=1 --candidate x2=FORK_BACKEND_X=2 \
     --target scene:churn:10000 --workloads scene:churn:10000,scene:instance:10000
 python devtools/bench/bench.py micro --aa --write-floors
-python devtools/bench/bench.py micro --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev
+python devtools/bench/bench.py micro --candidate x1=FORK_BACKEND_X=1 --candidate x2=FORK_BACKEND_X=2
 python devtools/bench/bench.py aa --workloads micro_engine --write-floors
 python devtools/bench/bench.py profile --workload scene:instance:10000 --build template_release
 python3 devtools/bench/bench.py aa --workloads all --compiler clang --write-floors --counters   # Linux
-python devtools/bench/bench.py compare --build-only --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev \
+python devtools/bench/bench.py compare --build-only --candidate x1=FORK_BACKEND_X=1 \
     --target script:script --workloads all
-python devtools/bench/bench.py compare --base-defines "FORK_BACKEND_A=1" --name cand --defines "FORK_BACKEND_X=1" \
-    --prev origin/dev --target script:script --workloads all
-python devtools/bench/bench.py verdict --series devtools/out/bench/<series> --rows script:script@template_release
+python devtools/bench/bench.py compare --base-defines "FORK_BACKEND_A=1" --candidate x1=FORK_BACKEND_X=1 \
+    --target script:script --workloads all
+python devtools/bench/bench.py verdict --series devtools/out/bench/<series>/x1 --rows script:script@template_release
 ```
 
 `compare --build-only` builds the binaries the series needs (tests builds
 too for `micro_engine`), prints `BUILT <label> <binary>` per binary and
 stops: no load, clock or power checks, only the 5 GB disk check.
 `--base-defines` (compare and micro) puts a baseline under control and
-candidate: the control builds as variant `b<first 6 hex of the SHA-1 of the
-sorted macro list>` with those macros, the candidate with them plus
-`--defines`; the previous side is unchanged. `meta.json` records
-`base_defines` and `control_variant`. `verdict --series <dir> --rows
+candidates: the control builds as variant `b<first 6 hex of the SHA-1 of the
+sorted macro list>` with those macros, every candidate with them plus its
+own. `meta.json` records `base_defines` and `control_variant`.
+`verdict --series <series>/<name> --rows
 <workload>@<build>[,...]` (micro rows: `micro/<case>@standalone`) prints
 `PASS <dir>` (exit 0) or `FAIL <dir>: <reason>` (exit 1; exit 2 without a
 `summary.csv`), then the unjudged rows (`INCOMPLETE`, `NO-FLOOR`,
@@ -859,7 +890,7 @@ sorted macro list>` with those macros, the candidate with them plus
 `INCREASE`; those need an explanation in `kb/` and do not fail the verdict.
 
 Every command but `fetch` takes `--compiler` (Windows `msvc`; Linux
-`gcc` or `clang`). `micro` takes `--aa` or `--prev`, and `--name`, `--defines`, `--target`
+`gcc` or `clang`). `micro` takes `--aa` or one or more `--candidate`, and `--base-defines`, `--target`
 (`micro/<case>` items), `--samples`, `--floors`, `--write-floors`,
 `--max-load`, `--out`; it always builds its sides (seconds each).
 
@@ -871,17 +902,20 @@ Options of `aa` and `compare`: `--workloads`, `--builds` (default
 `editor,template_release`), `--rounds`, `--budget`, `--floors`,
 `--max-load`, `--skip-build` (reuse the binaries), `--out`, and on Linux
 `--counters`. `compare` adds
-`--name` (the candidate's `build.ps1 -Variant`, binary `bench.<name>`),
-`--defines`, `--prev` (required) and `--target` (the workloads, or single
+`--candidate NAME=DEFINES` (required, repeatable, 2026-12-02: NAME is the
+candidate's label, `build.ps1 -Variant` and binary `bench.<NAME>`; the
+space-separated macros after the first `=` are its defines),
+`--base-defines`, `--build-only` and `--target` (the workloads, or single
 cases such as `micro/<case>` or `gdbench/<case>`, judged by the accept
 rule; the others get the regression rule). Later plans add
 their workloads and options to [the runner README](../../devtools/bench/README.md).
 
 # Disk
 
-Each bench variant keeps about 3 GB of objects in `bin/obj`. A previous
-build lives in `devtools/out/bench/wt/<sha7>/` with its own objects; after
-deleting that folder, run `git worktree prune`. A `level` series writes a
+Each bench variant keeps about 3 GB of objects in `bin/obj`. Since
+2026-12-02 no series builds a previous commit, so no worktree is created; an
+old `devtools/out/bench/wt/<sha7>/` can be deleted, then run
+`git worktree prune`. A `level` series writes a
 570 MB `.pck` into its series directory, and the fetched TPS demo with its
 import cache takes about 1.5 GB in `devtools/out/bench/src/tps-demo/`.
 The micro controls take about 0.5 GB in `devtools/out/bench/src/` (Boost:

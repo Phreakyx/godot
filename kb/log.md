@@ -1,5 +1,24 @@
 # Update log
 
+## 2026-12-02 (Phase 3.1: candidates share one control, no previous build, MSVC decides)
+
+* **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): user
+  decisions 2 and 3 of 2026-12-02. A series is one or more candidates
+  (`--candidate NAME=DEFINES`) plus one shared same-source control; each
+  candidate is judged against the control as if it ran alone, into
+  `<series>/<name>/summary.csv` and `counts.csv` (`verdict --series
+  <series>/<name>`). Round 1 runs `[candidates..., control]`, even rounds
+  the reverse. No previous build: the layout floors measure the layout
+  move it showed, and its check of the floors is done (505 of 576 rows
+  within the effective floor); PREV is history. MSVC decides every
+  verdict; no Linux series or floors are run, and Linux builds, tests and
+  smokes once before each release. Budget, micro sides and rounds, what a
+  run records, commands, options and disk text follow.
+* Smokes at `--max-load 50` (decide nothing, no floor written): a
+  two-candidate compare dry run and smoke on the layout twins
+  (`layout1`, `layout2`) and a two-candidate micro smoke (`pad1`, `pad2`)
+  finished with one summary per candidate.
+
 ## 2026-12-02 (Phase 3.1: the hash candidates rejected on MSVC deleted)
 
 * **Updated**: [table-key hash](/project/table-key-hash.md): new section

@@ -4,8 +4,10 @@
 (on Linux `scons`, see below),
 checks the machine (power plan, core parking, idle compilers, bench-CPU load, one runner at a
 time), runs every workload pinned to P-cores 1-7 with one discarded cold round and alternating
-reversed rounds, and judges a candidate against its same-source control with the A/A floor and a
-sign test. Outputs (`raw.csv`, `summary.csv`, `meta.json`) go to `devtools/out/bench/<series>/`.
+reversed rounds, and judges each candidate against one shared same-source control with the A/A
+and layout floors and a sign test. A series is one or more candidates plus that control; no other
+commit is built. Outputs go to `devtools/out/bench/<series>/`: `raw.csv` and `meta.json` at the
+root, `summary.csv` and `counts.csv` per candidate in `<series>/<name>/`.
 
 The rules, the machine checks and what each run records are in
 [the benchmark protocol](../../kb/tooling/benchmark-protocol.md). Read it before measuring.
@@ -14,27 +16,34 @@ The rules, the machine checks and what each run records are in
 python devtools/bench/bench.py check
 python devtools/bench/bench.py fetch
 python devtools/bench/bench.py aa --workloads scene:instance:10000 --builds editor,template_release --write-floors
-python devtools/bench/bench.py compare --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev \
+python devtools/bench/bench.py compare --candidate x1=FORK_BACKEND_X=1 --candidate x2=FORK_BACKEND_X=2 \
     --target scene:churn:10000 --workloads scene:churn:10000,scene:instance:10000
 python devtools/bench/bench.py micro --aa --write-floors
 python devtools/bench/bench.py aa --layout 1 --workloads all --write-floors
 python devtools/bench/bench.py micro --aa --layout 1 --write-floors
-python devtools/bench/bench.py micro --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev
+python devtools/bench/bench.py micro --candidate x1=FORK_BACKEND_X=1 --candidate x2=FORK_BACKEND_X=2
 python devtools/bench/bench.py profile --workload scene:instance:10000 --build template_release
-python devtools/bench/bench.py compare --build-only --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev \
+python devtools/bench/bench.py compare --build-only --candidate x1=FORK_BACKEND_X=1 \
     --target script:script --workloads all
-python devtools/bench/bench.py compare --base-defines "FORK_BACKEND_A=1" --name cand --defines "FORK_BACKEND_X=1" \
-    --prev origin/dev --target script:script --workloads all
-python devtools/bench/bench.py verdict --series devtools/out/bench/<series> --rows script:script@template_release
+python devtools/bench/bench.py compare --base-defines "FORK_BACKEND_A=1" --candidate x1=FORK_BACKEND_X=1 \
+    --target script:script --workloads all
+python devtools/bench/bench.py verdict --series devtools/out/bench/<series>/x1 --rows script:script@template_release
 python devtools/bench/test_bench.py
 ```
 
+- `--candidate NAME=DEFINES` (compare and micro, repeatable) adds a candidate: NAME (lowercase
+  letters, digits and `_`, unique, not `control`, `aa`, `build`, `counters` or `editor_cache`) is
+  its label, its `build.ps1 -Variant` and binary `bench.<NAME>` (micro: its build directory); the
+  space-separated macros after the first `=` are its defines (`alloc2=FORK_BACKEND_ALLOCATOR=2`).
+  Round 1 runs the candidates in the order given, then the control; even rounds run the reverse.
+  Each candidate is judged against the control as if it ran alone and gets its own block
+  (`CANDIDATE <name>: <defines>`), `summary.csv` and `counts.csv` in `<series>/<name>/`.
 - `compare --build-only` builds what the series needs and prints one `BUILT <label> <binary>` line
   per binary, without measuring or the load and clock checks (the disk check stays).
   `--base-defines` (compare and micro) builds the control as variant `b<6 hex of the SHA-1 of the
-  sorted macros>` with the baseline macros and the candidate with them plus `--defines`; the
-  previous side is unchanged. `aa --build-only` builds the control and the twin the same way.
-  `verdict` reads a finished series' `summary.csv` and `counts.csv`, in this order: no listed
+  sorted macros>` with the baseline macros and every candidate with them plus its own.
+  `aa --build-only` builds the control and the twin the same way.
+  `verdict --series <series>/<name>` reads one candidate's `summary.csv` and `counts.csv`, in this order: no listed
   `<workload>@<build>` accept-rule row, or any row reading REGRESSION: FAIL (exit 1); any row
   without a usable floor (INCOMPLETE, NO-FLOOR, RE-MEASURE-AA, NO-LAYOUT-FLOOR): `UNJUDGED`
   (exit 3); a listed row not ACCEPT: FAIL (exit 1); else PASS (exit 0); no `summary.csv`: exit 2.
@@ -71,9 +80,8 @@ python devtools/bench/test_bench.py
 - A `level` series first imports the fetched demo with the control editor bench build and exports
   `devtools/out/bench/<series>/tps-demo.pck` with `override.cfg` next to it (about 570 MB per
   series; delete old series directories). Every binary runs that `.pck` with `--main-pack`.
-- `micro` builds `micro/containers_bench.cpp` per side with MSVC (`--aa`: control and a second
-  control build; `--prev <ref>`: previous with the container headers of `<ref>`, candidate with
-  `--defines`, control) and runs the case matrix in one process per sample (about 12 s): HashMap,
+- `micro` builds `micro/containers_bench.cpp` per side with MSVC from the tree (`--aa`: control
+  and a second control build; else every `--candidate` with its defines, then the control) and runs the case matrix in one process per sample (about 12 s): HashMap,
   AHashMap, HashSet, RBMap, RBSet with `i64`, `ptr` and `str` keys and ops `insert`, `hit`,
   `miss`, `erase`, `churn`, `iterate`, `copy`; List, Vector and LocalVector; N = 0 to 1048576;
   plus `ctl_*` rows of eight third-party maps (unordered_dense, Boost flat and node, gtl flat and
@@ -81,8 +89,8 @@ python devtools/bench/test_bench.py
   `devtools/out/bench/src/` and never tracked. Left out to keep one process under 15 s: `copy` at
   N = 1048576 for every container, and every RBMap and RBSet `str` case at N = 1048576; `hit` and
   `churn` at N = 0 do not apply (no key to find or erase). A comparison prints
-  `LAYOUT-SENTINEL` (control rows beyond their floor) and every run prints `RATIO` to the fastest
-  matching control. Micro rows never accept or reject a candidate alone.
+  `LAYOUT-SENTINEL <name>: <k> of <n> control rows moved` per candidate (control rows beyond their
+  floor) and every run prints `RATIO` to the fastest matching control. Micro rows never accept or reject a candidate alone.
 - `micro_engine` (an `aa`/`compare` workload) runs the StringName, Variant and Dictionary cases
   the standalone harness can't link: the `[Bench]` doctest cases of
   `tests/fork/test_fork_bench_variant_keys.cpp`, skipped in every normal `--test` run, run with
@@ -92,10 +100,9 @@ python devtools/bench/test_bench.py
   `allocs` counted); operations and checksum must repeat in every process. Runs on editor and template_release
   (`tests=yes` builds for both). `micro_engine:<name>` runs only the cases whose name holds
   `<name>` (`--test-case=*Bench*<name>*`).
-- `micro` refuses `FORK_BACKEND_ALLOCATOR=3` in `--defines` and `--base-defines`: the malloc
+- `micro` refuses `FORK_BACKEND_ALLOCATOR=3` in a `--candidate` or `--base-defines`: the malloc
   override is measured by `compare` only.
-- `--skip-build` reuses the binaries in `bin/` (and the previous build's worktree in
-  `devtools/out/bench/wt/<sha7>/`); `--rounds` fixes n; `--budget` is the minutes of measurement
+- `--skip-build` reuses the binaries in `bin/`; `--rounds` fixes n; `--budget` is the minutes of measurement
   allowed (default 30); `--floors` is the floors file (default `devtools/bench/floors.json`).
 - Linux (CachyOS, `bench_linux.py`): the same commands with `python3`, `--compiler gcc|clang`
   (default `gcc`; part of every floor key), builds with `scons` as in CUSTOM_BUILD.md "Build

@@ -181,12 +181,94 @@ class LayoutFloors(unittest.TestCase):
             args = type("Args", (), {"floors": str(floors), "target": item})()
             items = [(item, (item, name, params, bench.item_def(item, name, params, item)))]
             values = {(item, m, build, label): {r: 10.0 * (0.9 if label == "candidate" else 1.0) for r in range(1, 6)}
-                      for m in ("frame_ms_p50", "peak_ws_mb") for label in ("previous", "candidate", "control")}
-            rows = bench.summarize_compare(args, items, [build], values, {item: 5}, meta)
+                      for m in ("frame_ms_p50", "peak_ws_mb") for label in ("candidate", "control")}
+            rows = bench.summarize_compare(args, items, [build], values, {item: 5}, meta, "candidate")
         # -10% is beyond the A/A floor but within the layout floor (the larger one): not accepted.
         self.assertEqual(rows[0]["verdict"], "WITHIN-NOISE")
         self.assertEqual((rows[0]["aa_floor"], rows[0]["layout_floor"]), (0.01, 0.2))
         self.assertEqual(rows[1]["verdict"], "NO-FLOOR")
+        self.assertNotIn("previous_median", rows[0])
+
+
+class Candidates(unittest.TestCase):
+    """--candidate NAME=DEFINES: several candidates share one control, each judged as if it ran alone (3b)."""
+
+    def test_split_at_the_first_equals(self):
+        self.assertEqual(bench.parse_candidates(["alloc2=FORK_BACKEND_ALLOCATOR=2", "x_1= A=1  B=2 "]),
+                         [("alloc2", "FORK_BACKEND_ALLOCATOR=2"), ("x_1", "A=1  B=2")])
+
+    def test_refusals(self):
+        for values in (["noequals"], ["x="], ["x=  "], ["=A=1"], ["Big=A=1"], ["a-b=A=1"], ["control=A=1"],
+                       ["aa=A=1"], ["build=A=1"], ["x=A=1", "x=B=1"]):
+            with self.subTest(values=values):
+                with self.assertRaisesRegex(ValueError, "--candidate"):
+                    bench.parse_candidates(values)
+
+    def test_two_candidates_from_one_control_get_independent_verdicts(self):
+        item, metric, build = "scene:churn:10", "frame_ms_p50", "editor"
+        name, params = bench.parse_workload(item)
+        meta = {"msvc_toolset": "v", "compiler_version": "v", "bios": "b", "microcode": "m", "os_build": "1.1"}
+        with tempfile.TemporaryDirectory() as tmp:
+            floors = Path(tmp) / "floors.json"
+            floors.write_text(bench.json.dumps({
+                prefix + bench.floor_key(name, "churn:10", m, build, bench.COMPILER): {
+                    "floor": 0.02, "bias": 0.0, "n": 5, "compiler_version": "v", "bios": "b", "microcode": "m",
+                    "os_build": "1.1"} for prefix in ("", bench.LAYOUT) for m in ("frame_ms_p50", "peak_ws_mb")}))
+            args = type("Args", (), {"floors": str(floors), "target": item})()
+            items = [(item, (item, name, params, bench.item_def(item, name, params, item)))]
+            scale = {"fast": 0.9, "same": 1.01, "control": 1.0}
+            values = {(item, m, build, label): {r: 10.0 * f for r in range(1, 6)}
+                      for m in ("frame_ms_p50", "peak_ws_mb") for label, f in scale.items()}
+            fast = bench.summarize_compare(args, items, [build], values, {item: 5}, meta, "fast")
+            same = bench.summarize_compare(args, items, [build], values, {item: 5}, meta, "same")
+            alone = {k: v for k, v in values.items() if k[3] != "same"}  # "fast" judged without the other candidate
+            fast_alone = bench.summarize_compare(args, items, [build], alone, {item: 5}, meta, "fast")
+        self.assertEqual([r["verdict"] for r in fast], ["ACCEPT", "WITHIN-NOISE"])  # peak_ws_mb: faster is no regression
+        self.assertEqual([r["verdict"] for r in same], ["WITHIN-NOISE", "WITHIN-NOISE"])
+        self.assertEqual(fast, fast_alone)
+
+    def test_writer_puts_both_files_under_the_candidate_and_verdict_reads_them(self):
+        summary = [{"workload": "script:script", "metric": "frame_ms_p50", "build": "template_release",
+                    "rule": "accept", "verdict": "ACCEPT"}]
+        counts = [{"workload": "script:script", "metric": "allocs", "build": "template_release",
+                   "verdict": "ALLOC-INCREASE"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            bench.write_candidate(tmp, "x1", summary, counts)
+            self.assertEqual(sorted(p.name for p in (Path(tmp) / "x1").iterdir()), ["counts.csv", "summary.csv"])
+            self.assertFalse((Path(tmp) / "summary.csv").exists())
+            code, lines = bench.series_verdict(Path(tmp) / "x1", "script:script@template_release")
+            self.assertEqual(code, 0)
+            self.assertIn("COUNT script:script allocs template_release: ALLOC-INCREASE (explain in kb)", lines)
+            self.assertEqual(bench.series_verdict(tmp, "script:script@template_release")[0], 2)
+
+    def test_micro_counts_per_candidate(self):
+        control = [micro_row("a_i64_insert_4"), micro_row("b_i64_insert_4")]
+        candidate = [micro_row("a_i64_insert_4", live_bytes="65"), micro_row("b_i64_insert_4", allocs="1")]
+        rows = bench.micro_counts(["a_i64_insert_4", "b_i64_insert_4"], control, candidate, "x1")
+        self.assertEqual([(r["workload"], r["metric"], r["verdict"]) for r in rows],
+                         [("micro/a_i64_insert_4", "live_bytes", "INCREASE"),
+                          ("micro/a_i64_insert_4", "allocs", "NO-INCREASE"),
+                          ("micro/b_i64_insert_4", "live_bytes", "NO-INCREASE"),
+                          ("micro/b_i64_insert_4", "allocs", "NO-INCREASE")])
+        self.assertTrue(all(r["build"] == bench.MICRO_BUILD for r in rows))  # series_verdict names rows by build
+
+    def test_removed_options_exit_two(self):
+        for command, option in (("compare", "--prev"), ("compare", "--name"), ("compare", "--defines"),
+                                ("micro", "--prev"), ("micro", "--name"), ("micro", "--defines")):
+            with self.subTest(command=command, option=option):
+                result = subprocess.run([sys.executable, str(HERE / "bench.py"), command, "--candidate", "x=A=1",
+                                         "--workloads", "scene:churn:10", "--target", "scene:churn:10", option, "v"]
+                                        if command == "compare" else
+                                        [sys.executable, str(HERE / "bench.py"), command, "--candidate", "x=A=1",
+                                         option, "v"], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("unrecognized arguments", result.stderr)
+
+    def test_compare_needs_a_candidate(self):
+        result = subprocess.run([sys.executable, str(HERE / "bench.py"), "compare", "--workloads", "scene:churn:10",
+                                 "--target", "scene:churn:10"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--candidate", result.stderr)
 
 
 class BudgetPlan(unittest.TestCase):
@@ -354,7 +436,7 @@ class Micro(unittest.TestCase):
         cross = ("operations", "checksum")
         bench.micro_check(refs, "candidate", [micro_row("hashset_i64_insert_256", live_bytes="32")], "control", cross)
         with self.assertRaisesRegex(RuntimeError, "different workloads"):
-            bench.micro_check(refs, "previous", [micro_row("hashset_i64_insert_256", checksum="1")], "control", cross)
+            bench.micro_check(refs, "pad2", [micro_row("hashset_i64_insert_256", checksum="1")], "control", cross)
 
     def test_hash_byte_checksums_are_not_compared_across_sides(self):
         refs = {"control": [micro_row("hash_bytes_8")]}
@@ -638,8 +720,8 @@ class LinuxPerf(unittest.TestCase):
             args = type("Args", (), {"floors": str(floors), "target": "micro/x"})()
             values = {(item, "ns_per_op", bench.MICRO_BUILD, label): {r: 10.0 * (0.5 if label == "candidate" else 1.0)
                                                                      for r in range(1, 6)}
-                      for item, _ in items for label in ("previous", "candidate", "control")}
-            rows = bench.summarize_compare(args, items, [bench.MICRO_BUILD], values, {"micro": 5}, meta)
+                      for item, _ in items for label in ("candidate", "control")}
+            rows = bench.summarize_compare(args, items, [bench.MICRO_BUILD], values, {"micro": 5}, meta, "candidate")
         self.assertEqual([row["verdict"] for row in rows], ["ACCEPT", "WITHIN-NOISE"])
 
     def test_negative_counts_are_values(self):
@@ -659,17 +741,17 @@ class LinuxPerf(unittest.TestCase):
             items = [(item, (item, name, params, bench.item_def(item, name, params, item)))]
             values = {(item, m, build, label): {r: base * (0.9 if label == "candidate" else 1.0) for r in range(1, 6)}
                       for m, base in (("frame_ms_p50", 10.0), ("peak_ws_mb", 100.0))
-                      for label in ("previous", "candidate", "control")}
-            plain = bench.summarize_compare(args, items, [build], values, {item: 5}, meta)
+                      for label in ("candidate", "control")}
+            plain = bench.summarize_compare(args, items, [build], values, {item: 5}, meta, "candidate")
             counted = [dict(row) for row in plain]
             found = {(item, build, label): dict(zip(bench.COUNTER_COLUMNS, (100, 50, None, 10)))
-                     for label in ("previous", "candidate", "control")}
-            bench.add_counter_columns(counted, found, ("previous", "candidate", "control"))
+                     for label in ("candidate", "control")}
+            bench.add_counter_columns(counted, found, ("candidate", "control"))
         self.assertEqual([row["verdict"] for row in plain], ["ACCEPT", "NO-FLOOR"])
         for before, after in zip(plain, counted):
             self.assertEqual({k: after[k] for k in before}, before)
-            self.assertEqual(after["cache_misses"], "previous=n/a candidate=n/a control=n/a")
-            self.assertEqual(after["instructions"], "previous=100 candidate=100 control=100")
+            self.assertEqual(after["cache_misses"], "candidate=n/a control=n/a")
+            self.assertEqual(after["instructions"], "candidate=100 control=100")
 
 
 class LinuxAdapterShape(unittest.TestCase):
@@ -791,7 +873,7 @@ class EditorCache(unittest.TestCase):
     def test_editor_processes_get_a_cache_per_binary(self):
         with tempfile.TemporaryDirectory() as tmp:
             envs = {label: bench.process_env("editor_startup", {"out": Path(tmp), "label": label})
-                    for label in ("previous", "control")}
+                    for label in ("layout1", "control")}
             for label, env in envs.items():
                 path = Path(env[bench.osb.CACHE_ENV])
                 self.assertTrue(path.is_absolute() and path.is_dir())
@@ -817,14 +899,22 @@ class MicroRefusals(unittest.TestCase):
                               text=True)
 
     def test_allocator_override_is_refused(self):
-        for option in ("--defines", "--base-defines"):
-            with self.subTest(option=option):
-                result = self.run_micro("--prev", "HEAD", option, "FORK_BACKEND_ALLOCATOR=3")
+        for args in (("--candidate", "x=A=1", "--candidate", "y=FORK_BACKEND_ALLOCATOR=3"),
+                     ("--candidate", "x=A=1", "--base-defines", "FORK_BACKEND_ALLOCATOR=3")):
+            with self.subTest(args=args):
+                result = self.run_micro(*args)
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("measured by compare", result.stderr)
 
+    def test_aa_or_candidates_never_both(self):
+        for args in ((), ("--aa", "--candidate", "x=A=1")):
+            with self.subTest(args=args):
+                result = self.run_micro(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("either --aa or at least one --candidate", result.stderr)
+
     def test_layout_needs_aa(self):
-        result = self.run_micro("--prev", "HEAD", "--layout", "1")
+        result = self.run_micro("--candidate", "x=A=1", "--layout", "1")
         self.assertEqual(result.returncode, 2)
         self.assertIn("--layout", result.stderr)
 

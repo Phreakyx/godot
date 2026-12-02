@@ -65,8 +65,8 @@ integer, NaN/Inf/signed-zero or ARM runtime coverage. Results and source hashes:
 
 ```powershell
 python devtools/bench/bench.py micro --aa
-# A candidate against control, with the container headers of a previous ref:
-python devtools/bench/bench.py micro --name cand --defines "FORK_BACKEND_X=1" --prev origin/dev
+# Candidates against one shared control:
+python devtools/bench/bench.py micro --candidate x1=FORK_BACKEND_X=1
 # No other builds during measurement:
 python devtools/test/math_simd_bench.py
 ```

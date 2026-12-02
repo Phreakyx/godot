@@ -123,9 +123,10 @@ stays as cloned).
   and `HEAD..diginaat/dev`, cherry-pick (`git cherry-pick -x`) what is
   useful, note the checked head under the sync log. Never push.
 - **Push gate:** before every `git push origin dev`, an MSVC editor build and
-  `devtools/test/smoke.ps1` pass. At each sync and at each phase end, the
-  Linux build, the unit tests and `devtools/test/smoke_linux.sh` pass too
-  (see "Build (Linux)").
+  `devtools/test/smoke.ps1` pass. Once before each release, the Linux
+  build (GCC and Clang), the unit tests and `devtools/test/smoke_linux.sh`
+  pass too (see "Build (Linux)"; user decision 2026-12-02: MSVC decides
+  every performance verdict, Linux is checked before each release).
 
 The 2026-11 sync and how it went:
 [kb/project/fork-sync-2026-11.md](kb/project/fork-sync-2026-11.md).
@@ -518,10 +519,12 @@ dev build has no `.tests` in its name), and the smoke test with
 (full with GCC, thin with Clang), so the GCC builds take long; MSVC builds
 keep LTO off.
 
-CachyOS is rolling. While a measurement series runs, hold the compilers in
-`/etc/pacman.conf` (`IgnorePkg = gcc gcc-libs clang llvm llvm-libs lld`), so
-control and candidate builds use the same compiler, and record the compiler
-versions (`gcc --version`, `clang --version`) with every run.
+CachyOS is rolling. No Linux measurement series are run (since
+2026-12-02, MSVC decides every verdict), so the compilers need no hold;
+record the compiler versions (`gcc --version`, `clang --version`) with the
+release check. Should a Linux series be run again, hold the compilers in
+`/etc/pacman.conf` (`IgnorePkg = gcc gcc-libs clang llvm llvm-libs lld`)
+while it runs, so control and candidate builds use the same compiler.
 
 ## Versioning
 
@@ -659,15 +662,17 @@ each binary was built with. Never interrupt a variant build: variants share the
 generated headers.
 
 Performance is judged with `devtools/bench/bench.py`: `check` reads the machine
-state, `aa` measures the A/A noise floors, and `compare` runs the previous
-build, the candidate and its same-source control pinned to P-cores 1-7 and
-prints a verdict against the control. The rules, the machine checks and what
+state, `aa` measures the A/A noise floors, and `compare` runs one or more
+candidates (`--candidate NAME=DEFINES`) and one shared same-source control
+pinned to P-cores 1-7 and prints a verdict per candidate against the
+control; no previous build is run. The rules, the machine checks and what
 every run records are in
 [kb/tooling/benchmark-protocol.md](kb/tooling/benchmark-protocol.md).
 
-Linux: `devtools/test/smoke_linux.sh` runs the same pass rule against every
-`bin/godot.linuxbsd.editor.x86_64*` editor (GCC and Clang): the editor and a
-game start on Vulkan and PhysX (CPU) initializes. See "Build (Linux)".
+Linux, once before each release: `devtools/test/smoke_linux.sh` runs the
+same pass rule against every `bin/godot.linuxbsd.editor.x86_64*` editor (GCC
+and Clang): the editor and a game start on Vulkan and PhysX (CPU)
+initializes. See "Build (Linux)".
 
 ## Known limitations
 
