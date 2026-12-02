@@ -1115,6 +1115,14 @@ Newest first. Note the date, the commit, what you saw or changed.
   the old one, which was still loaded. The Bake DDGI button now updates the
   loaded resource in place (and a new one takes the path over).
 
+  2026-12-02: the render-thread token fetch of (1) is replaced by NVIDIA's
+  per-draw frame token (N5, nvidia-pt-dlss `49a825dc52`):
+  `RenderingServerDefault::draw()` captures the main thread's token and
+  hands it to `_draw()`, which stores it as `StreamlineContext::render_token`
+  for `DLSSEffect::upscale()`. A second draw under one token no longer
+  fails: NVIDIA warns once and evaluates with the first constants. The DLSS
+  path is untested in this fork's smoke (no Streamline DLLs).
+
 - 2026-10-09: Steps 11 (interiors) and 12 (baking). New `interior` view and
   `--measure` (flicker and brightness), all numbers below at 640x360,
   Medium, static scene (`--anim=0 --tod=0`), linear exposure 4, RTX 3060.

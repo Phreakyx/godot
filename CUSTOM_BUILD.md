@@ -263,6 +263,14 @@ straight line otherwise.
   - `ShaderPreprocessor::add_define()` custom defines are applied in `_prepare_state()`.
   - Streamline/Aftermath setup, markers and cleanup in `main/main.cpp`, plus the
     `--gpu-markers`, `--debug-shaders` and `--raytracing-validation` flags.
+  - The per-draw Streamline frame token: `RenderingServerDefault::draw()`
+    captures `StreamlineContext::last_token` on the main thread and hands it
+    to `_draw()`, which stores it as `StreamlineContext::render_token`;
+    `DLSSEffect::upscale()` returns early without it, so DLSS silently stops
+    if it is lost. These are NVIDIA N5 hunks (`49a825dc52`) inside N17 files
+    (`rendering_server_default.cpp/.h`, with the DLSS render size clamp in
+    `renderer_viewport.cpp`); a later N17 port or upstream change must keep
+    them.
   - The engine name "Godot Community Edition" (`GODOT_VERSION_NAME`), set in
     `methods.get_version_info()` so `version.py` stays as upstream has it.
   - The shader container version, `CONTAINER_VERSION` (currently 6), above
