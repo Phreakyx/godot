@@ -1,5 +1,23 @@
 # Update log
 
+## 2026-12-02 (diginaat intake: TLAS reuse and skinning)
+
+Taken from diginaat's fork (Diginaat/godot `dev`, commits `22853c28c9`
+`a34190ece3`). Its skinned-crowd driver (`devtools/test/skin_bench.ps1`)
+was not taken; the scene `misc/skin_bench_project` was. bench.py is the
+only benchmark driver, so the numbers below are diginaat's.
+
+* **Added**: [TLAS static skip](/project/tlas-static-skip.md): the TLAS is
+  built only when the instances changed or a BLAS was rebuilt or refit
+  (generation counter shared by all viewports). DDGI static interior AS
+  stage 0.094 to 0.007 ms. TLAS refit (roadmap G8) is not done: NVIDIA
+  recommends rebuilds.
+* **Added**: [skinned crowd costs](/project/skinned-crowd-costs.md): GPU
+  skinning already runs only for culled-in instances; setup CPU is about
+  0.5 ms per 1000 characters, whatever is in view. Bone AABBs are
+  precomputed in skeleton space (identical results; within noise end to
+  end).
+
 ## 2026-12-02 (diginaat intake: lights and shadows)
 
 Taken from diginaat's fork (Diginaat/godot `dev`, commits `d8774ee16b`

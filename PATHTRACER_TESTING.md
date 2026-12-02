@@ -124,6 +124,12 @@ Other notes:
 
 Newest first. Note the date, the commit, the view and what you saw or changed.
 
+- 2026-11-27: The TLAS is no longer rebuilt in frames where the instance list
+  and every BLAS are unchanged (`build_acceleration_structures()`,
+  [kb/project/tlas-static-skip.md](kb/project/tlas-static-skip.md)). Smoke
+  tests pass: the PT room, the DDGI interior and PhysX. Animated scenes still
+  rebuild every frame.
+
 - 2026-11-20: NVIDIA `49a825dc52` groups N1 (crash handler, backtrace API) and
   N2 (faster editor filesystem scan) ported on `dev` (`bdb3398d56`); neither
   touches the path tracer, its other groups are deferred. Overview view,
