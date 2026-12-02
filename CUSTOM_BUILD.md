@@ -4,8 +4,8 @@ This repository is a Godot 4 engine build, "Godot Community Edition", that
 combines official Godot, NVIDIA's DLSS/path tracer fork and a PhysX 5 module,
 and must be kept up to date with all of them. It is maintained at
 **https://github.com/Phreakyx/godot**. The former maintainer's fork,
-https://github.com/Diginaat/godot, ended development; it is watched for useful
-changes. This file is the maintenance runbook for humans and coding agents.
+https://github.com/Diginaat/godot, is active again (2026-11) and watched for
+useful changes. This file is the maintenance runbook for humans and coding agents.
 
 ## Sources
 
@@ -15,7 +15,7 @@ changes. This file is the maintenance runbook for humans and coding agents.
 | `upstream` | https://github.com/godotengine/godot | release tags, `master` | Official Godot 4 engine (the base everything tracks) | Merge of a release tag or beta/rc snapshot commit |
 | `nvidia` | https://github.com/NVIDIA-RTX/godot | `nvidia-pt-dlss` | DLSS (Streamline), Ray Reconstruction, path tracer, Aftermath | Port of the new work as own commits (tree diff, see "Sync policy") |
 | `physx` | https://github.com/uno1982/godot | `feature/physx5-module` | `modules/godot_physx/` (PhysX 5, GPU dynamics, Blast, Flow, water, vehicles) | Vendored directory, 3-way patch |
-| `diginaat` | https://github.com/Diginaat/godot | `nvidia-dlss-physx`, `dev` | The former maintainer's fork | Watch only; cherry-pick what is useful |
+| `diginaat` | https://github.com/Diginaat/godot | `nvidia-dlss-physx`, `dev` | The former maintainer's fork, active again | Watch; port what is useful as grouped commits (see "Sync policy") |
 
 The four source remotes are fetch only: their push URL is `DISABLED`, so a
 push to them fails.
@@ -73,7 +73,8 @@ stays as cloned).
   a master-based tree. Only `modules/godot_physx/` is taken from it, as a 3-way patch.
   Its commits touch no other engine file that matters for PhysX.
 - **diginaat is watched.** It is fetched at each sync; anything useful is
-  cherry-picked like NVIDIA work. Never pushed.
+  ported like NVIDIA work, as grouped `diginaat: <feature>` commits (see
+  "Sync policy"). Never pushed.
 - `modules/godot_physx/` carries local changes on top of the vendored copy:
   adaptations to upstream master API changes, the `generator="ninja"` line in
   `misc/physx_presets/vc17win64-godot-gpu.xml`, SCons options for
@@ -93,7 +94,13 @@ stays as cloned).
 - **When:** one sync per milestone, at a milestone boundary. After the
   Phase 2 performance baselines there is no upstream merge until
   4.8-stable is tagged, taken at a milestone boundary: a merge shifts code
-  layout by about 1.5% and invalidates every baseline.
+  layout by about 1.5% and invalidates every baseline. Exception: the
+  4.8-rc1 snapshot was merged mid-milestone (Phase 3.2) by user decision
+  on 2026-12-02, so Phase 3.3 judges the allocator on the synced tree. The
+  noise floors carry over: the benchmark protocol re-measures them only
+  after a compiler, BIOS, microcode or major OS change, and no series
+  compares across the merge (every series has its own same-source
+  control).
 - **Order, fixed:** upstream merge, PhysX module, NVIDIA port, diginaat check.
   Each is its own commit (or merge), so each can be reverted alone.
 - **NVIDIA rule.** Take the last NVIDIA head taken from the sync log (`OLD`)
@@ -119,9 +126,16 @@ stays as cloned).
   fork work (for example NVIDIA's lock-free `RID_Alloc::owns()`, which this
   fork already has as D012) is skipped and listed in the sync log, as is a
   group deferred to a later sync.
-- **diginaat:** fetch at each sync, `git log --oneline HEAD..diginaat/nvidia-dlss-physx`
-  and `HEAD..diginaat/dev`, cherry-pick (`git cherry-pick -x`) what is
-  useful, note the checked head under the sync log. Never push.
+- **diginaat:** fetch at each sync and list its own commits with
+  `git log --no-merges HEAD..diginaat/dev ^upstream/master` (and the same
+  for `diginaat/nvidia-dlss-physx` and any feature branch). Sort each
+  commit into a feature group or out. Apply each code commit with
+  `git diff <sha>^ <sha> -- <code paths> | git apply --3way`, in order,
+  and take its docs file by file (hub docs such as indexes by hand). Commit
+  one group as `diginaat: <feature> (<n> commits)` (with three or fewer
+  commits, their short SHAs in the subject instead), with the original
+  author, every source SHA in the body and no copied co-author trailer.
+  Note the checked heads under the sync log. Never push.
 - **Push gate:** before every `git push origin dev`, an MSVC editor build and
   `devtools/test/smoke.ps1` pass. Once before each release, the Linux
   build (GCC and Clang), the unit tests and `devtools/test/smoke_linux.sh`
@@ -130,6 +144,8 @@ stays as cloned).
 
 The 2026-11 sync and how it went:
 [kb/project/fork-sync-2026-11.md](kb/project/fork-sync-2026-11.md).
+The 2026-12 sync and how it went:
+[kb/project/fork-sync-2026-12.md](kb/project/fork-sync-2026-12.md).
 
 ### Sync state log
 
@@ -145,8 +161,23 @@ Update this table after every sync. A source without new commits is written
 | 2026-11-07 | `b47a795aa5` | `135dff3887` (kept; NVIDIA force-pushed `49a825dc52`, not taken) | `92da57bda8` (cloth wind, ragdoll drives, vehicle engine drives, water and PXTGI fixes) | `09fbb8dbfa` (on `dev`) |
 | 2026-11-16 | `b47a795aa5` (no change) | `135dff3887` (kept; NVIDIA still `49a825dc52`, not taken) | `847b2ca459` (groom hair simulation, optional Alembic import with `alembic_sdk`, Blast fracture in the background, XR lens effects, PXTGI fixes, editor icons) | `ed6cd4a3e2` (on `dev`) |
 | 2026-11-19 | `b070e63b16` (Godot 4.8-beta4, godot-builds tag `4.8-beta4`) | `49a825dc52`: N1 crash handler and backtrace API, N2 faster editor filesystem scan ported as own commits (tree diff from `135dff3887`); duplicates of fork work skipped: N3 `rid_owner.h` (D012), N4 `.gitignore`; N5-N17 deferred, next intake must build as C++20 | `1302f909ca` (Optimize Shaders editor tool, PXTGI Measure Materials measures albedo and metals, area-weighted off-screen albedo and glow) | `d08c7580f4` (on `dev`) |
+| 2026-12-02 | `7c97c29779` (Godot 4.8-rc1, godot-builds tag `4.8-rc1`) | `49a825dc52` (no change): N8 Label3D glyph hulls, N6 Camera3D interpolated getters and N5 DLSS frame tokens ported as own commits (N5 with its hunks of the N17 files `rendering_server_default.*` and `renderer_viewport.cpp`, without the N17 specular rename); N7 and N9-N17 deferred to the 4.8-stable sync, to be re-inventoried there; N3 and N4 skipped as before | `68d83dbee5` (Android arm64 with Blast and Flow, PhysXSkyAtmosphere3D, PhysXMirror3D, Flow point emitters, XR fluid surface, area polling, step stats; SDKs not rebuilt) | `11d1001d21` (on `dev`) |
 
 diginaat `13e860dfbe` checked 2026-11-19: nothing taken (README commits only).
+
+diginaat checked 2026-12-02: `dev` `e385c9795d`, `nvidia-dlss-physx`
+`04212e1898`, `module/osc-gi` `e30b46da00`. Taken: 52 of its 82 own
+commits as nine grouped commits: DDGI fixes; geometry and occlusion;
+adaptive VRS; lights and shadows; TLAS reuse and skinning; GPU instances,
+VRAM and HZB; the level streaming module; the PowerShell 5.1 build and
+AccessKit setup; scene and core perf (last, so Phase 3.3 can revert it as
+one unit). Not taken: `osc_gi` (18 commits, deferred while it moves), D041
+`1b4a9bfdbf` (cluster LOD off by default; D035 kept), its upstream merge
+`94fc09c62d` (inside 4.8-rc1), its PhysX update `ca9be074b1` (superseded
+by `68d83dbee5`), the stock 4.7.2 comparison (`907a1d9ad9`, `3dccf626c2`,
+`856595674a`), the README and upload commits, and the `light_bench`,
+`skin_bench` and `shadow_clod_bench` drivers (`bench.py` is the only
+benchmark driver). No group was deferred.
 
 Linux check 2026-11-21 (`7b81582fab`): GCC 16.2.1, Clang 23.1.5 on CachyOS:
 build, tests and smoke passed, after a GCC-only test compile fix, a fix for
@@ -182,8 +213,8 @@ branches of the former maintainer's machine.
 Keep it this way: merge upstream with `--no-ff` (one merge per sync), take
 PhysX module updates as their own commit
 (`godot_physx: update to physx module <sha>`), port NVIDIA work as
-`NVIDIA: <feature> (nvidia-pt-dlss <sha>)` commits, and keep `dev` a
-straight line otherwise.
+`NVIDIA: <feature> (nvidia-pt-dlss <sha>)` commits, port diginaat work as
+`diginaat: <feature>` commits, and keep `dev` a straight line otherwise.
 
 ## Update procedure
 
@@ -214,7 +245,8 @@ straight line otherwise.
    git apply --3way physx.patch
    ```
 7. **Port NVIDIA** if its head moved, by the NVIDIA rule in "Sync policy".
-8. **Check diginaat** and cherry-pick what is useful.
+8. **Check diginaat** and port what is useful as grouped commits, by the
+   diginaat rule in "Sync policy".
 9. **Build with `-k`** and fix all errors in one pass (see Build). Build the
    tests too (`devtools\build\build.ps1 -Tests`) and compare `--test` with the
    last recorded run.
@@ -466,12 +498,13 @@ straight line otherwise.
     unchanged; only `devtools/build/build.ps1 -Bench` sets it. Upstream
     changes to these allocation functions keep the calls. See
     [kb/project/allocation-counter.md](kb/project/allocation-counter.md).
-  - Two fixes in `ScriptIterator::ScriptIterator()`
+  - The emoji-stack fix in `ScriptIterator::ScriptIterator()`
     (`modules/text_server_adv/script_iterator.cpp`), found by the allocator
-    audit: the emoji and bracket stacks copy the stack array when they move
-    to the heap, and the emoji stack goes back to the stack array after it is
-    freed (a double free after more than 32 emoji runs). Take upstream's if
-    it lands the same fixes. See
+    audit: the emoji stack goes back to the stack array after it is freed
+    (a double free after more than 32 emoji runs). The second fix, the
+    copy-on-grow `memcpy` of both stacks, came from upstream `4b77d45566`
+    (in 4.8-rc1), so the fork keeps only the reset. Take upstream's if it
+    lands the reset. See
     [kb/project/allocator-audit.md](kb/project/allocator-audit.md).
 
 ## Diverged core files

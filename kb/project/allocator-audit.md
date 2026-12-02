@@ -197,6 +197,12 @@ case with `Index p_index = 88 is out of bounds (size() = 87)` in
 dev control runs; with the fix, 0 of 30 production and 0 of 30 dev control runs. With mimalloc's debug fill (`0xD0`) the garbage is negative
 and clamped away, so that build does not crash without the copy.
 
+2026-12-02: upstream `4b77d45566` (in 4.8-rc1, merged in Phase 3.2) landed
+the copy-on-grow `memcpy` of both stacks. The fork keeps only the
+emoji-stack reset after the free; `[Fork][Memory] Shaping more than 32
+emoji runs before another script run` still passes on the final tree of
+that sync ([fork-sync-2026-12](/project/fork-sync-2026-12.md)).
+
 # Dynamic runs
 
 Builds (MSVC, `production=yes` unless dev, same source as the commit of this

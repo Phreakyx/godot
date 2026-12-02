@@ -1,5 +1,19 @@
 # Update log
 
+## 2026-12-02 (Phase 3.2: 4.8-rc1 sync)
+
+* **Added**: [the 2026-12 sync](/project/fork-sync-2026-12.md): Godot
+  4.8-rc1 (`7c97c29779`) merged mid-milestone, PhysX module `68d83dbee5`,
+  NVIDIA N5, N6 and N8 ported (N7, N9-N17 deferred to 4.8-stable), 52
+  diginaat commits as nine groups; the stale forest pixel tests, the image
+  diff and the Phase 3.3 hand-off.
+* **Added**: [mistake: stale forest pixel tests](/mistakes/pixel-tests-stale-after-default-change.md).
+* **Updated**: [unit-test baseline](/project/unit-test-baseline.md)
+  (post-merge 1599/1599, Phase 3.2 final 1612/1612, 9 skipped),
+  [allocator audit](/project/allocator-audit.md) (upstream took the
+  copy-on-grow fix), [benchmark protocol](/tooling/benchmark-protocol.md)
+  (an upstream sync keeps the floors).
+
 ## 2026-12-02 (diginaat intake: scene and core perf)
 
 Taken from diginaat's fork (Diginaat/godot `dev`, code commits

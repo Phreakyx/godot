@@ -65,6 +65,9 @@ runner prints the accept and regression rules before its first round.
   does not count) or any change to the machine setup. The runner stores the
   compiler version, BIOS, microcode and OS build with each floor and prints
   `RE-MEASURE-AA` instead of a verdict when one of them, or n, differs.
+  An upstream sync is not on that list: the 4.8-rc1 sync of Phase 3.2
+  (user decision 2026-12-02) kept every floor, since every series has
+  its own same-source control.
 - **Candidates plus one shared control (2026-12-02, user decision 3).** A
   series has one or more candidates (each the same source plus its
   `FORK_BACKEND_*` defines, `--candidate NAME=DEFINES`) and one same-source

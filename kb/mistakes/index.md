@@ -1,5 +1,7 @@
 # Mistakes
 
+* [The forest pixel tests went stale when GPU occlusion became the default](/mistakes/pixel-tests-stale-after-default-change.md) - a default flip runs every pixel and stage test of its area and updates their disabled modes; a test failing before a change is fixed or recorded first
+
 * [The export template was built before the new module](/mistakes/template-older-than-the-module.md) - build the template after the module's last config change; check the class is in the template before an exported run
 
 * [A case run alone hid a per-frame cost](/mistakes/case-alone-hid-the-leak.md) - rerun the regressing sequence before calling it an artifact; print a new table's live count and span once
