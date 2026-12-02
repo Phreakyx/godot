@@ -379,6 +379,17 @@ straight line otherwise.
     (`mesh_hiz_reduce.glsl` with `LEVELS`, `MeshHiZ::reduce_pipelines[2][4]`,
     the loop in `_build_hzb()`). See
     [kb/project/hzb-fused-reduce.md](kb/project/hzb-fused-reduce.md).
+  - `Object::get_native()` and `set_native()` call getters and exactly
+    typed setters with `validated_call()` (`_property_accessor_validated()`,
+    `_property_value_validated()` in `core/object/object.cpp`). Upstream
+    changes there must keep the `call()` fallback. See
+    [kb/project/native-property-validated-call.md](kb/project/native-property-validated-call.md).
+  - The process loop's prefetch in `SceneTree::_process_group()` (two
+    stages: node lines 8 ahead, the script instance and a Node3D's local
+    transform 4 ahead, through the address accessors in `Object` and
+    `Node3D`), and `GDScriptInstance::notification()` returning before it
+    builds the script chain when no script has `_notification()`. See
+    [kb/project/process-loop-misses.md](kb/project/process-loop-misses.md).
   - The GPU instance path's instance data built in the scene shader (OD10
     in [docs/optimization/DECISIONS.md](docs/optimization/DECISIONS.md)):
     `gpu_instance_data()` and `scene_instance_load()` in
@@ -499,6 +510,8 @@ fork's change when upstream lands the same).
 | `core/math/vector3.h` | Fork | C++20: declarations of the `Vector3i` comparisons (#100749) | Take upstream's when #100749 lands |
 | `core/math/vector4.cpp` | Fork | C++20: `Vector4` == / != `Vector4i` (#100749) | Take upstream's when #100749 lands |
 | `core/math/vector4.h` | Fork | C++20: declarations of the `Vector4i` comparisons (#100749) | Take upstream's when #100749 lands |
+| `core/object/object.cpp` | diginaat | `Object::get_native()` and `set_native()` call getters and exactly typed setters with `validated_call()` (`_property_accessor_validated()`, `_property_value_validated()`; `073e8b1a08`) | Keep; Phase 3.3 judges it (D-02); upstream changes there keep the `call()` fallback |
+| `core/object/object.h` | diginaat | `_get_instance_id_address()` and `_get_script_instance_address()` inline getters for the process-loop prefetch, no field or layout change (`003c409f49`) | Keep; Phase 3.3 judges it (D-02) |
 | `core/object/ref_counted.h` | Fork | C++20: cross-type `Ref<T>` == / != (#100749) | Take upstream's when #100749 lands |
 | `core/os/fork_alloc_counters.cpp` | Fork | New file: per-thread allocation and reallocation counter slots and their totals, compiled only with `FORK_ALLOC_COUNTERS=1` | Keep |
 | `core/os/fork_alloc_counters.h` | Fork | New file: `FORK_ALLOC_COUNTERS` (default 0, `static_assert` 0 or 1) and the counter functions | Keep |

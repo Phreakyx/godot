@@ -1,5 +1,33 @@
 # Update log
 
+## 2026-12-02 (diginaat intake: scene and core perf)
+
+Taken from diginaat's fork (Diginaat/godot `dev`, code commits
+`003c409f49` `073e8b1a08` `5a4506bd9f`, docs `ee2f09e71c` and the native
+property half of `2621240f39`), with the scene and core parts of
+`docs/optimization/` (OD3, OD4, OD8, OD11). Last commit of the intake, so
+it reverts as one unit; Phase 3.3 measures the tree with and without it.
+The numbers below are diginaat's.
+
+* **Added**: [scripted node processing](/project/process-loop-misses.md):
+  `GDScriptInstance::notification()` no longer allocates when no script in
+  the chain has `_notification()`, and the process loop prefetches the
+  script instance and a Node3D's local transform. scene_bench script
+  10k 1.486 to 1.141 ms, 100k 36.1 to 23.6; native unchanged (10k still
+  0.02 ms behind stock). Two prefetch variants that slowed native
+  processing are recorded.
+* **Added**: [native property access](/project/native-property-validated-call.md):
+  `Object::get_native()` and `set_native()` call getters and exactly typed
+  setters with `validated_call()`; objects, arrays, dictionaries and
+  converted values keep `call()`. scene_bench script 10k 1.132 to 1.075 ms,
+  100k 23.6 to 22.1 ms.
+* **Added**: [global transform loop](/project/global-transform-loop.md):
+  `Node3D::get_global_transform()` updates the dirty ancestors in a loop
+  instead of recursing (OD11), with a `[SceneTree][Node3D]` doctest.
+  scene_bench deep 100k 18.7 to 15.1 ms (stock 18.2), deep 10k 0.465 to
+  0.432 ms. A prefetch in the dirty walk was tried and dropped (wide and
+  parents 34-43% slower).
+
 ## 2026-12-02 (diginaat intake: level streaming module)
 
 Taken from diginaat's fork (Diginaat/godot `dev`, commits `b39ed6129f`
