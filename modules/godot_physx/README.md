@@ -249,8 +249,51 @@ export warns and says what the game loses:
 | `nvflow.dll`, `nvflowext.dll` (`libnvflow*.so`) | the Flow nodes stay inert |
 
 On Linux the binary looks for the `.so` files next to itself (`SCsub` sets an
-`$ORIGIN` rpath). Other platforms (Android, macOS, web) aren't supported by
-the module yet.
+`$ORIGIN` rpath). macOS and web aren't supported by the module yet.
+
+### Android (arm64, CPU only)
+
+Android games use the CPU PhysX SDK, Blast and Flow, built for Android with
+the NDK Godot's Android build uses: install the Android SDK, the NDK version
+`platform/android/detect.py` names and CMake + Ninja (the Android SDK
+manager's `cmake` package has both), set `ANDROID_HOME`, then:
+
+```
+python modules/godot_physx/misc/build_physx.py --platform android --blast --flow --src <a separate PhysX checkout>
+(cd platform/android/java && ./gradlew clean)   # before scons: it empties the folder scons fills
+scons platform=android target=template_debug   arch=arm64 <the printed physx_sdk= blast_sdk= flow_sdk=>
+scons platform=android target=template_release arch=arm64 <the printed physx_sdk= blast_sdk= flow_sdk=>
+cd platform/android/java && ./gradlew generateGodotTemplates
+```
+
+Blast's and Flow's own builds have no Android target, so `--blast` and
+`--flow` build them with `misc/blast_android` and `misc/flow_android` instead:
+Blast as static libraries linked into the game, Flow's `libnvflow.so` and
+`libnvflowext.so` packed into the templates by `SCsub`. Flow's shaders come
+from its own build for the machine you build on, which `--flow` runs first
+(the module only uses their SPIR-V, which is the same everywhere). The last
+step packs the templates into `bin/android_debug.apk`, `bin/android_release.apk`
+and `bin/android_source.zip`. Point the Android export preset's **Custom
+Template → Debug / Release** at the two `.apk` files (or install them as this
+version's templates), and enable **Project Settings → Rendering → Textures →
+VRAM Compression → Import ETC2 ASTC**, which Android export needs. The module is
+linked into the game's library, so nothing else is shipped.
+
+Tested there (an Android 15 emulator and a Fire HD 8 tablet: Mali-G52, Fire OS 8
+/ Android 11): rigid bodies, sleeping, joints, areas, ray
+casts, `PhysXVehicle3D` and `PhysXTank3D` on the Compatibility and Mobile
+renderers, the MPM fluid on the Mobile renderer (Vulkan compute; it matched
+the desktop step for step), and Blast: `PhysXBlastAuthoring.fracture_mesh` and
+`fracture_mesh_async` in the game, and a `PhysXDestructible3D` breaking into
+pieces; and Flow on the Mobile renderer (simulated on Godot's RenderingDevice,
+read back, and ray marched the same as on the desktop). Flow takes at most one
+step per rendered frame, so on a slow device (8 fps on that tablet) the smoke
+runs behind game time; MPM fluid at desktop particle counts is far too heavy
+for a low-end mobile GPU. Other CPU-path
+features (character bodies, motorcycles, CPU cloth and soft bodies, the other
+compositor effects) are built in but untried there. Not available: GPU
+dynamics and the PBD fluid (CUDA) and the Alembic importer. Only `arm64` is
+built.
 
 ## Selecting the backend
 
@@ -400,6 +443,51 @@ multiple bounces.
   (PXTGI's included) instead of darkening it; keep it within 0–1.
   Converted materials can carry intensities far above 1 that their source
   engine clamps.
+- **Characters** off screen (a character seen in a mirror, its shadow from a
+  light behind the camera): by default PXTGI sees a character only through
+  its collision shapes, which for a character with physical bones (a ragdoll)
+  are the bones' capsules, following the animation while it isn't limp, in
+  neutral gray (a bone isn't next to the character's mesh, so it takes no
+  color from it). They shadow and block bounce light roughly; a character
+  without physical bones isn't seen at all. To trace the character as
+  itself, give its skinned `MeshInstance3D` a `pxtgi_traced` of `true` in
+  its metadata (Inspector > Metadata; on a mesh inside an imported model,
+  turn on Editable Children first): PXTGI then traces that mesh's own
+  triangles, skinned to its pose every frame, and leaves out the capsules of
+  that mesh's skeleton (the physics still uses them). Each triangle has
+  its surface's color (its albedo color times its albedo texture at the
+  triangle's middle, or a `pxtgi_albedo` tag), so a mirror shows the
+  character's shape and colors, not its texture's fine detail or normal
+  maps. It also shadows and blocks bounce light by its shape. Reflections
+  don't take the screen's view inside its bounds (the side of the character
+  the camera sees, its back from a camera behind it): they trace the mesh
+  there, so a mirror in front of a third-person character shows its front.
+  Its glow, if it has one, isn't traced. With reflections set to traced +
+  probes, what a mirror shows of static surfaces takes its color from the
+  probes' captures, which don't have a moving character where it is now:
+  there a character's shadow doesn't show on the floor in the mirror (leave
+  moving characters out of a probe's `cull_mask`, or the capture keeps them
+  where they stood when it was made).
+- Which triangles a traced mesh uses: its own **LODs**, the ones Godot's
+  importer generates (the Import dock's *Generate LODs*, on by default for
+  meshes in glTF, FBX and other scenes). PXTGI doesn't simplify meshes
+  itself. For each surface it takes the coarsest LOD that still has that
+  surface's share of a triangle budget: about 3000 for `true`, or the number
+  given as `pxtgi_traced` (an int, e.g. `1500`); if every LOD has fewer, it
+  uses the full surface. A LOD only drops triangles, so the vertices, bone
+  weights and UVs stay the mesh's own and the skinning is exact. A mesh
+  with no LODs (imported with Generate LODs off, or built in code) is traced
+  at full detail: correct, but more triangles to trace and more vertices to
+  skin each frame. The demo's mannequin has 13744 triangles; a budget of
+  1000 lands on a 1716-triangle LOD, about the same shape in a mirror.
+- Cost: the mesh is read once (its LODs, vertices, bone weights,
+  textures; a GPU readback, so a brief hitch when it is first tagged), then
+  each frame its vertices are skinned on the CPU and only its part of the
+  geometry is uploaded. Tracing it costs GPU time where rays reach it (on
+  an RTX 5070, about 0.3 ms more than its capsules with the character
+  filling a large mirror, of which about 0.08 ms is tracing triangle meshes
+  at all, which a scene with trimesh colliders pays already); the triangle
+  budget changes that little.
 - Lights: the sun is the brightest visible `DirectionalLight3D` that lights
   surfaces; of omni and spot lights, the 8 of each Godot draws that come
   nearest the camera, chosen every frame. Nodes added or removed are picked
@@ -433,7 +521,58 @@ multiple bounces.
   in a scene with many of them. More is steadier and costs a little more of the
   trace pass; a scene with no emissives pays nothing.
 - Demos: `demo/editor/rendering/gi_courtyard.tscn`, `gi_courtyard_night.tscn`,
-  `gi_cornell_box.tscn`, `demo/cpu/physx_playground_gi.tscn` (key `G`).
+  `gi_cornell_box.tscn`, `demo/cpu/physx_playground_gi.tscn` (key `G`),
+  `gi_mirror_character.tscn` (a traced character in a mirror, first person).
+
+## Mirrors — `PhysXMirror3D`
+
+A flat mirror drawn by a scene capture, as Unreal's `SceneCaptureComponent2D`
+draws one: a second camera renders the world into a texture, and the mirror's
+glass shows it. It shows the real render (textures, normal maps, Godot's
+lights and shadows, characters as drawn), at the cost of rendering what the
+mirror sees again.
+
+- Add a `PhysXMirror3D` on the mirror's surface: the glass is a rectangle of
+  `size` in the node's XY plane, facing its +Z, and the node draws it. Each
+  frame the capture camera sits at the viewing camera's eye mirrored through
+  the glass, its near plane on the glass, so nothing behind the mirror is
+  drawn into it. It renders in linear HDR and the glass shows it unshaded:
+  the viewing camera tone maps it with the rest of the frame.
+- It renders only while the glass is seen (in the camera's frustum, from its
+  front), at `resolution_scale` of the camera's height (at most
+  `max_resolution`), every `update_interval` frames. `cull_mask`, `far` and
+  `lod_threshold` keep what it draws down.
+- `gi`: with a `PXTGI3D` in the scene, PXTGI lights the capture as it lights
+  the room, which costs PXTGI again at the capture's resolution. Off, the
+  capture has direct light only and PXTGI doesn't run for it. The lens
+  effects (flare, dirt, shafts) aren't drawn in the capture.
+- `material`: a `ShaderMaterial` for the glass gets the capture as its
+  `mirror_texture` uniform (sample it at `vec2(1.0 - UV.x, UV.y)`), to tint
+  it, dim it or add dirt.
+- The glass is on its own render layer (`glass_layers`) that the capture
+  leaves out. In the editor the glass is a plain mirror-like surface: the
+  capture follows the game's camera. One camera, not one per eye (XR shows
+  both eyes the same view).
+
+**Which to use** for a character in a mirror:
+
+| | PXTGI traced (`pxtgi_traced`) | `PhysXMirror3D` |
+| --- | --- | --- |
+| Looks | The character's LOD, one color per triangle, lit by PXTGI | The real render |
+| Surfaces | Any smooth surface, any number (curved metal, glossy floors) | One flat rectangle |
+| Costs | Rays that reach the character | Drawing what the mirror sees again |
+| Also | The character shadows and bounces PXTGI's light | Shows things without collision shapes |
+
+In the demo's mirror room (`demo/editor/rendering/gi_mirror_character.tscn`,
+P switches between them) on an RTX 5070 at 1280×720, the mannequin dancing
+1.4 m from a 2.4 × 2.2 m mirror, GPU time for the frame including the capture:
+PXTGI traced 1.3–1.4 ms; `PhysXMirror3D` lit by PXTGI 2.2–2.4 ms at the view's
+full height, 1.7 ms at half, 1.55 ms at a quarter; without PXTGI in the capture
+1.2 ms at full height (but what only bounce light lights reads dark). A
+larger scene costs the capture more (it draws what the mirror sees), not
+PXTGI's traced reflection. Both can be in one scene: a `PhysXMirror3D` for a
+mirror to look into, `pxtgi_traced` for the character in glossy floors and
+for its shadows.
 
 ## Optimize Shaders (editor tool)
 
@@ -492,6 +631,14 @@ this with a `debris` layer.
 Areas detect rigid, kinematic and static bodies (`body_entered`,
 `get_overlapping_bodies()`), as Godot Physics and Jolt do, moving areas
 included.
+
+A passive area (`monitoring` off and no gravity, damping or wind override:
+interaction volumes, hurtboxes) costs the physics step nothing. Its shapes are
+PhysX triggers only while something uses them; otherwise they're query-only.
+Raycasts and shape queries with `collide_with_areas` still find it, and
+monitoring areas still see it. Turning `monitoring` on reports the bodies
+already inside, as usual. An override switched on at runtime on such an area
+acts from the step after (its overlaps are found during that step).
 
 `Area3D` gravity, damping and wind overrides are applied to the rigid bodies
 that overlap the area, each physics step, folded across overlapping areas in
@@ -660,6 +807,12 @@ the gas goes, with pressure projection, vorticity confinement and combustion
 Direct3D 12), not CUDA, so it works on any GPU the Forward+ or Mobile renderer
 does. Nothing goes through the CPU unless `cpu_readback` is on (for
 `sample_smoke()` and `sample_temperature()`, e.g. heat damage from a fire).
+What burning makes is per flow, in the Combustion subgroup: how fast fuel burns
+and how much of it each burn uses, and the heat, smoke and expansion each burn
+adds (`combustion_*`, the Flow SDK's defaults). A clean gas flame lowers
+`combustion_smoke_per_burn`, a flame whose hot cap shouldn't linger lowers
+`combustion_temperature_per_burn`, and a negative
+`combustion_buoyancy_per_smoke` makes heavy smoke sink.
 
 Gas comes from `PhysXFlowEmitter3D` nodes: a sphere or box with `velocity`,
 `temperature`, `fuel`, `burn`, `smoke`, `divergence` and `couple_rate`. An
@@ -668,6 +821,20 @@ only flow — so emitters can live inside other scenes (a vehicle's wheels, a
 weapon's nozzle). With `collision` on, an emitter is a solid instead. Physics
 bodies within `collision_range` of the emitters are solids already (box,
 sphere, capsule and cylinder shapes), and moving bodies push the gas.
+
+`PhysXFlowPointEmitter3D` feeds gas from a cloud of points instead of one
+shape (NVIDIA Flow's point emitter): hand it positions each step with
+`set_points()`, and optionally per-point velocities, temperatures, fuels and
+smokes. Each point writes only the cells nearest to it, so points about a cell
+apart (or moving, with `substeps`) make a continuous source. Or set its
+`source` to a `PhysXParticleFluid3D` (PBD or MPM): it then takes its points
+from the fluid's particles every step by itself, at most `source_max_points`,
+without a script and without waiting for the GPU (on MPM it reads the copy the
+solver already brings back for drawing). The demo's
+`demo/editor/flow/burning_stream.tscn` sets the MPM liquid flamethrower on fire
+this way: 3,000 particles of the stream become hot fuel points, so the fire
+follows the arc and keeps burning where the liquid lands (RTX 5070: ~0.6 ms of
+GPU frame for the fire).
 
 `PhysXFlowRenderEffect` draws every flow with Flow's own ray marcher after
 transparent geometry, self-shadowed by the scene's first `DirectionalLight3D`,
@@ -679,7 +846,8 @@ installs the same way (the two never displace each other) and writes its
 surface into the depth before transparent geometry, so the gas is marched only
 up to a liquid surface in front of the scene. The look is per flow:
 `smoke_density`, `smoke_color` / `smoke_ramp`, `heat_ramp`,
-`temperature_range`, `emission_strength`, `shadow_steps`.
+`temperature_range`, `emission_strength`, `shadow_steps`, and
+`ray_march_step_scale` (coarser steps are cheaper, for big or distant gas).
 
 **Point and spot lights in the gas.** Flow's renderer only lights gas with the
 directional light. Turn on `light_scattering` and nearby `OmniLight3D` /
@@ -772,6 +940,66 @@ around the sun outward along lines from it (the two stack).
 - Demos: `demo/editor/rendering/light_shafts.tscn` (keys to compare against
   Godot's volumetric fog), and `demo/editor/flow/light_shafts.tscn`, the same
   with a `PhysXFlow3D` fire in front of the sun.
+
+## Sky and day/night — `PhysXSkyAtmosphere3D`
+
+A physically based sky: add a `PhysXSkyAtmosphere3D`, set its `sun` to the
+scene's `DirectionalLight3D`, and the sky comes from the light scattered in an
+Earth-like atmosphere, by the method Unreal's SkyAtmosphere uses (Hillaire
+2020). Small lookup tables are computed on the GPU, and a sky shader samples
+them. Blue noon skies, white haze at the horizon, orange and red sunsets,
+twilight and night all follow from where the sun is. The sky goes into the
+scene's `WorldEnvironment` (its background mode on Sky), so Godot's ambient
+light and reflections come from it. The `Environment` resource saved with the
+scene isn't changed.
+
+- `drive_sun_color` (on) sets the sun light's color and energy from the air it
+  shines through, and hides the light below the horizon (no shadow cost at
+  night).
+- `drive_sun_direction` places the sun from `time_of_day`, `day_of_year`,
+  `latitude` and `north_heading`. `day_length` (real minutes per day) runs the
+  clock in game.
+- An optional `moon` light, with a `moon_phase`, gives moonlight at night. The
+  moon's disk shows its phase. Stars come out at dusk and turn with the sky.
+  For a night with no day, set only `moon`: the sky follows that light, with
+  the sun as far below the horizon as the moon is above it.
+- `clouds_enabled` adds a cheap cloud layer in the sky shader:
+  - one layer of noise at `cloud_altitude`, drifting with `wind`;
+  - lit by the sun through the atmosphere (orange at sunset) and by the sky
+    above;
+  - also in the radiance map, so overcast skies dim the ambient light.
+
+  The layer is part of the sky: it doesn't shadow the ground or pass in front
+  of geometry.
+- `volumetric_clouds` ray marches real clouds instead (Unreal's VolumetricCloud
+  method): weather map, 3D noise, shadow rays toward the sun, multiple
+  scattering. They're traced at half resolution and blended over frames, then
+  drawn by the sky shader, so they sit behind all geometry. `cloud_shadows`
+  adds their shadows, from the sun by day and the moon by night: the cloud
+  over the camera dims that light itself (its shadows fade under a cloud),
+  and distant ground more shadowed than that is darkened from a shadow map.
+  `cloud_type` picks a kind of cloud (cumulus, stratocumulus, stratus,
+  altocumulus, altostratus, cumulonimbus) by filling in the cloud properties,
+  which stay editable. About 0.9 ms at 1080p on an RTX 5070 (0.45 ms at
+  `volumetric_resolution` 0.25); shadows add under 0.1 ms.
+- `cirrus_coverage` adds high cirrus as a cheap layer above everything, as
+  streaks, small puffs or a thin veil with a halo (`cirrus_type`): 0.05 to
+  0.09 ms.
+- The atmosphere's coefficients (Rayleigh, Mie, ozone, planet size) default to
+  Earth's, in kilometers, and can be changed for other skies. `sky_intensity`
+  sets the sky's brightness against the sunlight. Physically the sky is a few
+  percent of sunlit ground; the default of 4 matches Godot's usual look
+  without physical light units.
+- Cost on an RTX 5070 at 1080p, with the sun moving every frame: about 0.13 ms
+  over no sky, the same as `PhysicalSkyMaterial`. The cloud layer adds
+  about 0.05 ms. Forward+ and Mobile renderers; not Compatibility.
+- Limitations: with several 3D views open in the editor, the volumetric clouds
+  are traced for the last one used (the others show them misplaced); cloud
+  shadows fade out while the sun or moon is low; the volumetric clouds and
+  their shadows haven't been checked in XR.
+- Demos in `demo/editor/sky/`: `sky_cheap.tscn` (the cheap cloud layer),
+  `sky_courtyard_day.tscn`, `sky_courtyard_night.tscn` (moon only) and
+  `sky_courtyard_cycle.tscn` (a full day and night).
 
 ## Cloth — `PhysXCloth3D`
 
@@ -1396,7 +1624,6 @@ For deterministic lockstep multiplayer, use the Jolt backend.
   running motor keeps its bodies awake. SLERP and acceleration drives, spring
   force limits and drive targets are on the `PhysX` singleton, see
   [Active ragdolls](#active-ragdolls--joint-drives).)
-  Unsupported shapes are treated as having no collision and log a warning once.
 - **Bounce between two bouncy bodies.** Godot Physics and Jolt combine two
   bodies' `bounce` as their sum, clamped to 0..1. PhysX can only pick one
   side's value, so this backend uses the larger one: exact whenever one side's
@@ -1415,7 +1642,7 @@ For deterministic lockstep multiplayer, use the Jolt backend.
   see it. On the Mobile renderer with MSAA the effects that read depth (the
   hair's own test against the scene, Flow, the light shafts) get none, and
   draw over what's in front of them. Unreal's groom attributes (per-strand
-  colour, root UVs, guide strands) aren't read.
+  color, root UVs, guide strands) aren't read.
 - **`SeparationRayShape3D`** has no PhysX geometry: it's cast as a ray. In
   `move_and_slide` it lifts a character until its tip sits on what it hits
   (stairs), as on Godot Physics and Jolt. On a rigid body it's applied before
@@ -1425,13 +1652,15 @@ For deterministic lockstep multiplayer, use the Jolt backend.
 - **Area-to-area detection** (`Area3D` monitoring another `Area3D`) works, but
   unlike every other collision pair in this module it costs real per-step
   work: PhysX never reports trigger-trigger pairs (only trigger-vs-rigid), so
-  `GodotPhysXSpace3D` polls it manually every step with a naive O(n²) pass
-  over every `(monitoring, monitorable)` area pair, each a real shape-vs-shape
-  `PxGeometryQuery::overlap()` test. Both `monitoring` and `monitorable`
-  default to `true` on every `Area3D`, so this runs for every area pair by
-  default unless a scene explicitly opts areas out with `monitorable = false`.
-  Fine for the handful of areas a scene typically wants this on; revisit with
-  a broad-phase pre-filter if a scene ever has many mutually-monitoring areas.
+  it's polled every step. A bounds tree of the monitorable areas finds the
+  ones each monitoring area's bounds meet, and only those get an exact shape
+  test, so the cost grows with the monitoring areas and what is near them, not
+  with every pair ([#38](https://github.com/uno1982/godot/issues/38)): 930
+  monitoring areas among 9,300 take about 0.7 ms a step, all 9,300 monitoring
+  about 6 ms (CPU, dev machine; it was 52 ms and over 500 ms).
+  `monitoring` defaults to `true`, so turn it off on areas that don't need
+  `area_entered` / `body_entered`: a passive area (monitoring off, no override)
+  costs the step nothing (see [Area3D overrides](#area3d-overrides)).
 - **`HeightMapShape3D`** works — a `PxHeightField` quantized to 16 bits over the
   map's height range (so vertical resolution is `(max_height − min_height) /
   65535`). Like concave (trimesh) shapes, it is static/kinematic only. The GPU
@@ -1481,8 +1710,21 @@ For deterministic lockstep multiplayer, use the Jolt backend.
   - it draws after transparent geometry, so an additive mesh inside the gas
     is painted over — use an opaque glowing mesh for a flame core;
   - NanoVDB (volume) emitters aren't supported;
+  - creating a grid (a flow entering the scene) holds up the main thread for
+    one frame, 65–91 ms measured ([#33](https://github.com/uno1982/godot/issues/33));
+  - it takes at most one step per rendered frame, so below 60 fps the gas
+    falls behind game time (at 8 fps on a low-end tablet, about a third as
+    fast);
   - Flow doesn't build on macOS.
-- Windows and Linux x86-64 are the only platforms built and tested.
+- **XR (stereo):** these are worked out once with the combined camera, not per
+  eye, so they're wrong in a headset: `PXTGI3D`
+  ([#30](https://github.com/uno1982/godot/issues/30)) and Screen Space hair
+  ([#28](https://github.com/uno1982/godot/issues/28); use Mesh mode in VR).
+  The light shafts, lens effects, Flow gas and screen-space fluid surface are
+  per eye.
+- Windows and Linux x86-64 are the platforms built and tested. Android arm64
+  builds CPU-only (see [Android](#android-arm64-cpu-only)) and has been run on an
+  emulator and one low-end tablet so far.
 
 ## Layout
 
