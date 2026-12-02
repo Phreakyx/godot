@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Small-map HashMap without an index (HASH-07 candidate)
-description: HashMap behind FORK_BACKEND_HASHMAP_SMALL (default 0, every map with elements has its index; the value is the threshold, 1 to 16, first 8, alternative 4) - a map of at most threshold elements allocates no hash and element arrays and finds keys by walking its element list with the Comparator; the index is built from the list when an insert passes the threshold or reserve() asks for more, kept when erases take the map back below it, dropped by clear(). Nodes never move, so pointers and insertion order hold; sizeof(HashMap) unchanged. Built and pinned, alone and with every other Phase 3 candidate. MSVC (provisional): threshold 8, FAIL (engine), 68 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 profile: reading OTHER, the insert_16 cost (+97% after the whole micro suite, +13% with the dict_i64 cases alone) follows the heap state, not the list scan or the index rebuild. Phase 3.1 design (user decision 2026-11-26): variant-out, Variant keys (Dictionary) never take the small path, the other key types keep it at threshold 8; pins follow the built threshold; candidate smallr built and contract-tested, rules frozen before its series.
+description: HashMap behind FORK_BACKEND_HASHMAP_SMALL (default 0, every map with elements has its index; the value is the threshold, 1 to 16, first 8, alternative 4) - a map of at most threshold elements allocates no hash and element arrays and finds keys by walking its element list with the Comparator; the index is built from the list when an insert passes the threshold or reserve() asks for more, kept when erases take the map back below it, dropped by clear(). Nodes never move, so pointers and insertion order hold; sizeof(HashMap) unchanged. Built and pinned, alone and with every other Phase 3 candidate. MSVC (provisional): threshold 8, FAIL (engine), 68 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 profile: reading OTHER, the insert_16 cost (+97% after the whole micro suite, +13% with the dict_i64 cases alone) follows the heap state, not the list scan or the index rebuild. Phase 3.1 design (user decision 2026-11-26): variant-out, Variant keys (Dictionary) never take the small path, the other key types keep it at threshold 8; pins follow the built threshold; candidate smallr built and contract-tested, rules frozen before its series. Phase 3.1 MSVC (smallr): micro gate PASS, engine FAIL (11 REGRESSION rows; dict_i64_insert_16 and dict_variant_insert_16 still +82% and +85% in template_release), rejected on MSVC; HASH-09 not met.
 tags: [core, containers, hashmap, small-map, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-22T00:00:00Z }
@@ -560,3 +560,138 @@ python devtools/bench/bench.py verdict --series devtools/out/bench/p31-smallr \
   noise** when both targets read WITHIN-NOISE (Phase 3's -5.2% on
   `scene:script:10000@template_release` is within its 10.53% effective
   floor now). No default changes in `fork_backends.h`.
+
+# Results (Phase 3.1, MSVC)
+
+**Micro gate** (`devtools/out/bench/p31-micro-smallr`, the frozen command):
+`LAYOUT-SENTINEL: 0 of 256 control rows moved`, so no repeat was needed
+and the micro rows are evidence. The four tiny hit rows read ACCEPT, 11
+wins of 11 each:
+
+| Target row (`ns_per_op`) | Control to candidate | Effective floor | Token |
+| --- | --- | --- | --- |
+| `micro/hashmap_tiny_ptr_hit_1` | 5.32 to 1.08 ns, -79.69% | 15.16% | ACCEPT |
+| `micro/hashmap_tiny_ptr_hit_2` | 4.48 to 1.13 ns, -75.00% | 13.09% | ACCEPT |
+| `micro/hashmap_tiny_ptr_hit_3` | 4.25 to 1.27 ns, -70.06% | 12.46% | ACCEPT |
+| `micro/hashmap_tiny_ptr_hit_8` | 5.30 to 2.23 ns, -56.89% | 13.14% | ACCEPT |
+
+No `hashmap_*` row reads REGRESSION; the tiny build rows are 28.6% to
+66.8% faster (regression rule, so WITHIN-NOISE). **Gate: PASS.** Of the
+1065 rows, 1060 read WITHIN-NOISE, 4 ACCEPT and 1 REGRESSION, outside the
+gate's family: `micro/ahashmap_i64_copy_256` 0.713 to 0.880 ns, +23.77%
+(0 wins of 11, floor 19.73%). AHashMap is `a_hash_map.h`, which the
+candidate does not touch (`FORK_BACKEND_HASHMAP_SMALL` is read only in
+`hash_map.h`). The candidate's 0.880 ns matches the control of the tkh2
+micro series (0.856 ns); this series' control (0.713) and previous build
+(0.648, -8.81%; 0.858 in the tkh2 series, same source) are the ones that
+moved, so the row reads as a code-layout state of this build, not the
+small map. Counts: every `live_bytes` and `allocs` row reads NO-INCREASE;
+43 rows drop, all small maps: one-element maps 308 to 32 live bytes and
+24,576 to 8,192 allocations for the copies and inserts, the tiny pointer
+rows 3,080,000 to 320,000 bytes (`_1`) and 5,320,000 to 2,560,000 (`_8`).
+
+**Engine** (`devtools/out/bench/p31-smallr`, the frozen command):
+`verdict` prints
+
+```
+FAIL devtools\out\bench\p31-smallr: REGRESSION in gdbench/signal.benchmark_emission_params_10 time_ms template_release, micro_engine/dict_i64_insert_16 ns_per_op template_release, micro_engine/dict_sname_insert_1 ns_per_op template_release, micro_engine/dict_str_miss_1 ns_per_op template_release, micro_engine/dict_str_miss_256 ns_per_op template_release, micro_engine/dict_variant_hit_256 ns_per_op template_release, micro_engine/dict_variant_insert_1 ns_per_op template_release, micro_engine/dict_variant_insert_16 ns_per_op template_release, micro_engine/dict_variant_miss_16 ns_per_op template_release, micro_engine/dict_variant_miss_256 ns_per_op template_release, micro_engine/hashmap_sname_copy_0 ns_per_op template_release
+```
+
+No row is unjudged (`scene:instance:10000` planned 1.45 s and n = 11).
+
+| Row | Control to candidate | Wins | Effective floor | Token |
+| --- | --- | --- | --- | --- |
+| `scene:reparent:10000@editor` (target) | 0.065 to 0.065 ms, +0.00% | 4/11 | 6.06% | WITHIN-NOISE |
+| `scene:script:10000@template_release` (target) | 1.237 to 1.097 ms, -10.93% | 11/11 | 10.53% | ACCEPT |
+| `dict_i64_insert_16@template_release` | 49.9 to 105.4 ns, +82.18% | 1/11 | 21.28% | REGRESSION |
+| `dict_i64_insert_16@editor` | 52.4 to 54.1 ns, +3.52% | 3/11 | 22.95% | WITHIN-NOISE |
+| `dict_variant_insert_16@template_release` | 51.8 to 110.0 ns, +85.41% | 1/11 | 22.70% | REGRESSION |
+| `dict_variant_insert_16@editor` | 58.8 to 57.5 ns, -2.61% | 6/11 | 21.21% | WITHIN-NOISE |
+| `dict_sname_insert_16@template_release` | 70.2 to 120.6 ns, +68.56% | 3/11 | 48.97% | WITHIN-NOISE (8 losses, k = 9) |
+| `dict_sname_insert_16@editor` | 67.7 to 66.9 ns, -0.10% | 6/11 | 180.11% | WITHIN-NOISE |
+| `dict_str_insert_16@template_release` | 68.8 to 66.7 ns, -0.44% | 7/11 | 91.28% | WITHIN-NOISE |
+| `dict_str_insert_16@editor` | 71.3 to 71.6 ns, +4.67% | 4/11 | 17.37% | WITHIN-NOISE |
+
+For information: `scene:reparent:10000@template_release` -3.92% (9/11,
+floor 11.11%), `scene:script:10000@editor` +0.00% (5/11).
+
+REGRESSION rows (11, all template_release time; the previous build's
+reading against the same control in the last column):
+
+| Row | Control to candidate | Losses | Effective floor | Previous |
+| --- | --- | --- | --- | --- |
+| `micro_engine` `dict_i64_insert_16` | 49.9 to 105.4 ns, +82.18% | 10/11 | 21.28% | +0.95% |
+| `micro_engine` `dict_variant_insert_16` | 51.8 to 110.0 ns, +85.41% | 10/11 | 22.70% | +3.51% |
+| `micro_engine` `dict_variant_insert_1` | 268.9 to 1042.1 ns, +275.73% | 10/11 | 125.39% | -1.36% |
+| `micro_engine` `dict_sname_insert_1` | 146.1 to 1009.9 ns, +618.97% | 9/11 | 85.98% | +0.70% |
+| `micro_engine` `hashmap_sname_copy_0` | 1.54 to 2.11 ns, +33.09% | 10/11 | 3.27% | -0.05% |
+| gdbench `signal.benchmark_emission_params_10` | 170.7 to 192.8 ms, +11.41% | 5/5 | 5.96% | +2.65% |
+| `micro_engine` `dict_str_miss_1` | 9.05 to 10.79 ns, +19.76% | 11/11 | 12.84% | +20.59% |
+| `micro_engine` `dict_str_miss_256` | 11.75 to 12.86 ns, +9.57% | 10/11 | 3.92% | +11.68% |
+| `micro_engine` `dict_variant_hit_256` | 15.50 to 16.68 ns, +6.38% | 10/11 | 4.45% | +14.11% |
+| `micro_engine` `dict_variant_miss_16` | 7.23 to 8.86 ns, +21.13% | 11/11 | 15.92% | +26.56% |
+| `micro_engine` `dict_variant_miss_256` | 6.78 to 8.50 ns, +27.51% | 11/11 | 16.58% | +36.30% |
+
+- **The Dictionary inserts still slow down, with Variant keys out.** Every
+  Dictionary and `HashMap<Variant, ...>` in the candidate compiles to
+  upstream's code, yet `dict_i64_insert_16` and `dict_variant_insert_16`
+  read +82% and +85% (Phase 3: +144% and +133%), and the one-element
+  inserts `dict_variant_insert_1` and `dict_sname_insert_1` read +276% and
+  +619%. The previous build reads within 3.5% of the control on these
+  four rows, so they are not the layout move the previous build shows. The
+  editor rows of the same cases are within noise. The cost is no longer in
+  the Dictionary's own code; it fits the Windows heap share the 03.1-02
+  profile found (about 40% of the extra samples, at equal allocation
+  counts) after the other key types' small maps ran, but this series does
+  not measure that and cannot tell it from layout.
+- **Five rows are the control's.** On `dict_str_miss_1`, `_miss_256`,
+  `dict_variant_hit_256`, `_miss_16` and `_miss_256` the previous build
+  reads +11.7% to +36.3% against the same control, as slow as or slower
+  than the candidate: the control is the fast one there. By the rule they
+  are REGRESSION all the same.
+- **`hashmap_sname_copy_0`** (+33.09%, previous -0.05%) copies an empty
+  `HashMap<StringName, ...>`, which goes through the small path's
+  `_copy_capacity()`; it is the candidate's code.
+- **No `hashmap_variant_*` row** of either build reads REGRESSION (the
+  largest is `hashmap_variant_miss_1@template_release` +10.70%, floor
+  34.09%).
+- **Peak memory:** no `peak_ws_mb` row reads REGRESSION. `editor_startup`
+  reads 683.4 to 598.8 MB (-12.42%, 5 wins of 5) and its `wall_ms` -5.73%
+  (within its 6.58% floor); gdbench -0.17% and +0.05%, level -0.46% and
+  -0.01%.
+- **Counts:** 1166 rows NO-INCREASE, no ALLOC-INCREASE, so the count rule
+  needs no explanation. The four level rows are COUNT-NONDETERMINISTIC as
+  in every series, with the candidate's ranges below the control's: editor
+  `load_allocs` 1,102,002-1,102,028 against 1,124,455-1,124,482 (-2.0%),
+  template_release 1,066,794-1,066,820 against 1,089,222-1,089,236.
+
+**Conditions.** Source `087cbaae20` (binaries built from it before the
+commit, so they print `b4467f5bf`; measured with `--skip-build`), previous
+`02ed552e67` (worktree build), control the plain `bench` variant of the
+same source. MSVC toolset 14.51.36231 (micro `cl` 19.51.36260), Visual
+Studio 18.11.0, i9-14900K, BIOS 1.K0, microcode 0x12b, Windows build
+26100.9974 (the floors and the earlier 03.1-05 series: 26100.9711; only
+the monthly update revision changed, which the protocol and `_major_os()`
+do not count, so no floor is re-measured), power plan
+`fe1217fb-3f66-46bf-adc6-e48c27825f80` (core parking off), Game Mode on,
+bench CPUs 0xfffc, default `--max-load`, no `MIMALLOC_*` variable set.
+2026-12-02 UTC, PC idle: micro 12:33-12:40 (bench CPUs 7.1% busy at the
+start), engine 12:40-13:01 (5.7%). Every side's editor and
+template_release console exe was started once with `--version` before the
+series. Engine effective clocks 3622-3942 MHz over the measured rounds
+(4320 MHz in the cold round), 7-15% below the earlier 03.1-05 series;
+`CLOCK rounds [0, 6]` flagged: 1 of 11 measured rounds (9%), 2 of 12 with
+the cold round (17%), neither above a fifth, so no repeat. Planned 24.7
+minutes; the level plan read 16.96 s per process because the previous
+editor's first level run took 17 s (load 2198 ms) in the cold round, the
+first level start after the PC was off; level is costly at either value,
+so n did not change.
+
+**Outcome: FAIL (engine).** Rejected on MSVC (final: acceptance needs
+every compiler). The micro gate passed and
+`scene:script:10000@template_release` reads ACCEPT, but 11 rows regress,
+among them the threshold-crossing rows the pass rule names
+(`dict_i64_insert_16` and `dict_variant_insert_16`, template_release).
+**HASH-09 on MSVC: not met.** Variant-out took the Dictionary maps off
+the small path, and the `dict_*_insert_16` rows still regress by +82% and
++85% in template_release.

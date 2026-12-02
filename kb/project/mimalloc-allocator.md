@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: mimalloc under Memory:: (ALLOC-01 candidate)
-description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring.
+description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained.
 tags: [core, memory, allocator, mimalloc, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T00:00:00Z }
@@ -281,3 +281,194 @@ python devtools/bench/bench.py verdict --series devtools/out/bench/p31-alloc2   
   the C runtime heap hypothesis (third-party `ctl_*_insert` rows, which
   allocate through the C runtime, slower because mimalloc changed the C
   runtime heap's state, not their code).
+
+# Results (Phase 3.1, MSVC)
+
+**Engine** (`devtools/out/bench/p31-alloc2`, the frozen command): `verdict`
+prints
+
+```
+FAIL devtools\out\bench\p31-alloc2: REGRESSION in gdbench/array.benchmark_packed_float32_array time_ms template_release, gdbench/array.benchmark_typed_float_array time_ms template_release, gdbench/array.benchmark_typed_vector3_array time_ms template_release, gdbench/array.benchmark_untyped_float_array time_ms template_release, gdbench/array.benchmark_untyped_int_array time_ms template_release, gdbench/array.benchmark_untyped_vector2_array time_ms template_release, gdbench/gdbench_dictionary.benchmark_insert_int_100k time_ms editor, level load_ms editor, level peak_ws_mb editor, level load_ms template_release, level peak_ws_mb template_release, micro_engine/ahashmap_sname_copy_32768 ns_per_op editor, micro_engine/ahashmap_sname_copy_32768 ns_per_op template_release, micro_engine/ahashmap_sname_copy_4096 ns_per_op editor, micro_engine/ahashmap_sname_insert_32768 ns_per_op editor, micro_engine/ahashmap_sname_insert_32768 ns_per_op template_release, micro_engine/ahashmap_sname_insert_4096 ns_per_op editor, micro_engine/dict_i64_hit_32768 ns_per_op template_release, micro_engine/dict_sname_hit_32768 ns_per_op editor, micro_engine/hashmap_variant_hit_32768 ns_per_op template_release, scene:churn:10000 peak_ws_mb editor, scene:churn:10000 peak_ws_mb template_release, scene:instance:10000 peak_ws_mb editor, scene:instance:10000 peak_ws_mb template_release, scene:reparent:10000 peak_ws_mb editor, scene:reparent:10000 peak_ws_mb template_release, scene:script:10000 peak_ws_mb editor, scene:script:10000 peak_ws_mb template_release, script:nodes peak_ws_mb editor, script:nodes peak_ws_mb template_release
+```
+
+No row is unjudged.
+
+| Row | Control to candidate | Wins | Effective floor | Token | Rule needs | Phase 3 (value 1) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `script:script` `frame_ms_p50` template_release (target) | 2.374 to 1.820 ms, -23.62% | 11/11 | 6.94% | ACCEPT | ACCEPT | -23.1% |
+| `scene:instance:10000` `frame_ms_p50` template_release | 7.918 to 7.053 ms, -10.92% | 11/11 | 12.07% | WITHIN-NOISE | ACCEPT: **not met** | -38.5% |
+| level `load_ms` template_release | 505.9 to 514.3 ms, +1.85% | 0/5 | 1.76% | REGRESSION | below -1.76%: **not met** | -12.8% |
+| gdbench `peak_ws_mb` editor | 339.0 to 337.0 MB, -0.58% | 5/5 | 1.25% | WITHIN-NOISE | no REGRESSION: met | +71.6% |
+| gdbench `peak_ws_mb` template_release | 319.8 to 317.1 MB, -0.80% | 5/5 | 0.29% | WITHIN-NOISE | no REGRESSION: met | +55.5% |
+
+For information: `script:script` editor -19.25% (ACCEPT),
+`scene:instance:10000` editor -0.92%, `editor_startup` `wall_ms` -12.11%
+(5/5, floor 6.59%, WITHIN-NOISE by the regression rule) and its peak
+-0.89%.
+
+REGRESSION rows (30: 18 time, 12 `peak_ws_mb`; every one 0 or 1 wins):
+
+- **Time (18):** six gdbench `array.*` rows on template_release
+  (`packed_float32_array` +14.94%, `typed_float_array` +12.88%,
+  `untyped_int_array` +9.21%, `untyped_float_array` +7.76%,
+  `typed_vector3_array` +7.47%, `untyped_vector2_array` +7.46%; floors 6.55
+  to 8.88%); `gdbench_dictionary.benchmark_insert_int_100k` editor +6.14%
+  (4.95%); level `load_ms` editor +1.52% (1.13%) and template_release
+  +1.85% (1.76%); micro_engine `ahashmap_sname_copy_4096` editor +49.71%,
+  `_copy_32768` +38.70% editor and +37.95% template_release,
+  `ahashmap_sname_insert_32768` +27.16% editor and +31.17%
+  template_release, `_insert_4096` editor +19.75%, and three 32768-element
+  hits (`dict_i64_hit` template_release +6.37%, `dict_sname_hit` editor
+  +7.64%, `hashmap_variant_hit` template_release +7.58%), floors 6.21 to
+  22.06%.
+- **`peak_ws_mb` (12):** `scene:churn`, `scene:instance`,
+  `scene:reparent`, `scene:script` (all `:10000`) +1.73 to +3.35% on both
+  builds, `script:nodes` +0.77% editor and +1.56% template_release, level
+  +0.93% editor and +0.76% template_release (floors 0.51 to 0.99%).
+
+The previous build reads within ±2.6% of the control on every one of these
+rows, far less than the candidate's differences on the time rows and within
+±0.3% on the peak rows, so they are not the layout move the previous build
+shows. Immediate purge brought the gdbench peak back to the control's and
+kept the `script:script` gain, as the sweep found; it lost most of the
+`scene:instance:10000` gain and all of the level load gain, and the rows
+that grow a heap in the timed region (AHashMap inserts and copies, gdbench
+array fills, level load) now pay for returning memory to the OS and
+committing it again.
+
+**Counts:** identical to the control: 1166 rows NO-INCREASE, no
+ALLOC-INCREASE; the four level rows are COUNT-NONDETERMINISTIC with ranges
+overlapping the control's (template_release `fly_allocs` 695,581-695,585
+against 695,581-695,584), as in the A/A run. The rule holds.
+
+**Micro, information only** (`devtools/out/bench/p31-micro-alloc2`, the
+frozen command): `LAYOUT-SENTINEL: 13 of 256 control rows moved`, so the
+Godot rows are not evidence on their own. 46 rows read REGRESSION (37
+Godot, 9 `ctl_*`), every Godot one with 0 wins of 11, and they are the rows
+that free and allocate blocks of tens to hundreds of KB in the timed loop:
+copies of AHashMap, HashSet, Vector and LocalVector at 4096 and 32768
+elements (+12% to +905%, `ahashmap_i64_copy_4096` +905%,
+`vector_i64_copy_32768` +847%), their inserts and pushes at 4096 to 1M
+(+13% to +385%) and the HashSet tiny-map builds (+45% to +116%).
+`live_bytes` and `allocs` read NO-INCREASE on every row. Phase 3's value 1
+had 11 micro REGRESSION rows and none of these. This is the mechanism the
+engine rows show at a smaller scale: with `purge_delay` 0 mimalloc returns
+a freed block's pages to the OS at once, so the next allocation of that
+size faults them in again.
+
+## Lookup rows of Phase 3 (layout or real)
+
+The 30 time rows of the Phase 3 `alloc` series (value 1,
+`devtools/out/bench/alloc02-alloc`) that read REGRESSION, each with its
+Phase 3 median difference against today's effective floor for that row
+(`floors.json`, max of the A/A and layout floors, the frozen reading rule),
+and the same row in the value-2 series `p31-alloc2`:
+
+| Row | Build | Phase 3 diff | Effective floor | Label | p31-alloc2 |
+| --- | --- | --- | --- | --- | --- |
+| `gdbench/gdbench_dictionary.benchmark_iterate_string_1k` | editor | +26.6% | 3.6% | real | +2.4% WITHIN-NOISE |
+| `gdbench/gdbench_dictionary.benchmark_lookup_hit_string_1k` | editor | +18.1% | 9.3% | real | +4.0% WITHIN-NOISE |
+| `gdbench/signal.benchmark_emission_params_10` | template_release | +16.0% | 6.0% | real | +2.2% WITHIN-NOISE |
+| `micro_engine/ahashmap_sname_miss_16` | editor | +20.1% | 19.1% | real | -12.1% WITHIN-NOISE |
+| `micro_engine/ahashmap_sname_miss_256` | editor | +13.7% | 17.1% | layout | -11.3% WITHIN-NOISE |
+| `micro_engine/ahashmap_sname_miss_4096` | template_release | +11.9% | 20.8% | layout | +6.6% WITHIN-NOISE |
+| `micro_engine/dict_i64_hit_16` | editor | +8.2% | 18.1% | layout | +6.3% WITHIN-NOISE |
+| `micro_engine/dict_i64_hit_256` | editor | +6.1% | 19.2% | layout | +4.7% WITHIN-NOISE |
+| `micro_engine/dict_i64_hit_32768` | editor | +6.4% | 9.3% | layout | +8.1% WITHIN-NOISE |
+| `micro_engine/dict_i64_miss_4096` | template_release | +8.3% | 19.4% | layout | -13.6% WITHIN-NOISE |
+| `micro_engine/dict_sname_hit_16` | editor | +7.8% | 11.9% | layout | +1.5% WITHIN-NOISE |
+| `micro_engine/dict_sname_hit_256` | editor | +5.3% | 11.3% | layout | +4.6% WITHIN-NOISE |
+| `micro_engine/dict_sname_hit_4096` | editor | +4.0% | 6.7% | layout | +2.3% WITHIN-NOISE |
+| `micro_engine/dict_sname_miss_256` | editor | +2.8% | 18.4% | layout | +7.0% WITHIN-NOISE |
+| `micro_engine/dict_sname_miss_4096` | template_release | +10.9% | 19.5% | layout | -10.7% WITHIN-NOISE |
+| `micro_engine/dict_str_hit_16` | editor | +7.9% | 9.3% | layout | +1.1% WITHIN-NOISE |
+| `micro_engine/dict_str_miss_4096` | template_release | +5.1% | 10.4% | layout | -5.8% WITHIN-NOISE |
+| `micro_engine/dict_variant_hit_256` | editor | +4.6% | 7.5% | layout | -0.9% WITHIN-NOISE |
+| `micro_engine/dict_variant_miss_4096` | template_release | +7.0% | 16.1% | layout | -10.9% WITHIN-NOISE |
+| `micro_engine/hashmap_sname_hit_4096` | editor | +28.8% | 25.7% | real | -21.0% WITHIN-NOISE |
+| `micro_engine/hashmap_sname_miss_1` | editor | +7.7% | 23.7% | layout | -7.0% WITHIN-NOISE |
+| `micro_engine/hashmap_sname_miss_1048576` | editor | +8.8% | 14.8% | layout | -11.5% WITHIN-NOISE |
+| `micro_engine/hashmap_sname_miss_16` | editor | +23.9% | 29.8% | layout | -12.6% WITHIN-NOISE |
+| `micro_engine/hashmap_sname_miss_256` | editor | +21.7% | 27.9% | layout | -14.3% WITHIN-NOISE |
+| `micro_engine/hashmap_sname_miss_32768` | editor | +8.3% | 8.6% | layout | -5.4% WITHIN-NOISE |
+| `micro_engine/hashmap_sname_miss_4096` | template_release | +22.0% | 18.7% | real | -19.0% WITHIN-NOISE |
+| `micro_engine/hashmap_variant_miss_4096` | editor | +12.8% | 15.0% | layout | -8.0% WITHIN-NOISE |
+| `micro_engine/hashmap_variant_miss_4096` | template_release | +11.5% | 25.9% | layout | +12.7% WITHIN-NOISE |
+| `micro_engine/sname_from_string_1` | template_release | +20.3% | 58.7% | layout | -0.5% WITHIN-NOISE |
+| `micro_engine/sname_from_string_16` | template_release | +9.7% | 16.0% | layout | +1.5% WITHIN-NOISE |
+
+24 rows are **layout** (within today's effective floor). 6 are **real**
+(beyond it): the three gdbench rows (`gdbench_dictionary.benchmark_iterate_string_1k`
++26.6% against 3.6%, `benchmark_lookup_hit_string_1k` +18.1% against 9.3%,
+`signal.benchmark_emission_params_10` +16.0% against 6.0%) and three
+micro_engine rows just beyond their floors (`ahashmap_sname_miss_16`
++20.1% against 19.1%, `hashmap_sname_hit_4096` editor +28.8% against
+25.7%, `hashmap_sname_miss_4096` template_release +22.0% against 18.7%).
+With value 2 none of the 30 rows reads REGRESSION, the six real ones
+included (gdbench +2.2% to +4.0%, the micro_engine three -12% to -21%),
+so the Phase 3 lookup slowdowns did not come back with immediate purge;
+the series cannot tell whether value 1 would still show them today.
+
+## Third-party `ctl_*` insert rows (controls-first diagnostic)
+
+A local edit of `devtools/bench/micro/containers_bench.cpp` moved the
+eight `bench_control` calls before the first Godot case (right after the
+key arrays are built), then
+`python devtools/bench/bench.py micro --name alloc2 --defines "FORK_BACKEND_ALLOCATOR=2" --prev 02ed552e67 --out devtools/out/bench/p31-micro-ctlfirst`
+ran on every side (`LAYOUT-SENTINEL: 12 of 256`), and
+`git checkout -- devtools/bench/micro/containers_bench.cpp` reverted the
+edit. Every `ctl_*_insert` row that slowed with mimalloc linked (beyond its
+effective floor in normal order today or REGRESSION in Phase 3), candidate
+against control, effective floor in brackets:
+
+| Row | Normal order, value 2 (`p31-micro-alloc2`) | Controls first, value 2 (`p31-micro-ctlfirst`) | Phase 3, value 1 (`alloc02-micro-alloc`) | Label |
+| --- | --- | --- | --- | --- |
+| `ctl_unordered_dense_i64_insert_4096` | +151.0% (7.5%) | +151.4% | +161.1% | unexplained |
+| `ctl_unordered_dense_i64_insert_32768` | +77.6% (10.1%) | +75.5% | +77.4% | unexplained |
+| `ctl_unordered_dense_str_insert_4096` | +10.1% (6.8%) | +23.5% | +19.0% | unexplained |
+| `ctl_unordered_dense_str_insert_32768` | +16.1% (6.9%) | +15.1% | +19.9% | unexplained |
+| `ctl_boost_flat_i64_insert_4096` | +12.8% (7.4%) | +29.3% | +17.6% | unexplained |
+| `ctl_boost_flat_i64_insert_32768` | +0.9% (12.6%) | +11.5% | +10.3% | layout |
+| `ctl_boost_node_i64_insert_4096` | +9.0% (7.1%) | +16.2% | +8.9% | unexplained |
+| `ctl_boost_node_i64_insert_32768` | +22.0% (9.8%) | +21.6% | +16.8% | unexplained |
+| `ctl_boost_node_str_insert_32768` | +9.8% (7.8%) | +9.0% | +7.9% | unexplained |
+| `ctl_std_umap_i64_insert_32768` | +8.0% (7.7%) | +19.1% | +2.7% | unexplained |
+
+Two rows slowed only with the controls first: `ctl_unordered_dense_i64_insert_256`
++29.6% (15.8%; normal order +3.7%) and `ctl_boost_node_str_insert_4096`
++5.8% (5.4%; +2.0%).
+
+**Reading:** one row is layout, nine are **unexplained**, and none is
+"real" in the sense the frozen rule tests. The C runtime heap hypothesis
+is refuted: the slowdowns are as large, or larger, when the controls run
+before any Godot case, so they are not the C runtime heap's state after
+the Godot cases. The controls allocate through the C runtime, which
+neither value hands to mimalloc. What is left, untested: a code-layout move
+of the control code larger than the 16-48 byte twins measure (mimalloc
+adds a whole library to the link), or something mimalloc's process
+initialization changes for the C runtime's allocations. The rows the
+`unordered_dense` and Boost tables slow are the 4096 and 32768 sizes,
+where their tables reallocate tens to hundreds of KB.
+
+## Conditions and outcome
+
+**Conditions.** Source `b4467f5bff` (binaries from 03.1-03, measured with
+`--skip-build`), previous `02ed552e67` (worktree build), control the plain
+`bench` variant of the same source. MSVC toolset 14.51.36231, Visual
+Studio 18.11.0, i9-14900K, BIOS 1.K0, microcode 0x12b, Windows build
+26100.9711, power plan `fe1217fb-3f66-46bf-adc6-e48c27825f80` (core
+parking off), Game Mode on, bench CPUs 0xfffc, default `--max-load`, no
+`MIMALLOC_*` variable set (`env | grep -c "^MIMALLOC_"` read 0). 2026-11-26
+04:38-04:58 UTC, PC idle, bench CPUs 2.9% busy at the start. Effective
+clocks 4329-4627 MHz, no round clock-flagged, no failed process, no
+refusal; planned 19.1 minutes. No repeat (the rule did not call for one).
+Micro 04:58-05:05 UTC (7.7% busy at the start), controls-first diagnostic
+05:05-05:12 UTC (3.8%); micro `cl` 19.51.36260; the micro runner records no
+clocks. Both micro `meta.json` files read `dirty: true`: the uncommitted
+kb drafts of this plan and, for the diagnostic only, its harness edit.
+
+**Outcome: FAIL (engine).** Two of the frozen extra reads fail
+(`scene:instance:10000` template_release is WITHIN-NOISE, level `load_ms`
+template_release regresses) and 30 rows regress. Rejected on MSVC (final:
+acceptance needs every compiler). Value 2 fixes the peak value 1 had but
+costs the wins that made value 1 worth keeping.

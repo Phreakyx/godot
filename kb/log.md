@@ -1,5 +1,45 @@
 # Update log
 
+## 2026-12-02 (Phase 3.1 candidates on MSVC: smallr)
+
+* **Updated**: [small-map HashMap](/project/hashmap-small-map.md): new
+  section "Results (Phase 3.1, MSVC)". Micro gate PASS (layout sentinel 0
+  of 256, the four tiny pointer hit rows -57% to -80%, ACCEPT; one
+  `ahashmap_i64_copy_256` REGRESSION outside the gate, whose control and
+  previous build moved). Engine FAIL: `scene:script:10000@template_release`
+  -10.9% (ACCEPT), but 11 template_release rows regress, among them
+  `dict_i64_insert_16` +82% and `dict_variant_insert_16` +85% although
+  Variant keys no longer take the small path. Rejected on MSVC; HASH-09
+  not met. No Phase 3.1 candidate passes on MSVC.
+* **Updated**: [first start of new exes](/mistakes/first-start-of-new-exes-planned-n5.md):
+  a `--version` start does not warm the project's files (the first level
+  run after a power-off took 17 s).
+* **Updated**: [project index](/project/index.md): the Phase 3.1 MSVC
+  outcome of the three candidates.
+
+## 2026-11-26 (Phase 3.1 candidates on MSVC: tkh2 and alloc2)
+
+* **Updated**: [table-key hash](/project/table-key-hash.md): new section
+  "Results (Phase 3.1, MSVC)". Micro gate PASS (layout sentinel 0 of 256,
+  no `*_ptr_*` REGRESSION, `live_bytes` unchanged; the 1M AHashMap pointer
+  insert, hit, miss, churn and erase rows are now 5-23% faster than the
+  control). Engine FAIL in the series
+  and its repeat: both targets within their effective floors, six editor
+  rows regress (`scene:script:10000` +7.1-7.4%, gdbench Dictionary
+  inserts). Rejected on MSVC.
+* **Updated**: [mimalloc](/project/mimalloc-allocator.md): new section
+  "Results (Phase 3.1, MSVC)". Value 2 keeps the `script:script` gain
+  (-23.6%, ACCEPT) and the gdbench peak of the control, but
+  `scene:instance:10000` falls to -10.9% (within noise), level `load_ms`
+  regresses (+1.85%), and 30 rows regress. Rejected on MSVC. The Phase 3
+  lookup rows: 24 of 30 within today's effective floor (layout), 6 beyond
+  (real), none regresses with value 2. The `ctl_*` insert slowdowns stay
+  when the controls run first: the C runtime heap hypothesis is refuted,
+  nine rows unexplained, one layout.
+* **Added**: [first start of new exes](/mistakes/first-start-of-new-exes-planned-n5.md):
+  never-run bench exes made the cold round slow, so `scene:instance:10000`
+  ran n = 5 and read RE-MEASURE-AA.
+
 ## 2026-11-26 (small map without Variant keys, Phase 3.1)
 
 * **Updated**: [small-map HashMap](/project/hashmap-small-map.md): new

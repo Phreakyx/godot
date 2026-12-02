@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: StringName and pointer table hashes (HASH-05 candidate)
-description: hash_table_key() behind FORK_BACKEND_TABLE_KEY_HASH (default 0, HashMapHasherDefault's output) - with 1 and the default hasher a StringName key is hashed by its data pointer and a pointer key by one 64-bit multiply (Phase 3: high half; Phase 3.1: 128-bit product folded by xor, HASH-08). Table-internal only; HashMapHasherDefault and every public hash keep their outputs. MSVC (provisional): FAIL (engine), both targets faster but 38 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1.
+description: hash_table_key() behind FORK_BACKEND_TABLE_KEY_HASH (default 0, HashMapHasherDefault's output) - with 1 and the default hasher a StringName key is hashed by its data pointer and a pointer key by one 64-bit multiply (Phase 3: high half; Phase 3.1: 128-bit product folded by xor, HASH-08). Table-internal only; HashMapHasherDefault and every public hash keep their outputs. MSVC (provisional): FAIL (engine), both targets faster but 38 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 MSVC (tkh2): micro gate PASS, engine FAIL in the series and its repeat, rejected on MSVC.
 tags: [core, containers, hashmap, hashset, hashing, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-22T00:00:00Z }
@@ -272,3 +272,119 @@ python devtools/bench/bench.py verdict --series devtools/out/bench/p31-tkh2     
   floor and "real" otherwise. The `ctl_*` controls-first diagnostic decides
   the C runtime heap hypothesis (third-party rows moving with heap state,
   not with the hash).
+
+# Results (Phase 3.1, MSVC)
+
+**Micro gate** (`devtools/out/bench/p31-micro-tkh2`, the frozen command):
+`LAYOUT-SENTINEL: 0 of 256 control rows moved`, so no repeat was needed and
+the micro rows are evidence. All 1065 rows read WITHIN-NOISE, the 246
+`*_ptr_*` rows included; `live_bytes` and `allocs` read NO-INCREASE on every
+row (unchanged). **Gate: PASS.** The 1M AHashMap pointer rows that read
++125% to +250% in Phase 3 are now faster than the control:
+`ahashmap_ptr_hit_1048576` 26.9 to 21.0 ns (-22.7%, 11 wins of 11, floor
+14.8%), `_miss_` -13.3%, `_erase_` -14.8%, `_insert_` -5.1%, `_churn_`
+-7.6% (they get the regression rule only, so they read WITHIN-NOISE).
+
+**Engine** (`devtools/out/bench/p31-tkh2`, the frozen command): `verdict`
+prints
+
+```
+FAIL devtools\out\bench\p31-tkh2: REGRESSION in gdbench/gdbench_dictionary.benchmark_insert_int_100k time_ms editor, gdbench/gdbench_dictionary.benchmark_insert_int_1k time_ms editor, gdbench/gdbench_dictionary.benchmark_insert_string_1k time_ms editor, gdbench/gdbench_dictionary.benchmark_insert_vector2_1k time_ms editor, gdbench/gdbench_dictionary.benchmark_iterate_vector2_1k time_ms editor, scene:script:10000 frame_ms_p50 editor
+UNJUDGED scene:instance:10000 frame_ms_p50 editor: RE-MEASURE-AA
+UNJUDGED scene:instance:10000 peak_ws_mb editor: RE-MEASURE-AA
+UNJUDGED scene:instance:10000 frame_ms_p50 template_release: RE-MEASURE-AA
+UNJUDGED scene:instance:10000 peak_ws_mb template_release: RE-MEASURE-AA
+```
+
+| Target row (`frame_ms_p50`) | Control to candidate | Wins | Effective floor | Token |
+| --- | --- | --- | --- | --- |
+| `scene:reparent:10000@editor` | 0.066 to 0.063 ms, -4.55% | 10/11 | 6.06% | WITHIN-NOISE |
+| `scene:script:10000@template_release` | 1.231 to 1.121 ms, -8.85% | 11/11 | 10.53% | WITHIN-NOISE |
+
+For information: `scene:reparent:10000@template_release` -7.69% (11/11,
+floor 11.11%), `scene:instance:10000@template_release` -4.49% (5/5,
+unjudged, see below).
+
+REGRESSION rows (6, all time, all editor; 0 wins each):
+
+| Row | Control to candidate | Effective floor (A/A, layout) |
+| --- | --- | --- |
+| `scene:script:10000` `frame_ms_p50` editor | 1.440 to 1.542 ms, +7.14% (0/11) | 6.96% (1.16%, 6.96%) |
+| gdbench `gdbench_dictionary.benchmark_insert_int_100k` | 8.496 to 8.948 ms, +6.84% (0/5) | 4.95% (4.95%, 4.84%) |
+| gdbench `gdbench_dictionary.benchmark_insert_int_1k` | 6.680 to 7.149 ms, +7.41% (0/5) | 5.24% (2.60%, 5.24%) |
+| gdbench `gdbench_dictionary.benchmark_insert_string_1k` | 8.937 to 9.377 ms, +5.19% (0/5) | 4.42% (0.97%, 4.42%) |
+| gdbench `gdbench_dictionary.benchmark_insert_vector2_1k` | 7.196 to 7.617 ms, +5.79% (0/5) | 5.17% (0.87%, 5.17%) |
+| gdbench `gdbench_dictionary.benchmark_iterate_vector2_1k` | 3.157 to 3.427 ms, +8.24% (0/5) | 8.10% (2.34%, 8.10%) |
+
+The previous build reads within +1.01% of the control on each of these
+rows, so they are not the layout move the previous build shows. The
+Dictionary rows are Variant-keyed HashMaps whose keys are not pointers, so
+the pointer hash cannot reach them directly; the series cannot tell why
+they slowed. `scene:script:10000` editor is the same workload whose
+template_release row is 8.85% faster.
+
+- **Unjudged:** the four `scene:instance:10000` rows ran n = 5, not 11.
+  The cold round's first editor processes of the previous build (5.75 s)
+  and the candidate (6.67 s) took longer than the 3 s cheap limit
+  (`CHEAP_S`), so the planner made the workload costly; the stored floors
+  are n = 11, hence RE-MEASURE-AA. Both binaries had not run since they
+  were built in 03.1-03 (the control, run before, took 1.54 s; Phase 3
+  series took 1.2-1.8 s). The FAIL comes first in `verdict`'s order, so
+  the outcome does not depend on these rows.
+- **Peak memory:** no `peak_ws_mb` row reads REGRESSION; gdbench peaks
+  +0.12% editor, -0.01% template_release (floors 1.25%, 0.29%).
+- **Counts:** 1166 rows NO-INCREASE, no ALLOC-INCREASE; the four level
+  rows are COUNT-NONDETERMINISTIC with ranges overlapping the control's
+  (editor `fly_allocs` 693,194-693,200 against 693,185-693,198), as in
+  every series. The hash changes no allocation, as the rule expects.
+
+**Conditions.** Source `b4467f5bff` (binaries from 03.1-03, measured with
+`--skip-build`), previous `02ed552e67` (worktree build), control the plain
+`bench` variant of the same source. MSVC toolset 14.51.36231 (micro `cl`
+19.51.36260), Visual Studio 18.11.0, i9-14900K, BIOS 1.K0, microcode
+0x12b, Windows build 26100.9711, power plan
+`fe1217fb-3f66-46bf-adc6-e48c27825f80` (core parking off), Game Mode on,
+bench CPUs 0xfffc, default `--max-load`, no `MIMALLOC_*` variable set.
+2026-11-26 UTC, PC idle: micro 04:08-04:15 (bench CPUs 6.4% busy at the
+start; the first two start attempts refused at 11.7-15.2% while the disk
+optimizer service `defragsvc` ran), engine 04:16-04:37 (3.2%). Engine
+effective clocks 3968-4507 MHz; `CLOCK rounds [0, 1, 8]` flagged: the
+discarded cold round and 2 of the 11 measured rounds (18%, not more than a
+fifth). Counted over all 12 rounds, the cold round included, it is 3 of 12
+(25%), the count 03.1-02 used, so the series was repeated once (below). The
+micro runner records no clocks. Planned 26.9 minutes.
+
+**Repeat** (`devtools/out/bench/p31-tkh2-2`, the same command, 05:17-05:38
+UTC; its first start at 05:13 refused at 10.4% bench-CPU load, log
+`p31-tkh2-2-refused.log`, nothing measured; 7.5% busy at the real start).
+`verdict` prints
+
+```
+FAIL devtools\out\bench\p31-tkh2-2: REGRESSION in gdbench/array.benchmark_packed_float64_array time_ms editor, gdbench/gdbench_dictionary.benchmark_insert_int_1k time_ms editor, gdbench/gdbench_dictionary.benchmark_insert_string_1k time_ms editor, gdbench/gdbench_dictionary.benchmark_insert_vector2_1k time_ms editor, micro_engine/dict_sname_hit_4096 ns_per_op editor, scene:script:10000 frame_ms_p50 editor
+```
+
+No row is unjudged: `scene:instance:10000` planned 1.45 s and n = 11 (see
+[the first-start mistake](/mistakes/first-start-of-new-exes-planned-n5.md)).
+Targets: `scene:reparent:10000@editor` 0.066 to 0.064 ms (-3.03%, 11/11,
+floor 6.06%, WITHIN-NOISE), `scene:script:10000@template_release` 1.233 to
+1.127 ms (-8.64%, 11/11, floor 10.53%, WITHIN-NOISE). REGRESSION rows (6,
+all editor time, 0 wins each): `scene:script:10000` +7.38% (6.96%),
+`gdbench_dictionary.benchmark_insert_int_1k` +6.58% (5.24%),
+`_insert_string_1k` +5.57% (4.42%), `_insert_vector2_1k` +6.60% (5.17%),
+`array.benchmark_packed_float64_array` +9.43% (8.49%) and micro_engine
+`dict_sname_hit_4096` +6.75% (6.65%). Four of the six are the first
+series' rows again; its `insert_int_100k` (+1.05%) and
+`iterate_vector2_1k` (+6.84%, floor 8.10%) read WITHIN-NOISE here. The
+previous build reads within +0.9% of the control on every one. Peaks:
+gdbench +0.04% and +0.02%, no `peak_ws_mb` REGRESSION. Counts: 1166
+NO-INCREASE, the four level rows COUNT-NONDETERMINISTIC as before.
+Effective clocks 4245-4584 MHz; `CLOCK rounds [9]`: 1 of 11 measured
+rounds. Either count reads the same outcome.
+
+**Outcome: FAIL (engine)**, in the first series and in the repeat.
+Rejected on MSVC (final: acceptance needs every compiler). The micro gate
+passed and the 1M AHashMap pointer rows are fixed; in the engine both
+targets are within their effective floors (the template_release
+`scene:script:10000` gain of 8.6-8.9% repeats in both series but is inside its
+10.53% layout floor) and six editor rows regress, `scene:script:10000`
+editor and the gdbench Dictionary inserts in both series.
