@@ -1,14 +1,14 @@
 ---
 type: Finding
 title: StringName and pointer table hashes (HASH-05 candidate)
-description: hash_table_key() behind FORK_BACKEND_TABLE_KEY_HASH (default 0, HashMapHasherDefault's output) - with 1 and the default hasher a StringName key is hashed by its data pointer and a pointer key by one 64-bit multiply (Phase 3: high half; Phase 3.1: 128-bit product folded by xor, HASH-08). Table-internal only; HashMapHasherDefault and every public hash keep their outputs. MSVC (provisional): FAIL (engine), both targets faster but 38 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 MSVC (tkh2): micro gate PASS, engine FAIL in the series and its repeat, rejected on MSVC.
+description: hash_table_key() behind FORK_BACKEND_TABLE_KEY_HASH (default 0, HashMapHasherDefault's output) - with 1 and the default hasher a StringName key is hashed by its data pointer and a pointer key by one 64-bit multiply (Phase 3: high half; Phase 3.1: 128-bit product folded by xor, HASH-08). Table-internal only; HashMapHasherDefault and every public hash keep their outputs. MSVC (provisional): FAIL (engine), both targets faster but 38 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 MSVC (tkh2): micro gate PASS, engine FAIL in the series and its repeat, rejected on MSVC. Phase 3.1 final: rejected, code deleted (last at 8129fdd89f).
 tags: [core, containers, hashmap, hashset, hashing, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-22T00:00:00Z }
 sources:
   - id: hashfuncs
     resource: ../../core/templates/hashfuncs.h
-    title: hash_table_key(), the table-internal key hash of HashMap, AHashMap and HashSet
+    title: hash_table_key(), the table-internal key hash of HashMap, AHashMap and HashSet (the candidate part removed in Phase 3.1, last at 8129fdd89f)
   - id: stringname
     resource: ../../core/string/string_name.h
     title: StringName::hash(), operator== and data_unique_pointer()
@@ -17,7 +17,7 @@ sources:
     title: Dictionary keys are Variant with StringLikeVariantComparator
   - id: switch
     resource: ../../core/templates/fork_backends.h
-    title: FORK_BACKEND_TABLE_KEY_HASH (default 0)
+    title: FORK_BACKEND_TABLE_KEY_HASH (default 0) (the candidate part removed in Phase 3.1, last at 8129fdd89f)
   - id: pins
     resource: ../../tests/fork/test_fork_hash_outputs.cpp
     title: Golden public hash outputs
@@ -388,3 +388,15 @@ targets are within their effective floors (the template_release
 `scene:script:10000` gain of 8.6-8.9% repeats in both series but is inside its
 10.53% layout floor) and six editor rows regress, `scene:script:10000`
 editor and the gdbench Dictionary inserts in both series.
+
+# Decision (Phase 3.1)
+
+**Rejected** on MSVC, tier: FAIL (engine) in the tkh2 series and its
+repeat. An MSVC rejection is final, so GCC and Clang are not measured.
+`hash_table_key()` keeps the byte hash of String and CharString keys;
+StringName and pointer keys use `HashMapHasherDefault`'s output again, as
+upstream does. The `[Hashing] Table keys` test keeps the former 0-branch
+expectations, unconditional; the spread test pinned only the deleted mix
+and went with it.
+
+Code: last at `8129fdd89f`, deleted in Phase 3.1.

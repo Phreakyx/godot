@@ -47,6 +47,7 @@ off as old. No full `--test` run of this fork had been recorded before.
 | Phase 3 final (MSVC) | `dev` after `e2c08be5d2` | 1595 | 1595 | 0 | 9 | 601969 passed, 0 failed | `SUCCESS!` |
 | Phase 3 final (GCC) | `19e5e4ad26` | 1601 | 1601 | 0 | 9 | 602053 passed, 0 failed | `SUCCESS!` |
 | Phase 3 final (Clang) | `19e5e4ad26` | 1601 | 1601 | 0 | 9 | 602044 passed, 0 failed | `SUCCESS!` |
+| Phase 3.1 hash deletion (MSVC) | `dev` after `8129fdd89f` | 1597 | 1597 | 0 | 9 | 602193 passed, 0 failed | `SUCCESS!` |
 
 Doctest summary of the pre-sync run, verbatim:
 
@@ -72,6 +73,7 @@ Doctest summary of the pre-sync run, verbatim:
 | Phase 3 final (MSVC) | none | | | |
 | Phase 3 final (GCC) | none | | | |
 | Phase 3 final (Clang) | none | | | |
+| Phase 3.1 hash deletion (MSVC) | none | | | |
 
 The three skipped cases are skipped on purpose in the source, not by this
 build: `Validate tests / Pending tests are skipped`
@@ -236,6 +238,16 @@ failed, 9 skipped (602195 assertions) and 100 `*Fork*` cases (7532).
 on the editor bench tests build 1597, 1597 passed, 9 skipped (602195);
 `*Fork*` 100 (7532, editor bench), 94 (7443, template_release bench) and
 100 (7532, dev).
+
+**Phase 3.1 hash deletion** (plan 03.1-06, 2026-12-02, MSVC, the tree
+after `8129fdd89f` with `FORK_BACKEND_TABLE_KEY_HASH` and
+`FORK_BACKEND_HASHMAP_SMALL` deleted): full `--test` 1597 cases, 1597
+passed, 0 failed, 9 skipped (602193 assertions; two fewer than the
+default build of 03.1-04, the two deleted `[Fork][Backends]` CHECKs);
+`*Fork*` 100 cases (7530) in the tests build, 100 (7530) in the dev tests
+build and 94 (7441) in the template_release tests build, the public hash
+output pins included. `devtools/test/smoke.ps1` passed on the editor
+build of the same tree.
 
 # Smoke on the same tree
 

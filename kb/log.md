@@ -1,5 +1,29 @@
 # Update log
 
+## 2026-12-02 (Phase 3.1: the hash candidates rejected on MSVC deleted)
+
+* **Updated**: [table-key hash](/project/table-key-hash.md): new section
+  "Decision (Phase 3.1)". `FORK_BACKEND_TABLE_KEY_HASH` and
+  `hash_table_pointer()` deleted; `hash_table_key()` keeps only the byte
+  hash of String and CharString keys. Code last at `8129fdd89f`.
+* **Updated**: [small-map HashMap](/project/hashmap-small-map.md): new
+  section "Decision (Phase 3.1)". `FORK_BACKEND_HASHMAP_SMALL` and every
+  small-map block deleted; `hash_map.h` is upstream's text apart from the
+  String-key byte hash. The threshold pins stay, fixed at 8 elements of
+  upstream growth. Kept finding: with Variant keys out, Dictionary
+  compiled to upstream's code and its 16-element inserts still read +82%
+  and +85% in template_release, which fits the heap-state reading of the
+  03.1-02 profile. Code last at `8129fdd89f`.
+* **Updated**: [container contracts](/project/container-contracts.md):
+  "Phase 3.1 candidates" table (tkh2 and smallr deleted, alloc2 rejected
+  on MSVC with the allocator kept, off by default, until the Linux
+  override is measured); remaining macros `FORK_BACKEND_SELFTEST` and
+  `FORK_BACKEND_ALLOCATOR`.
+* **Updated**: [unit-test baseline](/project/unit-test-baseline.md): the
+  MSVC counts of the tree after the deletion.
+* **Updated**: [project index](/project/index.md): both entries name the
+  deletion.
+
 ## 2026-12-02 (Phase 3.1 candidates on MSVC: smallr)
 
 * **Updated**: [small-map HashMap](/project/hashmap-small-map.md): new

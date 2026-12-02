@@ -365,11 +365,10 @@ TEST_CASE("[Fork][HashMap] Re-inserting an existing key at each page size keeps 
 	}
 }
 
-// The pins below cross the small-map threshold (FORK_BACKEND_HASHMAP_SMALL): below it a map
-// has no index and walks its list; past it the index is built from the list. They follow the
-// threshold the binary was built with, and cross 8 in a build without small maps, where they pin
-// upstream's growth.
-static constexpr int FORK_SMALL_THRESHOLD_FOR_TESTS = FORK_BACKEND_HASHMAP_SMALL ? FORK_BACKEND_HASHMAP_SMALL : 8;
+// The pins below cross 8 elements of upstream's growth (the threshold of the small-map candidate,
+// deleted in Phase 3.1; kb/project/hashmap-small-map.md): element pointers, order, erase, copy,
+// reserve() and clear() on both sides of it.
+static constexpr int FORK_SMALL_THRESHOLD_FOR_TESTS = 8;
 
 template <typename K>
 static K small_key(int p_i) {
@@ -454,9 +453,6 @@ static void check_small_boundary(int p_count) {
 
 TEST_CASE("[Fork][HashMap] Maps of threshold - 1, threshold, threshold + 1 and threshold + 3 elements") {
 	for (int count : { FORK_SMALL_THRESHOLD_FOR_TESTS - 1, FORK_SMALL_THRESHOLD_FOR_TESTS, FORK_SMALL_THRESHOLD_FOR_TESTS + 1, FORK_SMALL_THRESHOLD_FOR_TESTS + 3 }) {
-		if (count < 3) {
-			continue; // The re-insert checks need three distinct keys (thresholds 1 to 3).
-		}
 		check_small_boundary<int>(count);
 		check_small_boundary<String>(count);
 		check_small_boundary<Variant>(count);
@@ -637,25 +633,19 @@ TEST_CASE("[Fork][HashMap] Node memory of empty, single-element and cleared maps
 	map->clear();
 	const uint64_t cleared = Memory::get_mem_usage();
 	CHECK(one - cleared == sizeof(E)); // one element owns one node's bytes
-#if FORK_BACKEND_HASHMAP_SMALL
-	CHECK(cleared == empty); // a one-element map has no index
-#else
 	CHECK(cleared > empty); // the index stays allocated, as upstream keeps it
-#endif
 
 	for (int i = 0; i < 3; i++) {
 		map->insert(i, i);
 	}
-#if FORK_BACKEND_HASHMAP_SMALL == 0 || FORK_BACKEND_HASHMAP_SMALL >= 3
-	CHECK(Memory::get_mem_usage() - cleared == 3 * sizeof(E)); // nodes only: the index is kept, or a small map has none
-#endif
+	CHECK(Memory::get_mem_usage() - cleared == 3 * sizeof(E)); // nodes only: the index is kept
 	map->clear();
 	CHECK(Memory::get_mem_usage() == cleared); // clear() returns every node byte
 
 	memdelete(map);
 	CHECK(Memory::get_mem_usage() == before);
 
-	// Variant keys never take the small path: a one-element map has upstream's index, which
+	// The same with Variant keys (Dictionary's map): a one-element map has an index, which
 	// clear() keeps.
 	using VariantMap = HashMap<Variant, int>;
 	VariantMap *variant_map = memnew(VariantMap);

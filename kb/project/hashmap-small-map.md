@@ -1,20 +1,20 @@
 ---
 type: Finding
 title: Small-map HashMap without an index (HASH-07 candidate)
-description: HashMap behind FORK_BACKEND_HASHMAP_SMALL (default 0, every map with elements has its index; the value is the threshold, 1 to 16, first 8, alternative 4) - a map of at most threshold elements allocates no hash and element arrays and finds keys by walking its element list with the Comparator; the index is built from the list when an insert passes the threshold or reserve() asks for more, kept when erases take the map back below it, dropped by clear(). Nodes never move, so pointers and insertion order hold; sizeof(HashMap) unchanged. Built and pinned, alone and with every other Phase 3 candidate. MSVC (provisional): threshold 8, FAIL (engine), 68 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 profile: reading OTHER, the insert_16 cost (+97% after the whole micro suite, +13% with the dict_i64 cases alone) follows the heap state, not the list scan or the index rebuild. Phase 3.1 design (user decision 2026-11-26): variant-out, Variant keys (Dictionary) never take the small path, the other key types keep it at threshold 8; pins follow the built threshold; candidate smallr built and contract-tested, rules frozen before its series. Phase 3.1 MSVC (smallr): micro gate PASS, engine FAIL (11 REGRESSION rows; dict_i64_insert_16 and dict_variant_insert_16 still +82% and +85% in template_release), rejected on MSVC; HASH-09 not met.
+description: HashMap behind FORK_BACKEND_HASHMAP_SMALL (default 0, every map with elements has its index; the value is the threshold, 1 to 16, first 8, alternative 4) - a map of at most threshold elements allocates no hash and element arrays and finds keys by walking its element list with the Comparator; the index is built from the list when an insert passes the threshold or reserve() asks for more, kept when erases take the map back below it, dropped by clear(). Nodes never move, so pointers and insertion order hold; sizeof(HashMap) unchanged. Built and pinned, alone and with every other Phase 3 candidate. MSVC (provisional): threshold 8, FAIL (engine), 68 REGRESSION rows; micro no evidence. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 profile: reading OTHER, the insert_16 cost (+97% after the whole micro suite, +13% with the dict_i64 cases alone) follows the heap state, not the list scan or the index rebuild. Phase 3.1 design (user decision 2026-11-26): variant-out, Variant keys (Dictionary) never take the small path, the other key types keep it at threshold 8; pins follow the built threshold; candidate smallr built and contract-tested, rules frozen before its series. Phase 3.1 MSVC (smallr): micro gate PASS, engine FAIL (11 REGRESSION rows; dict_i64_insert_16 and dict_variant_insert_16 still +82% and +85% in template_release), rejected on MSVC; HASH-09 not met. Phase 3.1 final: rejected, code deleted (last at 8129fdd89f); the threshold pins stay, fixed at 8 elements of upstream growth.
 tags: [core, containers, hashmap, small-map, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-22T00:00:00Z }
 sources:
   - id: hashmap
     resource: ../../core/templates/hash_map.h
-    title: _small_find, _small_append, _small_build_index and the small branches of the lookups, insert, erase, replace_key, reserve, clear and copy
+    title: _small_find, _small_append, _small_build_index and the small branches of the lookups, insert, erase, replace_key, reserve, clear and copy (the candidate part removed in Phase 3.1, last at 8129fdd89f)
   - id: switch
     resource: ../../core/templates/fork_backends.h
-    title: FORK_BACKEND_HASHMAP_SMALL (default 0)
+    title: FORK_BACKEND_HASHMAP_SMALL (default 0) (the candidate part removed in Phase 3.1, last at 8129fdd89f)
   - id: pins
     resource: ../../tests/fork/test_fork_hash_contracts.cpp
-    title: The threshold pins (FORK_SMALL_THRESHOLD_FOR_TESTS is FORK_BACKEND_HASHMAP_SMALL, 8 when it is 0)
+    title: The threshold pins (FORK_SMALL_THRESHOLD_FOR_TESTS, fixed at 8 since Phase 3.1; it followed FORK_BACKEND_HASHMAP_SMALL before)
 ---
 
 # Design
@@ -695,3 +695,27 @@ among them the threshold-crossing rows the pass rule names
 **HASH-09 on MSVC: not met.** Variant-out took the Dictionary maps off
 the small path, and the `dict_*_insert_16` rows still regress by +82% and
 +85% in template_release.
+
+# Decision (Phase 3.1)
+
+**Rejected** on MSVC, tier: FAIL (engine) in the smallr series; HASH-09
+is not met. An MSVC rejection is final, so GCC and Clang are not measured.
+
+Kept as a finding: with variant-out every Dictionary and
+`HashMap<Variant, ...>` compiles to upstream's code, yet
+`dict_i64_insert_16` and `dict_variant_insert_16` still read +82% and
++85% in template_release. This fits the heap-state reading of the 03.1-02
+profile: the small path in the other maps changes the Windows heap state
+that Dictionary then allocates in. A future small-map design has to be
+judged on the allocation pattern it leaves behind, not only on its own
+lookups.
+
+`hash_map.h` is upstream's text again apart from the byte hash of String
+keys (`hash_table_key()` in `_hash()`). The threshold pins in
+`tests/fork/test_fork_hash_contracts.cpp` stay with
+`FORK_SMALL_THRESHOLD_FOR_TESTS` fixed at 8: they pin element pointers,
+order, erase, copy, `reserve()` and `clear()` across 8 elements of
+upstream's growth. The node-memory case checks upstream's behavior alone
+(a cleared map keeps its index), for int and Variant keys.
+
+Code: last at `8129fdd89f`, deleted in Phase 3.1.

@@ -32,7 +32,6 @@
 
 #include "core/math/math_defs.h"
 #include "core/math/math_funcs.h"
-#include "core/templates/fork_backends.h"
 #include "core/typedefs.h"
 
 #ifdef _MSC_VER
@@ -42,7 +41,6 @@
 template <typename F, typename S>
 struct Pair;
 class String;
-class StringName;
 template <typename T>
 class CharStringT;
 
@@ -308,40 +306,12 @@ struct is_char_string<CharStringT<T>> : std::true_type {};
 
 uint32_t hash_table_string(const String &p_string);
 
-#if FORK_BACKEND_TABLE_KEY_HASH
-// Table-internal pointer hash (HASH-08): the 64x64 to 128-bit product with 0x9E3779B97F4A7C15,
-// folded by xor of its halves, as unordered_dense v5.3.3 hashes integers and pointers. The low
-// bits must be well mixed because AHashMap masks them (`p_hash & _capacity_mask`); the high half
-// alone (Phase 3) left them clustered. The 128-bit idiom and its guards are fastmod's (below).
-_FORCE_INLINE_ uint32_t hash_table_pointer(uint64_t p_value) {
-	constexpr uint64_t k = 0x9E3779B97F4A7C15ull;
-#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_ARM64))
-	return uint32_t((p_value * k) ^ __umulh(p_value, k));
-#elif defined(__SIZEOF_INT128__)
-	__extension__ typedef unsigned __int128 uint128;
-	const uint128 product = (uint128)p_value * k;
-	return uint32_t(uint64_t(product) ^ uint64_t(product >> 64));
-#else
-	return hash_one_uint64(p_value);
-#endif
-}
-#endif
-
 template <typename Hasher, typename T>
 _FORCE_INLINE_ uint32_t hash_table_key(const T &p_value) {
 	if constexpr (std::is_same_v<Hasher, HashMapHasherDefault> && std::is_same_v<T, String>) {
 		return hash_table_string(p_value);
 	} else if constexpr (std::is_same_v<Hasher, HashMapHasherDefault> && is_char_string<T>::value) {
 		return hash_buffer(p_value.ptr(), size_t(p_value.length()) * sizeof(*p_value.ptr()));
-#if FORK_BACKEND_TABLE_KEY_HASH
-	} else if constexpr (std::is_same_v<Hasher, HashMapHasherDefault> && std::is_same_v<T, StringName>) {
-		// StringName equality is _data identity, so the data pointer is a consistent hash and
-		// saves the load of the cached hash.
-		return hash_table_key<Hasher>(p_value.data_unique_pointer());
-	} else if constexpr (std::is_same_v<Hasher, HashMapHasherDefault> && std::is_pointer_v<T> && !std::is_same_v<std::remove_cv_t<std::remove_pointer_t<T>>, char>) {
-		// char pointers keep HashMapHasherDefault's string hash (djb2).
-		return hash_table_pointer(uint64_t(uintptr_t(p_value)));
-#endif
 	} else {
 		return Hasher::hash(p_value);
 	}

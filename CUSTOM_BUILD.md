@@ -342,9 +342,10 @@ straight line otherwise.
     contract tests in `tests/fork/`. Both are fork-owned new files and never
     conflict. Every `FORK_BACKEND_*` macro defaults to 0, upstream's code, which
     stays the control and the merge anchor; a family gets its macro with its
-    first candidate, and a losing candidate is deleted. Phase 3 accepted none:
-    the allocator (mimalloc), table-key hash and small-map candidates are off
-    by default, revised in Phase 3.1, and the other five were deleted. The
+    first candidate, and a losing candidate is deleted. Phase 3 accepted none
+    and deleted five; Phase 3.1 deleted the table-key hash and small-map
+    candidates, rejected on MSVC. The allocator (mimalloc) stays off by
+    default until its Linux override is measured on GCC and Clang. The
     contract tests pin today's HashMap, AHashMap, HashSet, RBMap, RBSet and
     List behavior; an upstream change that breaks one needs a look before the
     pin is updated. See
@@ -427,11 +428,11 @@ fork's change when upstream lands the same).
 | `core/math/dynamic_bvh.h` | Fork | SSE `Volume` layout and kernels on x86-64 single precision (`DYNAMIC_BVH_SSE`, D014) | Port upstream `Volume` changes into both the SSE and the scalar code |
 | `core/templates/a_hash_map.h` | Fork | String keys hashed with `hash_table_key()` (byte hash) | Port |
 | `core/templates/cowdata.h` | Fork | `static_assert`s pinning the header offsets to the C# formula (`runtime_interop.cpp`) | Keep; when upstream changes the header, update C#, the formula and the asserts together |
-| `core/templates/fork_backends.h` | Fork | New file: compile-time container backend switch (`FORK_BACKEND_*`, 0 = upstream), C-includable (`#if`/`#error` range checks, no `static_assert`); Phase 3 accepted no candidate, so every default is 0; three are off by default, revised in Phase 3.1: `FORK_BACKEND_ALLOCATOR` (0, 1, 2: 1 plus mimalloc's `purge_delay` set to 0, or 3: Linux-only, exploratory, refused elsewhere by `#error`; written `FORK_BACKEND_ALLOCATOR=3` in `-Defines`), `FORK_BACKEND_TABLE_KEY_HASH` (pointer keys through `hash_table_pointer()`, HASH-08), `FORK_BACKEND_HASHMAP_SMALL` (0 or a threshold from 1 to 16); the final state of every Phase 3 macro, deleted ones included, is in [kb/project/container-contracts.md](kb/project/container-contracts.md) | Keep |
-| `core/templates/hash_map.h` | Fork | String keys hashed with `hash_table_key()` (byte hash); small maps behind `FORK_BACKEND_HASHMAP_SMALL` (off by default, revised in Phase 3.1; 0: every map with elements has its index, upstream): with no index (`_elements == nullptr`) the lookups, `insert()`, `operator[]`, `erase()` and `replace_key()` walk the list in a `#if` block at their top, `_small_build_index()` builds the index from the list past the threshold and in `reserve()`, `clear()` frees it, copies reserve through `_copy_capacity()`, `debug_get_*()` check for the index; Variant keys (Dictionary) never take the small path (`_SMALL_PATH`, each small branch inside `if constexpr`, HASH-09) | Port; upstream lookup, insert, erase, `clear()` and copy changes go into the small branches too (see [kb/project/hashmap-small-map.md](kb/project/hashmap-small-map.md)) |
+| `core/templates/fork_backends.h` | Fork | New file: compile-time container backend switch (`FORK_BACKEND_*`, 0 = upstream), C-includable (`#if`/`#error` range checks, no `static_assert`); no candidate is accepted, so every default is 0; one is off by default until its Linux override is measured: `FORK_BACKEND_ALLOCATOR` (0, 1, 2: 1 plus mimalloc's `purge_delay` set to 0, or 3: Linux-only, exploratory, refused elsewhere by `#error`; written `FORK_BACKEND_ALLOCATOR=3` in `-Defines`); the table-key hash and small-map macros were deleted in Phase 3.1; the final state of every Phase 3 and 3.1 macro, deleted ones included, is in [kb/project/container-contracts.md](kb/project/container-contracts.md) | Keep |
+| `core/templates/hash_map.h` | Fork | String keys hashed with `hash_table_key()` (byte hash) | Port |
 | `core/templates/hash_set.h` | Fork | One allocation per table (`_allocate_block()`, `_free_block()`, D013); byte hash for String keys | Port upstream allocation, resize and copy changes to the block layout |
 | `core/templates/hashfuncs.cpp` | Fork | `hash_buffer()` byte hash (wyhash/XXH3) for String and CharString keys | Port; `HashMapHasherDefault` and `String::hash()` outputs never change |
-| `core/templates/hashfuncs.h` | Fork | `hash_buffer()`, `hash_table_key()`; StringName keys by data pointer and pointer keys by `hash_table_pointer()` (64x64 to 128-bit multiply folded by xor, HASH-08) in `hash_table_key()` behind `FORK_BACKEND_TABLE_KEY_HASH` (off by default, revised in Phase 3.1; table-internal, no hasher output changes; public outputs pinned in `tests/fork/test_fork_hash_outputs.cpp`) | Port |
+| `core/templates/hashfuncs.h` | Fork | `hash_buffer()`, `hash_table_key()` (byte hash for String and CharString keys; table-internal, no hasher output changes; public outputs pinned in `tests/fork/test_fork_hash_outputs.cpp`) | Port |
 | `core/templates/local_vector.h` | Fork | Bulk copy of trivially copyable spans from 256 elements | Keep; take upstream's if it lands a bulk copy |
 | `core/templates/rid_owner.h` | Fork | Lock-free `RID_Alloc::owns()` on x86-64 with the release store of `max_alloc` (D012) | Take upstream's when a fixed lock-free `owns()` lands (godotengine/godot#114900 was reverted) |
 | `main/main.cpp` | NVIDIA and fork | Streamline/Aftermath setup, markers and cleanup; `--gpu-markers`, `--debug-shaders`, `--raytracing-validation` (NVIDIA); layered windows for the editor's rounded popups (fork) | Keep |

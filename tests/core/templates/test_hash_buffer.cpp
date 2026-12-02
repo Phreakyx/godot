@@ -34,10 +34,8 @@ TEST_FORCE_LINK(test_hash_buffer)
 
 #include "core/string/string_name.h"
 #include "core/templates/a_hash_map.h"
-#include "core/templates/fork_backends.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
-#include "core/templates/local_vector.h"
 
 // Upstream also defines two non-inline prime helpers. Isolate the reference
 // copy so it cannot collide with the production copy linked from hashfuncs.cpp.
@@ -99,49 +97,9 @@ TEST_CASE("[Hashing] Table keys: only String and CharString use the byte hash") 
 	CHECK(hash_table_key<HashMapHasherDefault>((const char *)"foo") == hash_djb2("foo"));
 	const StringName name = "table key";
 	const void *pointer = (const void *)uintptr_t(0x12345670);
-#if FORK_BACKEND_TABLE_KEY_HASH
-	CHECK(hash_table_key<HashMapHasherDefault>(pointer) == hash_table_pointer(uint64_t(0x12345670)));
-	CHECK(hash_table_pointer(uint64_t(0x12345670)) == 0x6fc9680fU);
-	CHECK(hash_table_key<HashMapHasherDefault>(name) == hash_table_key<HashMapHasherDefault>(name.data_unique_pointer()));
-#else
 	CHECK(hash_table_key<HashMapHasherDefault>(pointer) == HashMapHasherDefault::hash(pointer));
 	CHECK(hash_table_key<HashMapHasherDefault>(name) == name.hash());
-#endif
 }
-
-#if FORK_BACKEND_TABLE_KEY_HASH
-TEST_CASE("[Hashing] Table keys: aligned pointers spread under a power-of-two mask") {
-	// AHashMap takes the low bits of the hash (HASH-08). A uniform hash fills about 2589 of 4096 slots.
-	LocalVector<uint8_t> used;
-	used.resize(4096);
-	memset(used.ptr(), 0, used.size());
-	uint32_t distinct = 0;
-	for (uint64_t i = 0; i < 4096; i++) {
-		uint8_t &slot = used[hash_table_pointer(0x10000000 + 64 * i) & 4095];
-		distinct += slot == 0;
-		slot = 1;
-	}
-	CHECK(distinct >= 2400);
-	// Linear probing as AHashMap does, 65536 keys in 2^17 slots: a uniform hash averages about 0.5;
-	// the Phase 3 high-half formula clustered to 1.6 (stride 64) and 3.8 (stride 8).
-	for (const uint64_t stride : { uint64_t(8), uint64_t(64) }) {
-		LocalVector<uint8_t> table;
-		table.resize(1 << 17);
-		memset(table.ptr(), 0, table.size());
-		const uint32_t mask = table.size() - 1;
-		uint64_t probes = 0;
-		for (uint64_t i = 0; i < 65536; i++) {
-			uint32_t index = hash_table_pointer(0x10000000 + stride * i) & mask;
-			while (table[index]) {
-				index = (index + 1) & mask;
-				probes++;
-			}
-			table[index] = 1;
-		}
-		CHECK(double(probes) / 65536 < 0.75);
-	}
-}
-#endif
 
 TEST_CASE("[HashMap][AHashMap][HashSet] String keys keep insertion order and lookups") {
 	HashMap<String, int> map;

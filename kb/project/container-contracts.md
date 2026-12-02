@@ -23,7 +23,7 @@ the backend switch is the control. Both exist before any backend changes.
   is read by no container: it proves that a define reaches every
   translation unit and the suffixed binary. Each macro's range is checked
   with `#if`/`#error` (the header is also included from C). The Phase 3
-  candidates are in the table below.
+  and Phase 3.1 candidates are in the tables below.
 * An accepted candidate becomes the default with upstream's code kept under
   the 0 branch; a rejected candidate is deleted.
 * Same source, two binaries: `devtools/build/build.ps1 -Tests -Variant
@@ -52,8 +52,8 @@ the Fork cases.
 | Macro | State | Values | Container | What changes | Pins that cover it | Entry |
 | --- | --- | --- | --- | --- | --- | --- |
 | `FORK_BACKEND_ALLOCATOR` | Kept, default 0, Phase 3.1 | 0, 1, 3 (Linux only) | `Memory::` under every container | mimalloc under `alloc_static` and friends (1), or for the whole process (3) | `[Fork][Memory]`, `[Fork][Backends] Allocator scope`, the full suite | [mimalloc](/project/mimalloc-allocator.md) |
-| `FORK_BACKEND_TABLE_KEY_HASH` | Kept, default 0, Phase 3.1 | 0, 1 | HashMap, AHashMap, HashSet (default hasher) | StringName keys by data pointer, pointer keys by one multiply, in `hash_table_key()` | `[Fork][Hash]` public outputs, key-type pins | [table-key hash](/project/table-key-hash.md) |
-| `FORK_BACKEND_HASHMAP_SMALL` | Kept, default 0, Phase 3.1 | 0, 1 to 16 (the threshold) | HashMap | No index at or below the threshold, list walk; index built from the list past it, kept on erase, dropped by `clear()` | The five threshold pins, node-memory pin, every HashMap pin | [small map](/project/hashmap-small-map.md) |
+| `FORK_BACKEND_TABLE_KEY_HASH` | Kept in Phase 3; deleted in Phase 3.1 (below) | 0, 1 | HashMap, AHashMap, HashSet (default hasher) | StringName keys by data pointer, pointer keys by one multiply, in `hash_table_key()` | `[Fork][Hash]` public outputs, key-type pins | [table-key hash](/project/table-key-hash.md) |
+| `FORK_BACKEND_HASHMAP_SMALL` | Kept in Phase 3; deleted in Phase 3.1 (below) | 0, 1 to 16 (the threshold) | HashMap | No index at or below the threshold, list walk; index built from the list past it, kept on erase, dropped by `clear()` | The five threshold pins, node-memory pin, every HashMap pin | [small map](/project/hashmap-small-map.md) |
 | `FORK_BACKEND_HASHMAP_POOL` | Deleted, last at `e2c08be5d2` | | HashMap | Nodes from a per-map pool of pages that never move | HashMap pointer, page-boundary, move and node-memory pins (kept) | [node pool](/project/hashmap-node-pool.md) |
 | `FORK_BACKEND_HASH_POW2` | Deleted, last at `e2c08be5d2` | | HashMap, HashSet | Power-of-two capacities and a mask; the table hash mixed once | One-hash, empty-table and key-type pins (kept) | [pow2 mixer](/project/hash-pow2-mixer.md) |
 | `FORK_BACKEND_BYTE_HASH` | Deleted with `thirdparty/rapidhash/`, last at `e2c08be5d2` | | String and CharString table keys | rapidhash V3 in place of wyhash below 256 bytes | `[Fork][Hash]`, `test_hash_buffer.cpp` (wyhash only now) | [rapidhash](/project/rapidhash-byte-hash.md) |
@@ -62,6 +62,30 @@ the Fork cases.
 HASH-02 (`FORK_BACKEND_HASHMAP_SLOTS`) was rejected before it was built
 ([slot array](/project/hashmap-slot-array.md)); it never had code. The
 contract pins stay for every candidate: they pin behavior, not a backend.
+
+# Phase 3.1 candidates
+
+State after the MSVC series (2026-12-02). Each candidate was measured on
+MSVC by rules frozen before its series; an MSVC rejection is final, so the
+two rejected hash candidates were deleted before the Linux session, and
+their code is last at `8129fdd89f`. The allocator stays, off by default,
+because the Linux session still measures its process-wide override (value
+3, ALLOC-04) on GCC and Clang; its fate is decided after that.
+
+| Candidate | Macro and value | MSVC outcome | State |
+| --- | --- | --- | --- |
+| HASH-08, `tkh2` | `FORK_BACKEND_TABLE_KEY_HASH=1` (128-bit fold) | Micro gate PASS; engine FAIL in the series and its repeat | Deleted, last at `8129fdd89f`; [table-key hash](/project/table-key-hash.md) |
+| ALLOC-03, `alloc2` | `FORK_BACKEND_ALLOCATOR=2` (purge delay 0) | Micro information only; engine FAIL | Kept, default 0, until ALLOC-04; [mimalloc](/project/mimalloc-allocator.md) |
+| HASH-09, `smallr` | `FORK_BACKEND_HASHMAP_SMALL=8`, Variant keys out | Micro gate PASS; engine FAIL, HASH-09 not met | Deleted, last at `8129fdd89f`; [small map](/project/hashmap-small-map.md) |
+
+Remaining macros: `FORK_BACKEND_SELFTEST` (read by no container) and
+`FORK_BACKEND_ALLOCATOR` (0, 1, 2, 3 on Linux only), both default 0. The
+threshold pins in `tests/fork/test_fork_hash_contracts.cpp` stay, with
+`FORK_SMALL_THRESHOLD_FOR_TESTS` fixed at 8: they pin upstream's growth
+across 8 elements. With variant-out, Dictionary compiled to upstream's
+code and its 16-element inserts still read +82% and +85% in
+template_release: the small path in other maps changed the Windows heap
+state Dictionary then allocates in (the 03.1-02 profile reading).
 
 # What the contracts pin
 
