@@ -1,5 +1,14 @@
 # Update log
 
+## 2026-12-03 (Phase 3.3: MSVC gate of the mimalloc default)
+
+* **Updated**: [unit-test baseline](/project/unit-test-baseline.md): row
+  "Phase 3.3 final (MSVC)" at `25362affa7` (allocator default 1): full
+  `--test` 1612/1612, 9 skipped (617763 assertions); `*Fork*` 101/101 in
+  the tests and dev tests builds; the one case more than the Phase 3.2
+  after-revert row is `[Fork][Backends] Allocator scope`. Smoke and the
+  runner tests passed on the same tree.
+
 ## 2026-12-03 (Phase 3.3: mimalloc as the default allocator, D015)
 
 * **Updated**: [mimalloc allocator](/project/mimalloc-allocator.md): new
