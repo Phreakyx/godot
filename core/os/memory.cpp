@@ -41,11 +41,15 @@
 
 #include <cstdlib>
 
-// Value 1 calls mimalloc directly; 0 keeps upstream's C runtime calls.
-#define FORK_MEMORY_MIMALLOC_DIRECT (FORK_BACKEND_ALLOCATOR == 1)
+// Values 1 and 2 call mimalloc directly; 0 keeps upstream's C runtime calls. The header is the
+// one of the copy the value compiles: 1 is mimalloc 3.7.0 (thirdparty/mimalloc), 2 is mimalloc
+// 2.5.5 (thirdparty/mimalloc2). Both have the same mi_malloc, mi_calloc, mi_realloc and mi_free.
+#define FORK_MEMORY_MIMALLOC_DIRECT (FORK_BACKEND_ALLOCATOR != 0)
 
-#if FORK_MEMORY_MIMALLOC_DIRECT
+#if FORK_BACKEND_ALLOCATOR == 1
 #include "thirdparty/mimalloc/include/mimalloc.h"
+#elif FORK_BACKEND_ALLOCATOR == 2
+#include "thirdparty/mimalloc2/include/mimalloc.h"
 #endif
 
 // Fork: bench-only layout twin (kb/tooling/benchmark-protocol.md). FORK_LAYOUT_PAD=K (1 to 3), set only

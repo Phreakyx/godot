@@ -220,6 +220,15 @@ if not env.msvc:
     env_mimalloc.Append(CCFLAGS=["-fno-builtin-malloc"])
 env_mimalloc.add_source_files(thirdparty_obj, "#core/os/fork_mimalloc.c")
 
+# mimalloc 2.5.5 (fork, Phase 3.3 extension candidate): core/os/fork_mimalloc2.c is empty unless
+# FORK_BACKEND_ALLOCATOR is 2. Its own env keeps each copy on its own headers: static.c finds
+# mimalloc.h and mimalloc/internal.h through the include path, so one env cannot serve both.
+env_mimalloc2 = env_thirdparty.Clone()
+env_mimalloc2.Prepend(CPPPATH=["#thirdparty/mimalloc2/include"])
+if not env.msvc:
+    env_mimalloc2.Append(CCFLAGS=["-fno-builtin-malloc"])
+env_mimalloc2.add_source_files(thirdparty_obj, "#core/os/fork_mimalloc2.c")
+
 
 env.core_sources += thirdparty_obj
 

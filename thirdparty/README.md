@@ -785,6 +785,26 @@ as `src/static.c` included by `core/os/fork_mimalloc.c`; `core/os/memory.cpp` th
 calls it directly. Nothing overrides `malloc` or `operator new`.
 
 
+## mimalloc2
+
+- Upstream: https://github.com/microsoft/mimalloc
+- Version: 2.5.5 (20b6189728baa066d555ab39982275c861b27994)
+- License: MIT
+
+Files extracted from upstream source:
+
+- `include/mimalloc.h`, `include/mimalloc-stats.h`
+- `include/mimalloc/` (all five headers)
+- `src/` (all files, no readme)
+- `LICENSE`
+
+Compiled only when `FORK_BACKEND_ALLOCATOR` is 2 (`core/templates/fork_backends.h`), as
+`src/static.c` included by `core/os/fork_mimalloc2.c` with its own include path
+(`env_mimalloc2` in `core/SCsub`); `core/os/memory.cpp` then calls it directly. A candidate
+under trial in the Phase 3.3 extension; no platform's default uses it yet. Nothing overrides
+`malloc` or `operator new`.
+
+
 ## mingw-std-threads
 
 - Upstream: https://github.com/meganz/mingw-std-threads

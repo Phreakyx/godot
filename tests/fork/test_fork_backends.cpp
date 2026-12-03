@@ -34,9 +34,13 @@ TEST_FORCE_LINK(test_fork_backends)
 
 #include "core/templates/fork_backends.h"
 
-#if FORK_BACKEND_ALLOCATOR
+#if FORK_BACKEND_ALLOCATOR == 1
 #include "thirdparty/mimalloc/include/mimalloc.h"
+#elif FORK_BACKEND_ALLOCATOR == 2
+#include "thirdparty/mimalloc2/include/mimalloc.h"
+#endif
 
+#if FORK_BACKEND_ALLOCATOR
 #include <cstdlib>
 #endif
 
@@ -46,7 +50,11 @@ TEST_CASE("[Fork][Backends] Selected backends") {
 	MESSAGE("FORK_BACKEND_SELFTEST=", FORK_BACKEND_SELFTEST);
 	CHECK((FORK_BACKEND_SELFTEST == 0 || FORK_BACKEND_SELFTEST == 1));
 	MESSAGE("FORK_BACKEND_ALLOCATOR=", FORK_BACKEND_ALLOCATOR);
-	CHECK((FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1));
+	CHECK((FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1 || FORK_BACKEND_ALLOCATOR == 2));
+#if FORK_BACKEND_ALLOCATOR
+	// Which mimalloc copy the value compiled: 30700 for 1, 20505 for 2.
+	MESSAGE("MI_MALLOC_VERSION=", MI_MALLOC_VERSION);
+#endif
 }
 
 #if FORK_BACKEND_ALLOCATOR
@@ -54,7 +62,12 @@ TEST_CASE("[Fork][Backends] Selected backends") {
 // C runtime's.
 TEST_CASE("[Fork][Backends] Allocator scope") {
 	void *raw = malloc(64);
+#if FORK_BACKEND_ALLOCATOR == 2
+	// mimalloc 2.5.5 has no mi_any_heap_contains; its segment map answers the same question.
+	CHECK(!mi_is_in_heap_region(raw));
+#else
 	CHECK(!mi_any_heap_contains(raw));
+#endif
 	free(raw);
 }
 #endif // FORK_BACKEND_ALLOCATOR
