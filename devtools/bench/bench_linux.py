@@ -220,10 +220,14 @@ def read_state(mask):
 
 
 def p_core_mask():
-    """P-cores 1-7 with both hyperthreads, found by the cpu_core PMU (D-12), never by CPU numbers."""
+    """P-cores 1-7 with both hyperthreads, found by the cpu_core PMU (D-12), never by CPU numbers. A CPU without
+    that PMU (not hybrid: the i5-4590 profile, BENCH-17) uses every online CPU by the same rule, so a 4-core,
+    4-thread CPU benches on CPUs 1-3."""
     text = _read(CPU_CORE_PMU)
     if text == UNAVAILABLE:
-        raise RuntimeError(f"No {CPU_CORE_PMU}: not an Intel hybrid CPU, or perf events are unavailable")
+        text = _read(f"{CPU_SYS}/online")
+    if text == UNAVAILABLE:
+        raise RuntimeError(f"Neither {CPU_CORE_PMU} nor {CPU_SYS}/online is readable")
     siblings = {c: _read(f"{CPU_SYS}/cpu{c}/topology/thread_siblings_list") for c in parse_cpu_list(text)}
     return cpus_mask(bench_cpus(text, siblings))
 
@@ -250,8 +254,30 @@ def start_pinned(args, cwd, mask, stdout=subprocess.PIPE, env=None):
         os.sched_setaffinity(0, previous)  # back to the home set
 
 
-def run_pinned(args, cwd, mask, timeout, env=None):
-    """Start args pinned, reap it with wait4 (its rusage: peak RSS, CPU time), as bench_windows.run_pinned."""
+def task_times(proc_root, pid, hz=None):
+    """tid -> (name, cpu seconds, is_main) from <proc_root>/<pid>/task; a task gone mid-read is left out. utime and
+    stime are stat fields 14 and 15, counted after the last ")" so a name with spaces or parentheses parses."""
+    hz = hz or os.sysconf("SC_CLK_TCK")
+    out = {}
+    try:
+        tids = os.listdir(f"{proc_root}/{pid}/task")
+    except OSError:
+        return out
+    for tid in tids:
+        try:
+            stat = Path(f"{proc_root}/{pid}/task/{tid}/stat").read_text(errors="replace")
+            name = Path(f"{proc_root}/{pid}/task/{tid}/comm").read_text(errors="replace").rstrip("\n")
+        except OSError:
+            continue
+        fields = stat[stat.rindex(")") + 1 :].split()  # fields[0] is field 3 (state)
+        out[int(tid)] = (name, (int(fields[11]) + int(fields[12])) / hz, int(tid) == pid)
+    return out
+
+
+def run_pinned(args, cwd, mask, timeout, env=None, threads=False):
+    """Start args pinned, reap it with wait4 (its rusage: peak RSS, CPU time), as bench_windows.run_pinned. With
+    threads, a poller reads /proc every 0.1 s until wait4 reaps the child (its tasks vanish at exit); result
+    "threads" has the Windows shape: (unix stamp, {tid: (name, cpu seconds, is_main)}), main is tid == pid."""
     import resource  # Unix only; this module imports on every OS
 
     runner_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # what the child's ru_maxrss starts at
@@ -261,6 +287,18 @@ def run_pinned(args, cwd, mask, timeout, env=None):
     output = []
     reader = threading.Thread(target=lambda: output.append(proc.stdout.read()), daemon=True)
     reader.start()
+    polls, stop = [], threading.Event()
+
+    def poll():
+        while not stop.is_set():
+            sample = task_times("/proc", proc.pid)
+            if sample:
+                polls.append((time.time(), sample))
+            stop.wait(0.1)
+
+    poller = threading.Thread(target=poll, daemon=True) if threads else None
+    if poller:
+        poller.start()
     timed_out = threading.Event()
 
     def kill():
@@ -273,7 +311,10 @@ def run_pinned(args, cwd, mask, timeout, env=None):
         _, status, usage = os.wait4(proc.pid, 0)
     finally:
         timer.cancel()
+        stop.set()
     wall = time.perf_counter() - start
+    if poller:
+        poller.join()
     proc.returncode = os.waitstatus_to_exitcode(status)  # Popen must not wait for a reaped child
     reader.join(timeout=30)
     proc.stdout.close()
@@ -285,6 +326,7 @@ def run_pinned(args, cwd, mask, timeout, env=None):
         "peak_ws_bytes": child_peak_bytes(usage.ru_maxrss, runner_kib),
         "cpu_s": usage.ru_utime + usage.ru_stime,
         "wall_s": wall,
+        "threads": polls if threads else None,
     }
 
 

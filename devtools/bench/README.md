@@ -96,6 +96,14 @@ python devtools/bench/test_bench.py
   with a GDScript each, 85 instanced and freed per frame, windowed on Vulkan in
   `misc/scene_bench_project`; `frame_ms_p50` and `peak_ws_mb` judged, p99, max, render and physics
   CPU and `alive_min` information only; below 4,500 alive it fails).
+- `level` and `bullets` also write `<series>/threads.csv` (BENCH-18, information only): per
+  process the CPU ms of the groups `main`, `render`, `physics`, `WorkerThreadPool` and `other`
+  over the driver's measured window, read from outside the engine (Windows: Toolhelp32 and
+  `GetThreadTimes`; Linux: `/proc/<pid>/task`), so the official binary gets it too; `render` and
+  `physics` are the driver's main-thread timers, parts of `main`. The end of the series prints one
+  `INFO THREADS <spec> <build> <label>: ...` line each (median over the rounds); a process without
+  a usable window prints `THREADS <spec> <label> r<n>: no window`. `level` adds `frame_ms_p50`,
+  `frame_ms_p99`, `frame_ms_max`, `main_ms_p99` and `main_ms_max` as `INFO` metrics.
 - `fetch` fetches the pinned third-party sources (`PINS` in `bench.py`: godot-benchmarks
   `ff8e67af1e`, MIT; tps-demo `a82f15448e`, MIT code and CC-BY 3.0 assets, 470 MB; the micro
   controls unordered_dense v5.3.3 MIT, gtl v1.3.1 Apache-2.0, emhash v1.3.0 MIT and the Boost
@@ -147,6 +155,10 @@ python devtools/bench/test_bench.py
   python3 devtools/bench/bench.py micro --aa --compiler clang --write-floors
   python3 devtools/bench/bench.py profile --workload scene:instance:10000 --compiler gcc
   ```
+
+  A CPU without the hybrid `cpu_core` PMU (the i5-4590 low-end profile) benches on the online
+  CPUs minus the core holding the lowest CPU (CPUs 1-3 on 4 cores); see the protocol's "Low-end
+  profile".
 - `profile` samples one workload on the existing bench control exe (never builds) and writes its
   TSV, `analyze.py` summary and family shares to `devtools/out/bench/profile/<series>/`; see
   [profiling](../profile/README.md). `--variant NAME` profiles `bench.NAME` (`bench.NAME.tests`

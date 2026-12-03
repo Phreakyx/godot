@@ -45,6 +45,28 @@ class _MemoryCounters(ctypes.Structure):
 _psapi.GetProcessMemoryInfo.argtypes = [w.HANDLE, ctypes.POINTER(_MemoryCounters), w.DWORD]
 
 
+class _ThreadEntry(ctypes.Structure):  # THREADENTRY32
+    _fields_ = [("dwSize", w.DWORD), ("cntUsage", w.DWORD), ("th32ThreadID", w.DWORD),
+                ("th32OwnerProcessID", w.DWORD), ("tpBasePri", w.LONG), ("tpDeltaPri", w.LONG), ("dwFlags", w.DWORD)]
+
+
+TH32CS_SNAPTHREAD = 0x4
+THREAD_QUERY_LIMITED_INFORMATION = 0x0800
+_INVALID_HANDLE = ctypes.c_void_p(-1).value
+_k.CreateToolhelp32Snapshot.restype = w.HANDLE
+_k.CreateToolhelp32Snapshot.argtypes = [w.DWORD, w.DWORD]
+_k.Thread32First.argtypes = [w.HANDLE, ctypes.POINTER(_ThreadEntry)]
+_k.Thread32Next.argtypes = [w.HANDLE, ctypes.POINTER(_ThreadEntry)]
+_k.OpenThread.restype = w.HANDLE
+_k.OpenThread.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+_k.GetThreadTimes.argtypes = [w.HANDLE] + [ctypes.POINTER(ctypes.c_uint64)] * 4
+_k.GetThreadDescription.restype = ctypes.c_long  # HRESULT
+_k.GetThreadDescription.argtypes = [w.HANDLE, ctypes.POINTER(ctypes.c_void_p)]
+_k.LocalFree.restype = ctypes.c_void_p
+_k.LocalFree.argtypes = [ctypes.c_void_p]
+_k.CloseHandle.argtypes = [w.HANDLE]
+
+
 def p_core_mask():
     """P-cores 1-7 with both hyperthreads: the highest EfficiencyClass, minus the core with the lowest CPU."""
     size = w.DWORD(0)
@@ -114,13 +136,70 @@ def sampler_exe():
     return exe
 
 
-def run_pinned(args, cwd, mask, timeout, env=None):
-    """Start args pinned to mask (start_pinned), wait for it, then read the OS counters."""
+def _thread_name(handle):
+    text = ctypes.c_void_p()
+    if _k.GetThreadDescription(handle, ctypes.byref(text)) < 0:
+        return ""
+    try:
+        return ctypes.wstring_at(text.value) if text.value else ""
+    finally:
+        _k.LocalFree(text)
+
+
+def _poll_threads(pid, stop, handles, polls):
+    """Every 0.1 s until stop (and once after): the child's threads from a Toolhelp32 snapshot, each opened once and
+    kept open (an open handle keeps an exited thread's times readable and its id from being reused), then every
+    known thread's kernel + user time. handles: tid -> [handle, name, creation]; polls: (stamp, {tid: cpu_s})."""
+    entry = _ThreadEntry()
+    times = [ctypes.c_uint64() for _ in range(4)]  # creation, exit, kernel, user (100 ns units)
+    while True:
+        done = stop.is_set()
+        snap = _k.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
+        if snap not in (None, _INVALID_HANDLE):
+            entry.dwSize = ctypes.sizeof(entry)
+            more = _k.Thread32First(snap, ctypes.byref(entry))
+            while more:
+                tid = entry.th32ThreadID
+                if entry.th32OwnerProcessID == pid and tid not in handles:
+                    opened = _k.OpenThread(THREAD_QUERY_LIMITED_INFORMATION, False, tid)
+                    if opened:
+                        handles[tid] = [opened, "", None]
+                more = _k.Thread32Next(snap, ctypes.byref(entry))
+            _k.CloseHandle(snap)
+        stamp, sample = time.time(), {}
+        for tid, slot in handles.items():
+            if not _k.GetThreadTimes(slot[0], *(ctypes.byref(t) for t in times)):
+                continue
+            slot[2] = times[0].value
+            slot[1] = slot[1] or _thread_name(slot[0])
+            sample[tid] = (times[2].value + times[3].value) / 1e7
+        if sample:
+            polls.append((stamp, sample))
+        if done:
+            return
+        stop.wait(0.1)
+
+
+def run_pinned(args, cwd, mask, timeout, env=None, threads=False):
+    """Start args pinned to mask (start_pinned), wait for it, then read the OS counters. With threads, a poller
+    (on the runner's home CPUs) records every thread's CPU time: result "threads" is a list of
+    (unix stamp, {tid: (name, cpu seconds, is_main)}), is_main the thread created first (BENCH-18)."""
     proc = start_pinned(args, cwd, mask, env=env)
     # Private Popen handle: the only place that touches it, so a Python change breaks one function.
     handle = w.HANDLE(int(proc._handle))
     child, _ = ctypes.c_size_t(), ctypes.c_size_t()
     _k.GetProcessAffinityMask(handle, ctypes.byref(child), ctypes.byref(_))
+    handles, polls, errors, stop = {}, [], [], threading.Event()
+
+    def poll():
+        try:
+            _poll_threads(proc.pid, stop, handles, polls)
+        except Exception as error:  # re-raised below, after the child is done
+            errors.append(error)
+
+    poller = threading.Thread(target=poll, daemon=True) if threads else None
+    if poller:
+        poller.start()
     timed_out = False
     try:
         output, _unused = proc.communicate(timeout=timeout)
@@ -128,6 +207,20 @@ def run_pinned(args, cwd, mask, timeout, env=None):
         proc.kill()  # our own child only
         output, _unused = proc.communicate()
         timed_out = True
+    finally:
+        stop.set()
+        if poller:
+            poller.join()
+        for slot in handles.values():
+            _k.CloseHandle(slot[0])
+    if errors:
+        raise errors[0]
+    sampled = None
+    if threads:
+        created = {tid: slot[2] for tid, slot in handles.items() if slot[2] is not None}
+        main = min(created, key=created.get) if created else None
+        sampled = [(stamp, {tid: (handles[tid][1], cpu, tid == main) for tid, cpu in sample.items()})
+                   for stamp, sample in polls]
     counters = _MemoryCounters()
     counters.cb = ctypes.sizeof(counters)
     if not _psapi.GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
@@ -143,6 +236,7 @@ def run_pinned(args, cwd, mask, timeout, env=None):
         "peak_ws_bytes": counters.PeakWorkingSetSize,
         "cpu_s": (times[2].value + times[3].value) / 1e7,
         "wall_s": (times[1].value - times[0].value) / 1e7,  # process creation to exit
+        "threads": sampled,
     }
 
 

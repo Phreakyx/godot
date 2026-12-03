@@ -11,6 +11,12 @@ extends SceneTree
 ## measured: main_ms is the physics step plus the process step (SceneTree._physics_process / _process,
 ## which run first, to a marker node with the highest priority, which runs last); render_cpu_ms is the
 ## viewport's measured render CPU time plus the frame setup CPU time; gpu_ms is printed, never judged.
+## Information only (BENCH-18): frame_ms is the wall time start to start of _process (p50, p99, max),
+## main_ms_p99 and main_ms_max the tail of main_ms, render_cpu_ms_sum and physics_ms_sum (the engine's physics
+## process time) the window's totals, window_start_unix and window_end_unix its first and last frame, for the
+## runner's per-thread CPU breakdown. Recording them (one monitor read and two appends per frame, two clock reads
+## per run) falls inside main_ms on every binary alike, so paired differences and the stored level floors keep
+## their meaning.
 ## Prints one BENCH line; BENCH_FAIL: <reason> on failure.
 
 const LEVEL := "res://level/level.tscn"
@@ -37,6 +43,11 @@ var _first_frame_ms := 0.0
 var _main_ms: Array[float] = []
 var _render_ms: Array[float] = []
 var _gpu_ms: Array[float] = []
+var _frame_ms: Array[float] = []
+var _physics_ms: Array[float] = []
+var _last_usec := 0
+var _window_start_unix := 0.0
+var _window_end_unix := 0.0
 
 # Allocation counts (bench builds only: the fork/alloc_count monitor exists).
 var _counted := false
@@ -99,6 +110,14 @@ func _process(_delta: float) -> bool:
 		return not _load_level()
 	if _frame == 1:
 		_first_frame_ms = (_start_usec - _added_usec) / 1000.0
+	if _in_window(_frame):
+		_frame_ms.append((_start_usec - _last_usec) / 1000.0)
+		_physics_ms.append(Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0)
+	_last_usec = _start_usec
+	if _frame == _warmup + 1:
+		_window_start_unix = Time.get_unix_time_from_system()
+	elif _frame == _warmup + _frames:
+		_window_end_unix = Time.get_unix_time_from_system()
 	if _in_window(_frame - 1):  # the render times read now are the previous frame's
 		_render_ms.append(RenderingServer.viewport_get_measured_render_time_cpu(_vp) + RenderingServer.get_frame_setup_time_cpu())
 		_gpu_ms.append(RenderingServer.viewport_get_measured_render_time_gpu(_vp))
@@ -219,9 +238,11 @@ func _finish() -> void:
 		var after := _read_counts()
 		counts = " load_allocs=%d fly_allocs=%d fly_reallocs=%d" % [
 			_load_allocs, after[0] - _fly_before[0] - _read_cost[0], after[1] - _fly_before[1] - _read_cost[1]]
-	print("BENCH: workload=level robots=%d frames=%d load_ms=%.3f instance_ms=%.3f first_frame_ms=%.3f main_ms_p50=%.4f main_ms_p95=%.4f render_cpu_ms_p50=%.4f render_cpu_ms_p95=%.4f gpu_ms_p50=%.4f%s" % [
+	print("BENCH: workload=level robots=%d frames=%d load_ms=%.3f instance_ms=%.3f first_frame_ms=%.3f main_ms_p50=%.4f main_ms_p95=%.4f render_cpu_ms_p50=%.4f render_cpu_ms_p95=%.4f gpu_ms_p50=%.4f frame_ms_p50=%.4f frame_ms_p99=%.4f frame_ms_max=%.4f main_ms_p99=%.4f main_ms_max=%.4f render_cpu_ms_sum=%.3f physics_ms_sum=%.3f window_start_unix=%.3f window_end_unix=%.3f%s" % [
 		_robots, _frames, _load_ms, _instance_ms, _first_frame_ms, _pct(_main_ms, 0.5), _pct(_main_ms, 0.95),
-		_pct(_render_ms, 0.5), _pct(_render_ms, 0.95), _pct(_gpu_ms, 0.5), counts])
+		_pct(_render_ms, 0.5), _pct(_render_ms, 0.95), _pct(_gpu_ms, 0.5), _pct(_frame_ms, 0.5),
+		_pct(_frame_ms, 0.99), _frame_ms.max(), _pct(_main_ms, 0.99), _main_ms.max(), _sum(_render_ms),
+		_sum(_physics_ms), _window_start_unix, _window_end_unix, counts])
 	# Freed before the tree ends, then QUIT_MS ms of empty frames: a freed audio player's playback is
 	# removed by the audio thread (after a fade-out) and then the main thread, and one still listed at exit
 	# leaks the level music ("resources still in use"). Robots' timers and the laser blasts (added to the
@@ -241,3 +262,10 @@ func _pct(p_values: Array[float], p_p: float) -> float:
 	var sorted := p_values.duplicate()
 	sorted.sort()
 	return sorted[clampi(int(p_p * (sorted.size() - 1)), 0, sorted.size() - 1)]
+
+
+func _sum(p_values: Array[float]) -> float:
+	var total := 0.0
+	for value in p_values:
+		total += value
+	return total

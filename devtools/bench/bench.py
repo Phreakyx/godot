@@ -656,7 +656,8 @@ SCENE_COUNTS = ("allocs", "reallocs")  # bench builds only (fork/alloc_count); j
 # process with no game (no worker check); tests_build: runs the bench tests build (bench[.<variant>].tests);
 # parity: case fields every process must repeat; profile: how `profile` samples it, "frames" (runs PROFILE_FRAMES
 # frames, sampled after --warmup for --seconds, then ended) or "launch" (sampled from launch until it exits,
-# with the measured command: editor_startup is profiled with --quit, startup only).
+# with the measured command: editor_startup is profiled with --quit, startup only); threads: an outside poller
+# records each thread's CPU over the driver's window (thread_groups, threads.csv; BENCH-18, never judged).
 WORKLOADS = {
     "scene": {"command": scene_command, "metrics": SCENE_METRICS, "counts": SCENE_COUNTS, "profile": "frames"},
     "script": {"command": script_command, "metrics": SCENE_METRICS, "counts": SCENE_COUNTS, "profile": "frames"},
@@ -673,12 +674,13 @@ WORKLOADS = {
     "level": {"command": level_command,
               "metrics": ("main_ms_p50", "instance_ms", "load_ms", "peak_ws_mb", "render_cpu_ms_p50"),
               "counts": ("load_allocs", "fly_allocs", "fly_reallocs"),
-              "info": ("first_frame_ms", "main_ms_p95", "render_cpu_ms_p95", "gpu_ms_p50", "wall_ms"),
-              "costly": True, "profile": "frames"},
+              "info": ("first_frame_ms", "main_ms_p95", "render_cpu_ms_p95", "gpu_ms_p50", "wall_ms",
+                       "frame_ms_p50", "frame_ms_p99", "frame_ms_max", "main_ms_p99", "main_ms_max"),
+              "costly": True, "profile": "frames", "threads": True},
     # D-06: frame_ms_p50 and the peak are judged; p99 and the spike fields are information only.
     "bullets": {"command": bullets_command, "metrics": ("frame_ms_p50", "peak_ws_mb"), "counts": SCENE_COUNTS,
                 "info": ("frame_ms_p99", "frame_ms_max", "render_cpu_ms_p50", "physics_ms_p50", "alive_min"),
-                "costly": True, "profile": "frames"},
+                "costly": True, "profile": "frames", "threads": True},
 }
 
 
@@ -751,6 +753,36 @@ def metric_values(fields, reason, metrics):
             continue
         sample[metric] = (value, None) if math.isfinite(value) and value > 0 else (None, f"{metric}={value}")
     return sample
+
+
+THREAD_GROUPS = ("main", "render", "physics", "WorkerThreadPool", "other")
+
+
+def thread_groups(samples, fields):
+    """BENCH-18 (information only): CPU ms per thread group over the driver's window, from the outside poller's
+    samples [(unix stamp, {tid: (name, cpu s, is_main)})]. A thread's window CPU is its value at the last poll at or
+    before window_end_unix minus its value at the first poll at or after window_start_unix (0 when it is not in that
+    poll: it started inside the window). render and physics are the driver's main-thread timers summed over the
+    window, parts of main. None when a field or a poll inside the window is missing."""
+    try:
+        start, end = float(fields["window_start_unix"]), float(fields["window_end_unix"])
+        render, physics = float(fields["render_cpu_ms_sum"]), float(fields["physics_ms_sum"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    inside = [sample for stamp, sample in samples or () if start <= stamp <= end]
+    if not inside:
+        return None
+    last = {}
+    for sample in inside:
+        for tid, (name, cpu, is_main) in sample.items():
+            if tid in last and cpu < last[tid][1]:
+                raise RuntimeError(f"thread {tid} ({name}) CPU went down between polls: the poller misreads it")
+            last[tid] = (name, cpu, is_main)
+    groups = dict.fromkeys(("main", "WorkerThreadPool", "other"), 0.0)
+    for tid, (name, cpu, is_main) in last.items():
+        group = "main" if is_main else "WorkerThreadPool" if name.startswith("WorkerThread") else "other"
+        groups[group] += (cpu - inside[0].get(tid, (name, 0.0, is_main))[1]) * 1000
+    return {**groups, "render": render, "physics": physics, "window_ms": (end - start) * 1000}
 
 
 def count_values(fields, names):
@@ -1108,6 +1140,7 @@ def run_series(args, sides):
     # item label -> (spec, name, params, item_def): every workload's process item, plus the cases found.
     items = {spec: (spec, name, params, item_def(spec, name, params, spec)) for spec, name, params in workloads}
     expected = {}  # spec -> the case items its cold round printed (multi-case workloads)
+    thread_rows = []  # threads.csv (BENCH-18, information only)
     parity = {}  # case item -> the parity fields of its first process
 
     def row(rnd, position, label, build, name, case, metric, value, failed, reason, result, wall):
@@ -1155,6 +1188,17 @@ def run_series(args, sides):
                     shown.append(f"{metric}={value:.1f}")
         if len(fields) > 1:
             shown.append(f"cases={len(fields) - 1} failed={len(failed_cases)}")
+        if rnd > 0 and call.get("threads") is not None and fields[spec][1] is None:
+            groups = thread_groups(call["threads"], fields[spec][0])
+            if groups is None:
+                print(f"THREADS {spec} {label} r{rnd}: no window", flush=True)
+            else:
+                total = groups["main"] + groups["WorkerThreadPool"] + groups["other"]
+                for group in THREAD_GROUPS:
+                    thread_rows.append({"binary": label, "build": build, "workload": spec, "round": rnd,
+                                        "group": group, "cpu_ms": f"{groups[group]:.1f}",
+                                        "share": f"{groups[group] / total:.4f}" if total else "",
+                                        "window_ms": f"{groups['window_ms']:.1f}"})
         return shown, failed_cases, fields[spec][1]
 
     def run_round(rnd, order, specs):
@@ -1172,8 +1216,10 @@ def run_series(args, sides):
                     call = {**ctx, "label": label, "round": f"r{rnd}"}
                     command = WORKLOADS[name]["command"](exes[build, label, is_tests(name)], params, call)
                     start = time.perf_counter()
-                    result = osb.run_pinned(command, ROOT, mask, TIMEOUT_S, env=process_env(name, call))
+                    result = osb.run_pinned(command, ROOT, mask, TIMEOUT_S, env=process_env(name, call),
+                                            threads=WORKLOADS[name].get("threads", False))
                     wall = time.perf_counter() - start
+                    call["threads"] = result.get("threads")
                     if result["child_mask"] != mask:
                         raise RuntimeError(f"Child affinity {hex(result['child_mask'])}, expected {hex(mask)}")
                     if rnd == 0 and label == ref:  # the reference never changes the round plan
@@ -1274,6 +1320,9 @@ def run_series(args, sides):
     if flagged:
         print(f"CLOCK rounds {flagged} are more than {CLOCK_TOLERANCE:.0%} off the median clock (flagged in raw.csv)")
     write_csv(out / "raw.csv", raw)
+    if thread_rows:
+        write_csv(out / "threads.csv", thread_rows)
+        print_threads(thread_rows)
     meta["clock_mhz"] = {str(r): (m if m == UNAVAILABLE else round(m)) for r, m in clocks.items()}
     if any(t != UNAVAILABLE for t in temps.values()):
         meta["temperature_c"] = {str(r): (t if t == UNAVAILABLE else round(t, 1)) for r, t in temps.items()}
@@ -1373,6 +1422,25 @@ def print_info(item, d, build, values, labels):
         shown = ", ".join(f"{label} {statistics.median(v.values()):.1f}" if v else f"{label} n/a"
                           for label, v in medians.items())
         print(f"INFO {item} {metric} {build}: {shown} (median; not judged)")
+
+
+def print_threads(rows):
+    """One INFO THREADS line per workload, build and label: the median of each group over the rounds."""
+    by = {}
+    for r in rows:
+        by.setdefault((r["workload"], r["build"], r["binary"]), {}).setdefault(r["group"], []).append(r)
+
+    def med(group, column):
+        values = [float(r[column]) for r in group if r[column] != ""]
+        return statistics.median(values) if values else math.nan
+
+    for (spec, build, label), groups in by.items():
+        g = {name: (med(groups[name], "cpu_ms"), med(groups[name], "share") * 100) for name in THREAD_GROUPS}
+        print(f"INFO THREADS {spec} {build} {label}: main {g['main'][0]:.1f} ({g['main'][1]:.1f}%),"
+              f" render {g['render'][0]:.1f}, physics {g['physics'][0]:.1f},"
+              f" WorkerThreadPool {g['WorkerThreadPool'][0]:.1f} ({g['WorkerThreadPool'][1]:.1f}%),"
+              f" other {g['other'][0]:.1f} ({g['other'][1]:.1f}%)"
+              " (median over rounds; render and physics are parts of main; not judged)")
 
 
 def summarize_aa(args, items, builds, values, n_of, meta):

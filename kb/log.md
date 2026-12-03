@@ -1,5 +1,22 @@
 # Update log
 
+## 2026-12-03 (Phase 3.3: spike metrics, per-thread CPU, the i5-4590 profile)
+
+* **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): new
+  section "Spike metrics and per-thread CPU (BENCH-18, information only)":
+  `level` gains `frame_ms_p50/p99/max` and `main_ms_p99/max` as `INFO`
+  fields (judged fields and their timing unchanged); `level` and `bullets`
+  get a per-thread CPU breakdown (`main`, `render`, `physics`,
+  `WorkerThreadPool`, `other`) over the driver's window from an outside
+  poller (Toolhelp32 and `GetThreadTimes` on Windows, `/proc` tasks on
+  Linux), so official binaries get it too, in `threads.csv` and `INFO
+  THREADS` lines. A bullets smoke (`--max-load 50`, decides nothing) shows
+  the main thread at 99 to 100% of the process CPU and the 14 workers idle;
+  a level smoke shows the workers at 22 to 35% (the physics step's jobs).
+  "Machine" gains the low-end i5-4590 profile (BENCH-17): bench CPUs 1-3
+  by the online-CPU fallback of `p_core_mask()`, the same checks, no
+  floors, a byte-copy A/A pair.
+
 ## 2026-12-03 (Phase 3.3: the official Godot reference side)
 
 * **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): new

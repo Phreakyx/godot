@@ -802,6 +802,77 @@ class LinuxAdapterShape(unittest.TestCase):
         self.assertEqual(bench.lookup_floor(floors, key, dict(meta, os_build="6.18.1-1-cachyos"), 5), "RE-MEASURE-AA")
 
 
+class Threads(unittest.TestCase):
+    """BENCH-18: thread_groups over the poller's samples, the /proc reader and the non-hybrid core mask."""
+    FIELDS = {"window_start_unix": "100.000", "window_end_unix": "105.000", "render_cpu_ms_sum": "1200.0",
+              "physics_ms_sum": "300.0"}
+
+    @staticmethod
+    def sample(main, worker, other=None):
+        out = {1: ("", main, True), 2: ("WorkerThread 0", worker, False)}
+        if other is not None:
+            out[3] = ("AudioThread", other, False)
+        return out
+
+    def test_window_edges_groups_and_late_threads(self):
+        samples = [(99.9, self.sample(0.5, 0.1)),  # before the window: ignored
+                   (100.0, self.sample(1.0, 0.2)),  # exactly at the start: the base
+                   (102.5, self.sample(3.0, 0.7, 0.05)),  # thread 3 first seen inside: counts from 0
+                   (105.0, self.sample(5.0, 1.2, 0.25)),  # exactly at the end: the last value
+                   (105.1, self.sample(9.0, 9.0, 9.0))]  # after the window: ignored
+        groups = bench.thread_groups(samples, self.FIELDS)
+        self.assertAlmostEqual(groups["main"], 4000.0)
+        self.assertAlmostEqual(groups["WorkerThreadPool"], 1000.0)
+        self.assertAlmostEqual(groups["other"], 250.0)
+        self.assertEqual((groups["render"], groups["physics"]), (1200.0, 300.0))
+        self.assertAlmostEqual(groups["window_ms"], 5000.0)
+
+    def test_missing_fields_or_polls_give_none(self):
+        samples = [(100.0, self.sample(1.0, 0.2)), (105.0, self.sample(2.0, 0.3))]
+        for missing in self.FIELDS:
+            self.assertIsNone(bench.thread_groups(samples, {k: v for k, v in self.FIELDS.items() if k != missing}))
+        self.assertIsNone(bench.thread_groups([(99.0, self.sample(1.0, 0.2))], self.FIELDS))
+        self.assertIsNone(bench.thread_groups(None, self.FIELDS))
+
+    def test_cpu_going_down_is_a_poller_error(self):
+        with self.assertRaises(RuntimeError):
+            bench.thread_groups([(100.0, self.sample(2.0, 0.2)), (101.0, self.sample(1.0, 0.2))], self.FIELDS)
+
+    def test_task_times_parses_odd_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for tid, comm, utime, stime in ((42, "godot.linuxbsd.", 300, 100), (43, "WorkerThread 3", 50, 10),
+                                            (44, "a) (b", 7, 3)):
+                task = Path(tmp) / "42" / "task" / str(tid)
+                task.mkdir(parents=True)
+                (task / "comm").write_text(comm + "\n")
+                rest = ["S"] + ["0"] * 10 + [str(utime), str(stime)] + ["0"] * 30
+                (task / "stat").write_text(f"{tid} ({comm}) {' '.join(rest)}\n")
+            times = bench_linux.task_times(tmp, 42, hz=100)
+        self.assertEqual(times, {42: ("godot.linuxbsd.", 4.0, True), 43: ("WorkerThread 3", 0.6, False),
+                                 44: ("a) (b", 0.1, False)})
+        self.assertEqual(bench_linux.task_times(tmp, 42, hz=100), {})  # gone: empty, no error
+
+    def test_non_hybrid_mask_uses_the_online_cpus(self):
+        def fake(path):
+            if path == bench_linux.CPU_CORE_PMU:
+                return bench_linux.UNAVAILABLE
+            if path.endswith("/online"):
+                return "0-3"
+            return re.search(r"cpu(\d+)/topology", path).group(1)  # each CPU its own core (no SMT)
+
+        old = bench_linux._read
+        try:
+            bench_linux._read = fake
+            self.assertEqual(bench_linux.mask_cpus(bench_linux.p_core_mask()), [1, 2, 3])  # the i5-4590 profile
+        finally:
+            bench_linux._read = old
+
+    def test_both_adapters_take_threads(self):
+        for name in ("bench_windows.py", "bench_linux.py"):
+            text = (HERE / name).read_text(encoding="utf-8")
+            self.assertIn("def run_pinned(args, cwd, mask, timeout, env=None, threads=False)", text)
+
+
 class SeriesVerdict(unittest.TestCase):
     """bench.py verdict: the mechanical reading of a finished series (summary.csv and counts.csv)."""
 

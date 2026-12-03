@@ -333,6 +333,66 @@ twin binary itself, built with the same flags, so it replaces nothing
 (any other defines under a `layoutK` name are still refused, IN-04). It
 is the smoke candidate of the Phase 3.3 plans.
 
+## Spike metrics and per-thread CPU (BENCH-18, information only)
+
+`level` and `bullets` also record the frame-time tail and where the CPU
+time goes, for the same processes that are judged. None of it is ever
+judged or floored; the judged fields, their names and their timing code
+are unchanged.
+
+- **Spike fields.** `frame_ms_p50`, `frame_ms_p99` and `frame_ms_max` (the
+  wall time start to start of the driver's `_process`), and on `level`
+  also `main_ms_p99` and `main_ms_max` (the tail of the judged `main_ms`).
+  p99 is the sorted sample at index `int(0.99 * (n - 1))` (593 of 600
+  frames), max the largest sample, no interpolation. They print as
+  `INFO <workload> <metric> <build>` lines and are stored in `raw.csv`.
+  The level driver's extra work (one monitor read and two appends per
+  frame, two clock reads per run) falls inside `main_ms` on every binary
+  alike, so paired differences and the stored level floors keep their
+  meaning.
+- **Method: an outside poller.** The engine is not changed, so the same
+  method runs on the fork and on the official binary. While the process
+  runs, a runner thread on the runner's home CPUs (off the bench mask)
+  polls every 0.1 s. Windows: a Toolhelp32 thread snapshot filtered on the
+  child's pid, each thread opened once (`THREAD_QUERY_LIMITED_INFORMATION`)
+  and kept open until the child exits, `GetThreadTimes` (kernel + user) and
+  `GetThreadDescription` for the name. Linux: `/proc/<pid>/task/<tid>/stat`
+  (utime and stime, counted after the last `)`) and `comm`, until `wait4`
+  reaps the child. Precision: 100 ns units on Windows (the scheduler
+  charges in ticks, so a thread's time moves in steps of about 15.6 ms);
+  one clock tick on Linux, usually 10 ms, so about 0.2% per thread over a
+  5 s window.
+- **Groups.** `main` is the OS CPU time of the main thread (Windows: the
+  thread created first; Linux: tid == pid). `WorkerThreadPool` is every
+  thread whose name starts with `WorkerThread` (the pool names them
+  `WorkerThread <n>` in both trees; 14 in the game runs). `other` is the
+  rest (audio, the driver's threads, the OS loader's). `render` and
+  `physics` are the driver's main-thread timers summed over the window
+  (`render_cpu_ms_sum`: the viewport's render CPU plus frame setup;
+  `physics_ms_sum`: `TIME_PHYSICS_PROCESS`). The default thread model is
+  Safe, so rendering and physics run on the main thread: they are parts of
+  `main`, never added to it or subtracted from it, and as wall times they
+  can exceed `main`'s CPU when the main thread waits inside rendering or
+  inside the physics step, whose jobs can run on the workers (the level
+  smoke of 2026-12-03 read `physics` about 2.6 s of a 3.1 s window with the
+  workers at 0.9 to 1.7 s of CPU; information only).
+- **The window.** The driver prints `window_start_unix` and
+  `window_end_unix` (its first and last measured frame, the system clock
+  the poller stamps with). A thread's window CPU is its value at the last
+  poll at or before the end minus its value at the first poll at or after
+  the start; a thread first seen inside the window counts from 0. A poll
+  stamped exactly at either edge belongs to the window. A thread whose CPU
+  goes down between polls stops the series (the poller misreads it). A
+  process with no window fields or no poll inside the window prints
+  `THREADS <spec> <label> r<n>: no window` and writes no rows.
+- **Output.** `<series>/threads.csv` (columns `binary`, `build`,
+  `workload`, `round`, `group`, `cpu_ms`, `share`, `window_ms`; `share` is
+  `cpu_ms` over `main` + `WorkerThreadPool` + `other`; rounds 1 to n, the
+  cold round left out) and one line per workload, build and label at the
+  end of the series:
+  `INFO THREADS <spec> <build> <label>: main <ms> (<share>%), render <ms>, physics <ms>, WorkerThreadPool <ms> (<share>%), other <ms> (<share>%)`,
+  each the median over the rounds.
+
 # Machine
 
 - Intel i9-14900K (8 P-cores with HT, 16 E-cores, 32 logical CPUs),
@@ -383,6 +443,27 @@ is the smoke candidate of the Phase 3.3 plans.
   series or floors are run; Linux builds, tests and smokes once before each
   release. The Linux adapter and its checks stay in "Linux" below for
   reference.
+
+## Low-end profile: i5-4590 (BENCH-17, information only)
+
+A second machine gives low-end reference data, never a verdict: an
+Intel i5-4590 (Haswell, 4 cores and 4 threads, no hybrid PMU) on CachyOS.
+
+- **Bench CPUs 1-3.** `bench_linux.p_core_mask()` falls back to
+  `/sys/devices/system/cpu/online` when the CPU has no `cpu_core` PMU and
+  applies the same rule: CPUs grouped into cores by
+  `thread_siblings_list`, the core holding the lowest CPU stays free. No
+  machine flag, no second code path.
+- **Same checks and thresholds** as the i9 (load 10%, clock 5%). Without
+  HWP the CPU has no EPP file: `epp` reads `unavailable` and is recorded.
+- **No floors.** Run with `--floors <a path that does not exist>`: every
+  row reads `NO-FLOOR`, and the medians and paired differences are what
+  the run gives. The A/A pair is a byte copy of the control binary saved
+  as `bench.aa` (no second LTO build), so it measures run-to-run noise
+  only, not layout noise; say so with the numbers.
+- **Workers.** The game runs start 14 workers on 3 bench CPUs; whether to
+  keep that or cap the pool for this machine is the user's decision in
+  plan 03.3-09.
 
 # Workloads
 
@@ -485,8 +566,9 @@ Cheap workloads (a process under 3 s) get n = 11; costly ones n = 5.
   `get_frame_setup_time_cpu()`; `fly_allocs` and `fly_reallocs` count the
   measured frames. Judged: `load_ms`, `instance_ms`, `main_ms_p50`,
   `render_cpu_ms_p50` and `peak_ws_mb`, and the counts by the count rule.
-  `first_frame_ms`, the p95 values, `gpu_ms_p50` (viewport GPU time) and
-  `wall_ms` are `INFO` only: GPU time and the wall frame time follow the
+  `first_frame_ms`, the p95 values, `gpu_ms_p50` (viewport GPU time),
+  `wall_ms` and the BENCH-18 spike fields (`frame_ms_p50`, `frame_ms_p99`,
+  `frame_ms_max`, `main_ms_p99`, `main_ms_max`) are `INFO` only: GPU time and the wall frame time follow the
   renderer, so they never judge a core change
   ([renderer-bound frames](/mistakes/renderer-bound-frame-for-scene-changes.md)).
   The level runs windowed, so close GPU-heavy programs before measuring.
@@ -832,6 +914,9 @@ started in the same second as another gets a `-2` suffix):
   `bench.py verdict --series <series>/<name>` reads one candidate.
 - With `--reference`: `<series>/official/summary.csv` and `counts.csv`
   (information only, with `ratio`), and `reference_na` in `meta.json`.
+- With `level` or `bullets`: `threads.csv` at the series root, the
+  per-thread CPU groups of every measured process (BENCH-18, see "Spike
+  metrics and per-thread CPU").
 - `meta.json`: commit, dirty flag and the sha256 of `git diff HEAD`, the
   binaries in round-1 order with their commit, `build.ps1` and SCons
   arguments and cppdefines, MSVC toolset and Visual Studio versions, CPU
