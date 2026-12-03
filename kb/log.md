@@ -1,5 +1,38 @@
 # Update log
 
+## 2026-12-03 (Phase 3.3: the i5-4590 low-end run)
+
+* **Updated**: [fork against official](/project/fork-vs-official.md):
+  new section "i5-4590 (GCC, template_release, information only)": per
+  row the control, `alloc1` and official medians, `alloc1`'s paired
+  difference, official / control and the A/A noise (instancing 3.62x and
+  29.03x, churn 4.25x and 28.91x; `alloc1` -15.9% on `script:script`,
+  +9.3% and +10.9% on churn, peaks +17.5-37.6%); the level timed out in
+  some rounds (official in its cold round, so no official level rows;
+  `alloc1` 2 of 5, n=3; A/A control 3 of 5); the same binaries on the
+  i9 under CachyOS (unplanned, information only); "Bigger gains on an
+  older CPU?" (i5 GCC against i9 GCC: about the same or smaller, with a
+  few rows bigger); "Spikes and threads (i5)" (keep-14 workers). No
+  verdict, no floors; the Linux default is under the mimalloc 2.5.5
+  trial (plans 11 onward).
+* **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): the
+  i5-4590 profile has the first run's conditions.
+* **Fixed**: [build times](/project/build-times.md): the hand-off's
+  1.5-3 h guess was for its whole build step, the `.pck` is 569 MB, and
+  which rows have their logs on Windows.
+
+## 2026-12-03 (Phase 3.3: Linux build times)
+
+* **Added**: [build times](/project/build-times.md): measured wall times
+  of the three GCC full-LTO `template_release` bench builds of the i5
+  run (control, alloc1, official 4.8-rc1) on the i9-14900K's CachyOS,
+  `-j32`: 4 min 06 s, 3 min 04 s and 3 min 59 s, 11 min 17 s in all
+  (the hand-off had guessed 1.5-3 h); about 1 GB per binary with debug
+  symbols. Plans estimate from its rows; unmeasured builds are named.
+  Also: one more variant with its own objects 3 min 46 s, a fresh
+  worktree 3 min 09 s (and its layout twin 3 min 09 s), an up-to-date
+  build 8 s.
+
 ## 2026-12-03 (Phase 3.3: MSVC gate of the mimalloc default)
 
 * **Updated**: [unit-test baseline](/project/unit-test-baseline.md): row

@@ -472,6 +472,20 @@ Intel i5-4590 (Haswell, 4 cores and 4 threads, no hybrid PMU) on CachyOS.
   keep that or cap the pool for this machine is the user's decision in
   plan 03.3-09.
 
+The first run (Phase 3.3, 2026-12-03): the A/A pair from 13:52 UTC and
+the compare from 14:36 UTC, both `CHECK OK` with bench mask `0xe`,
+governor `performance`, `epp` unavailable (no HWP on Haswell, accepted),
+boost on (`no_turbo` 0), `sched_ext` disabled, compilers held and idle,
+bench CPU load 0.1-1.6%; Intel Core i5-4590 at 3.30 GHz, BIOS 3602,
+microcode 0x28, CachyOS kernel 7.3.7-2-cachyos, GCC 16.2.1 20261122
+(the binaries were built with it on the i9-14900K's CachyOS install,
+same kernel, and copied over). Worker branch: keep-14 (the user's
+choice; the `WORKERS` lines read 14 on every side). Planned time 21.5 min
+(A/A) and 27.4 min (compare) of the 600 min budget. The level timed out
+(600 s) in some rounds; its rows and every other number are in
+[fork against official](/project/fork-vs-official.md), "i5-4590 (GCC,
+template_release, information only)".
+
 # Workloads
 
 Every workload runs a fixed number of frames or calls, never a time, so
