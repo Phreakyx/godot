@@ -39,9 +39,9 @@
 // with upstream's code kept under the 0 branch.
 // Phase 3 (allocation and hash tables) accepted no candidate, so every default is 0; the node
 // pool, power-of-two capacity, rapidhash and SIMD tag candidates were deleted. Phase 3.1 deleted
-// the table-key hash and small-map candidates, rejected on MSVC. The allocator below stays, off
-// by default, until its Linux override (value 3) is measured on GCC and Clang
-// (kb/project/container-contracts.md).
+// the table-key hash and small-map candidates, rejected on MSVC. Phase 3.3 accepted the allocator
+// below (mimalloc under Memory::) as the default on Windows (MSVC ABI) and Linux, under the revised
+// allocator rule, and deleted its values 2 and 3 (kb/project/container-contracts.md, D015).
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -53,26 +53,23 @@
 #error "FORK_BACKEND_SELFTEST must be 0 or 1."
 #endif
 
-// General allocator under Memory::alloc_static and friends (ALLOC-01,
-// kb/project/mimalloc-allocator.md). Default 0: 1 rejected on MSVC in Phase 3, 2 in Phase 3.1.
+// General allocator under Memory::alloc_static and friends (ALLOC-01, ALLOC-05,
+// kb/project/mimalloc-allocator.md, D015 in docs/core-modernization/decisions.md).
 // 0: the C runtime malloc, calloc, realloc and free (upstream).
 // 1: mimalloc (thirdparty/mimalloc), called directly from core/os/memory.cpp. It is
-//    compiled by core/os/fork_mimalloc.c, which is empty with 0. Nothing is overridden.
-// 2: 1 plus freed memory returned to the OS sooner: core/os/memory.cpp sets mimalloc's
-//    purge_delay to 0 (immediate purge) with mi_option_set at static initialization
-//    (ALLOC-03, kb/project/mimalloc-allocator.md).
-// 3: Linux only, exploratory, never a default: mimalloc exports malloc, calloc, realloc,
-//    free, the aligned and POSIX variants and operator new/delete for the whole process,
-//    third-party code included. core/os/memory.cpp keeps its C runtime calls, which then
-//    reach mimalloc.
+//    compiled by core/os/fork_mimalloc.c, which is empty with 0. Nothing is overridden:
+//    malloc, free, operator new and delete stay the C runtime's.
+// 1 is the default on Windows with the MSVC ABI and on Linux since Phase 3.3 (the revised
+// allocator rule); every other platform (Android, macOS, iOS, the Web, MinGW) keeps 0 until a
+// build is checked there. Values 2 (purge setting) and 3 (Linux process-wide override) were
+// deleted in Phase 3.3.
 #ifndef FORK_BACKEND_ALLOCATOR
+#if (defined(_WIN32) && defined(_MSC_VER)) || (defined(__linux__) && !defined(__ANDROID__))
+#define FORK_BACKEND_ALLOCATOR 1
+#else
 #define FORK_BACKEND_ALLOCATOR 0
 #endif
-#if !(FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1 || FORK_BACKEND_ALLOCATOR == 2 || FORK_BACKEND_ALLOCATOR == 3)
-#error "FORK_BACKEND_ALLOCATOR must be 0, 1, 2 or 3."
 #endif
-// Windows builds use the static C runtime (/MT), and mimalloc's Windows override needs its
-// redirect DLL and the DLL runtime; macOS and MinGW are not tried either.
-#if FORK_BACKEND_ALLOCATOR == 3 && !(defined(__linux__) && (defined(__GNUC__) || defined(__clang__)))
-#error "FORK_BACKEND_ALLOCATOR=3 replaces malloc for the whole process and is Linux-only (GCC or Clang)."
+#if !(FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1)
+#error "FORK_BACKEND_ALLOCATOR must be 0 or 1."
 #endif

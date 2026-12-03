@@ -779,7 +779,8 @@ Files extracted from upstream source:
 - `src/` (all files, no readme)
 - `LICENSE`
 
-Compiled only when `FORK_BACKEND_ALLOCATOR` is 1 (`core/templates/fork_backends.h`),
+Compiled when `FORK_BACKEND_ALLOCATOR` is 1 (`core/templates/fork_backends.h`), the
+default on Windows (MSVC ABI) and Linux since Phase 3.3, so it ships in those binaries;
 as `src/static.c` included by `core/os/fork_mimalloc.c`; `core/os/memory.cpp` then
 calls it directly. Nothing overrides `malloc` or `operator new`.
 

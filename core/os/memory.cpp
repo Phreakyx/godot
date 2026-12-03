@@ -41,18 +41,11 @@
 
 #include <cstdlib>
 
-// Values 1 and 2 call mimalloc directly; 3 keeps the C runtime calls, which mimalloc exports.
-#define FORK_MEMORY_MIMALLOC_DIRECT (FORK_BACKEND_ALLOCATOR != 0 && FORK_BACKEND_ALLOCATOR != 3)
+// Value 1 calls mimalloc directly; 0 keeps upstream's C runtime calls.
+#define FORK_MEMORY_MIMALLOC_DIRECT (FORK_BACKEND_ALLOCATOR == 1)
 
 #if FORK_MEMORY_MIMALLOC_DIRECT
 #include "thirdparty/mimalloc/include/mimalloc.h"
-#endif
-
-#if FORK_BACKEND_ALLOCATOR == 2
-// ALLOC-03: the Phase 3.1 purge sweep kept only purge_delay 0 (immediate purge) within noise of the
-// control's gdbench peak with the script:script gain intact. mi_option_set, not mi_option_set_default:
-// an explicitly set option wins over MIMALLOC_PURGE_DELAY, so the environment cannot change a shipped build.
-[[maybe_unused]] static const bool fork_mimalloc_purge_delay_set = (mi_option_set(mi_option_purge_delay, 0), true);
 #endif
 
 // Fork: bench-only layout twin (kb/tooling/benchmark-protocol.md). FORK_LAYOUT_PAD=K (1 to 3), set only
@@ -120,13 +113,6 @@ static _FORCE_INLINE_ void *_fork_sys_realloc(void *p_memory, size_t p_bytes) {
 		return nullptr;
 	}
 	return mi_realloc(p_memory, p_bytes);
-#elif FORK_BACKEND_ALLOCATOR == 3
-	// mimalloc's exported realloc keeps a zero-size block where glibc frees.
-	if (p_bytes == 0) {
-		free(p_memory);
-		return nullptr;
-	}
-	return realloc(p_memory, p_bytes);
 #else
 	return realloc(p_memory, p_bytes);
 #endif
