@@ -277,6 +277,62 @@ reads it: rows outside the rule are counted in one `INFO <n> rows outside
 the allocator rule` line and never judged, every other row follows the
 order above. The rule is the `RULES["allocator"]` entry in `bench.py`.
 
+## Official reference side (BENCH-15, Phase 3.3)
+
+`compare --reference <40-hex sha>` runs official Godot next to the fork,
+as the extra side `official`. Phase 3.3 uses
+`7c97c297793ce4711679491d34693a5719a79ebe`, Godot 4.8-rc1 (the second
+parent of the sync merge `11d1001d21`).
+
+- **Built as users get it, with the fork's flags.** `ensure_worktree()`
+  checks the commit out in `devtools/out/bench/wt/7c97c29` (`git worktree
+  add --detach`, HEAD checked against the sha, `custom.py` copied in) and
+  `build.ps1 -Bench -SourceRoot <worktree>` builds it there: MSVC,
+  `production=yes`, `debug_symbols=yes`, `disable_path_overrides=no`,
+  extra suffix `bench`. Upstream code builds as C++17 (its own
+  SConstruct). The sha must be 40 hex digits and a commit object, else the
+  runner exits 2. No side for the downloaded godot-builds binary (D-12: it
+  is MinGW-built, so it would mix a compiler difference into the code
+  difference; the compiler question is Phase 3.4's).
+- **Never judged.** The side runs before the control in every round
+  (`<candidates>, official, control`, reversed on even rounds). Its rows
+  never go through a floor or `verdict()`: `<series>/official/summary.csv`
+  has rule `info`, verdict `INFO`, empty floor columns and `ratio`, its
+  median over the control's (above 1: the fork is faster on a time metric,
+  smaller on memory). The candidates' summaries and verdicts are the same
+  with and without it. Its cold processes never change the round plan
+  (n comes from the candidates' and the control's), but their seconds
+  count in the planned minutes.
+- **n/a rows (D-10).** It has no tests build, so `micro_engine` reads
+  `n/a (official: no tests/fork)`, and no `fork/alloc_count` monitor, so
+  its counts read n/a. A workload whose official cold process fails (an
+  `ERROR` line, a script error, an exit code) is skipped on official for
+  the rest of the series: `NA official <spec> <build>: <reason>`,
+  `meta.json` `reference_na`, and its rows read `n/a (official:
+  <reason>)`. Candidate and control failures are handled as before.
+- **The level .pck (D-11).** By default every side runs the one `.pck` the
+  fork's control editor exports. `--pck LABEL=PATH` (aa and compare,
+  repeatable) gives one side its own; `override.cfg` is written next to
+  every `.pck` used, and `meta.json` `level` records per label the path,
+  sha256, size and `exported_by` (the editor exe, or `--pck`).
+
+Dry runs on 2026-12-03, before the Phase 3.3 idle window (smokes at
+`--max-load 50`, decide nothing): the official editor starts
+`misc/large_world_test_project` headless (`editor_startup`) with no
+`ERROR` line, although the project uses fork classes (`GrassField3D`,
+`VoxelField3D`) in scripts; and official `template_release` runs the
+`.pck` the fork's control editor exported, cold round clean. So every
+side runs the same level bytes and no second export was needed; the
+outcome is in `devtools/out/bench/p33-state/official.txt` (gitignored).
+The official editor and `template_release` build in about 5 and 3
+minutes. A smoke of `scene:instance:10000` (`template_release`) with
+`layout1` planned n = 11 with the official side present.
+
+`layoutK=FORK_LAYOUT_PAD=K` is allowed as a candidate: it is the layout
+twin binary itself, built with the same flags, so it replaces nothing
+(any other defines under a `layoutK` name are still refused, IN-04). It
+is the smoke candidate of the Phase 3.3 plans.
+
 # Machine
 
 - Intel i9-14900K (8 P-cores with HT, 16 E-cores, 32 logical CPUs),
@@ -396,8 +452,9 @@ Cheap workloads (a process under 3 s) get n = 11; costly ones n = 5.
   (Windows Desktop, all resources; the demo ships none and ignores the
   file) into the copy and runs `--export-pack bench <series>/tps-demo.pck`;
   no export templates are needed for a pack. Every binary of the series, on
-  editor and `template_release`, runs that one `.pck` with `--main-pack`.
-  `meta.json` `level` records its SHA-256, its size and the number of
+  editor and `template_release`, runs that one `.pck` with `--main-pack`
+  (a side given `--pck` runs its own, D-11). `meta.json` `level` records
+  per label its SHA-256, its size, who exported it and the number of
   files the editor changed in the copy (`git status --porcelain`).
   `override.cfg` next to the `.pck` pins what the project leaves open
   without editing it: 14 workers, vsync off, `max_fps` 0, windowed
@@ -773,6 +830,8 @@ started in the same second as another gets a `-2` suffix):
 - `counts.csv` (same place): per workload, count and build type the range
   of the candidate's and the control's counts and the count verdict.
   `bench.py verdict --series <series>/<name>` reads one candidate.
+- With `--reference`: `<series>/official/summary.csv` and `counts.csv`
+  (information only, with `ratio`), and `reference_na` in `meta.json`.
 - `meta.json`: commit, dirty flag and the sha256 of `git diff HEAD`, the
   binaries in round-1 order with their commit, `build.ps1` and SCons
   arguments and cppdefines, MSVC toolset and Visual Studio versions, CPU
@@ -974,7 +1033,8 @@ Options of `aa` and `compare`: `--workloads`, `--builds` (default
 `--candidate NAME=DEFINES` (required, repeatable, 2026-12-02: NAME is the
 candidate's label, `build.ps1 -Variant` and binary `bench.<NAME>`; the
 space-separated macros after the first `=` are its defines),
-`--base-defines`, `--build-only` and `--target` (the workloads, or single
+`--base-defines`, `--build-only`, `--reference` (the official side,
+above), `--pck LABEL=PATH` (aa too) and `--target` (the workloads, or single
 cases such as `micro/<case>` or `gdbench/<case>`, judged by the accept
 rule; the others get the regression rule). Later plans add
 their workloads and options to [the runner README](../../devtools/bench/README.md).

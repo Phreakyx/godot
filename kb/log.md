@@ -1,5 +1,20 @@
 # Update log
 
+## 2026-12-03 (Phase 3.3: the official Godot reference side)
+
+* **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): new
+  section "Official reference side (BENCH-15, Phase 3.3)": `compare
+  --reference <sha>` builds official Godot 4.8-rc1 (`7c97c29779`) in its
+  own worktree with the fork's flags and runs it as the side `official`,
+  never judged (rule `info`, verdict `INFO`, `ratio` = its median over the
+  control's), outside the round plan; D-10 n/a rows (no tests build, no
+  allocation counts, a failed cold process skips the workload on official
+  for the series); D-11 and `--pck LABEL=PATH`; no godot-builds binary
+  side (D-12). Dry runs: the official editor starts the large-world
+  project cleanly and official runs the fork-exported level `.pck`, so
+  one `.pck` serves every side. `layoutK=FORK_LAYOUT_PAD=K` is a valid
+  candidate again (it is the twin itself).
+
 ## 2026-12-03 (Phase 3.3: the allocator rule, before measuring)
 
 * **Updated**: [mimalloc allocator](/project/mimalloc-allocator.md): new

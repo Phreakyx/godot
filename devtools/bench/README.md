@@ -28,17 +28,33 @@ python devtools/bench/bench.py compare --build-only --candidate x1=FORK_BACKEND_
 python devtools/bench/bench.py compare --base-defines "FORK_BACKEND_A=1" --candidate x1=FORK_BACKEND_X=1 \
     --target script:script --workloads all
 python devtools/bench/bench.py verdict --series devtools/out/bench/<series>/x1 --rows script:script@template_release
+python devtools/bench/bench.py compare --reference 7c97c297793ce4711679491d34693a5719a79ebe     --candidate x1=FORK_BACKEND_X=1 --target script:script --workloads all
 python devtools/bench/test_bench.py
 ```
 
 - `--candidate NAME=DEFINES` (compare and micro, repeatable) adds a candidate: NAME (lowercase
   letters, digits and `_`, unique, not `control`, `aa`, `build`, `counters`, `editor_cache`,
-  `editor_startup`, `editor_project`, `official`, `layout1` to `layout3` or `b<6 hex>`) is
+  `editor_startup`, `editor_project`, `official`, `b<6 hex>`, or `layout1` to `layout3` except as
+  `layoutK=FORK_LAYOUT_PAD=K`, the layout twin itself, which smoke runs use) is
   its label, its `build.ps1 -Variant` and binary `bench.<NAME>` (micro: its build directory); the
   space-separated macros after the first `=` are its defines (`alloc2=FORK_BACKEND_ALLOCATOR=2`).
   Round 1 runs the candidates in the order given, then the control; even rounds run the reverse.
   Each candidate is judged against the control as if it ran alone and gets its own block
   (`CANDIDATE <name>: <defines>`), `summary.csv` and `counts.csv` in `<series>/<name>/`.
+- `compare --reference <40-hex sha>` adds official Godot as the side `official`: `git worktree
+  add` of that commit in `devtools/out/bench/wt/<sha7>` (`custom.py` copied in), built there with
+  the same `build.ps1 -Bench` flags (`-SourceRoot`), run before the control in every round
+  (`<candidates>, official, control`), and never judged: no floor, no verdict, its cold round never
+  changes the round plan (its seconds count in the budget). `<series>/official/summary.csv` has
+  rule `info`, verdict `INFO` and `ratio` (its median / the control's) per row. It has no tests
+  build: `micro_engine` reads `n/a (official: no tests/fork)`; a workload whose official cold
+  process fails is skipped on official for the rest of the series and reads `n/a (official:
+  <reason>)` (`NA official <spec> <build>: <reason>`, `meta.json` `reference_na`). The official
+  allocation counts read n/a (no `fork/alloc_count` monitor).
+- `--pck LABEL=PATH` (aa and compare, repeatable) gives one side its own level `.pck`; the control
+  editor exports one only for the sides without. `override.cfg` is written next to every `.pck`
+  used; `meta.json` `level` records per label the path, sha256, size and `exported_by` (the
+  editor exe, or `--pck`).
 - `compare --build-only` builds what the series needs and prints one `BUILT <label> <binary>` line
   per binary, without measuring or the load and clock checks (the disk check stays).
   `--base-defines` (compare and micro) builds the control as variant `b<6 hex of the SHA-1 of the
@@ -88,7 +104,8 @@ python devtools/bench/test_bench.py
   `level` series fetches what it needs too.
 - A `level` series first imports the fetched demo with the control editor bench build and exports
   `devtools/out/bench/<series>/tps-demo.pck` with `override.cfg` next to it (about 570 MB per
-  series; delete old series directories). Every binary runs that `.pck` with `--main-pack`.
+  series; delete old series directories). Every binary runs that `.pck` with `--main-pack`, except
+  a side given its own with `--pck`.
 - `micro` builds `micro/containers_bench.cpp` per side with MSVC from the tree (`--aa`: control
   and a second control build; else every `--candidate` with its defines, then the control) and runs the case matrix in one process per sample (about 12 s): HashMap,
   AHashMap, HashSet, RBMap, RBSet with `i64`, `ptr` and `str` keys and ops `insert`, `hit`,

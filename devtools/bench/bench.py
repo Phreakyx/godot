@@ -11,10 +11,12 @@
 `check` reads the machine state (power plan, core parking, idle compilers, bench-CPU load, Game Mode,
 the runner lock) and prints every value. `aa` builds a control (extra_suffix bench) and an A/A twin
 (bench.aa) and measures the noise floor. `compare` runs one or more candidates (same source plus their
-defines, binary bench.<name>) and one shared same-source control; no other commit is built. Each
-candidate is judged against the control alone, into <series>/<name>/summary.csv and counts.csv. Every
-series runs one discarded cold round, plans its rounds within --budget, then alternates the order
-([candidates..., control], reversed on even rounds).
+defines, binary bench.<name>) and one shared same-source control. Each candidate is judged against the
+control alone, into <series>/<name>/summary.csv and counts.csv. `--reference <sha>` adds official Godot,
+built from that commit in its own worktree with the same flags, as the side `official`: run, never
+judged, its medians and ratios in <series>/official/. Every series runs one discarded cold round, plans
+its rounds within --budget, then alternates the order ([candidates..., official, control], reversed on
+even rounds).
 `profile` samples one workload on the existing bench control exe with devtools/profile/sampler.exe and
 writes its TSV, analyze.py summary and family shares under devtools/out/bench/profile/.
 On Linux (bench_linux.py) the same commands build with scons (--compiler gcc|clang), `--counters` adds one
@@ -493,28 +495,50 @@ worker_pool/max_threads={GAME_WORKERS}
 """
 
 
-def prepare_level(out, mask):
-    """D-10: the control editor imports the fetched copy and exports one .pck for every binary of the series."""
-    src, pin = fetch_git("tps-demo"), PINS["tps-demo"]
-    editor = osb.engine_exe("editor", "bench")
-    if not editor.is_file():
-        raise RuntimeError(f"Missing {editor.relative_to(ROOT)}: the level is exported with the control editor")
-    pck = out / "tps-demo.pck"
-    pck.unlink(missing_ok=True)
-    (src / "export_presets.cfg").write_text(LEVEL_PRESET, encoding="utf-8")  # gitignored by the demo
-    for step in (["--import"], ["--export-pack", "bench", str(pck)]):
-        result = osb.run_pinned([str(editor), "--headless", "--path", str(src), *step], ROOT, mask, 3600)
-        if result["returncode"] != 0 or result["timed_out"]:
-            tail = "\n".join(result["output"].splitlines()[-20:])
-            raise RuntimeError(f"Level {step[0]} failed (exit {result['returncode']}):\n{tail}")
-    if not pck.is_file():
-        raise RuntimeError(f"--export-pack wrote no {pck.name}")
-    (out / "override.cfg").write_text(LEVEL_OVERRIDE, encoding="utf-8")
-    changed = git("status", "--porcelain", root=src).decode().splitlines()
-    return pck, {"repository": pin["url"], "commit": pin["commit"], "license": pin["license"],
-                 "pck_sha256": sha_file(pck), "pck_bytes": pck.stat().st_size,
-                 "editor_changed_files": len(changed), "robots": LEVEL_ROBOTS, "frames": LEVEL_FRAMES,
-                 "exported_by": editor.name}
+def prepare_level(out, mask, labels, given=None):
+    """D-10/D-11: label -> .pck. --pck gives a label its own .pck; the control editor imports the fetched copy and
+    exports one .pck for every other label (only when there is one). Returns (label -> pck, label -> meta)."""
+    pin, level, exported_by, changed = PINS["tps-demo"], dict(given or {}), {}, None
+    missing = [label for label in labels if label not in level]
+    if missing:
+        src = fetch_git("tps-demo")
+        editor = osb.engine_exe("editor", "bench")
+        if not editor.is_file():
+            raise RuntimeError(f"Missing {editor.relative_to(ROOT)}: the level is exported with the control editor")
+        pck = out / "tps-demo.pck"
+        pck.unlink(missing_ok=True)
+        (src / "export_presets.cfg").write_text(LEVEL_PRESET, encoding="utf-8")  # gitignored by the demo
+        for step in (["--import"], ["--export-pack", "bench", str(pck)]):
+            result = osb.run_pinned([str(editor), "--headless", "--path", str(src), *step], ROOT, mask, 3600)
+            if result["returncode"] != 0 or result["timed_out"]:
+                tail = "\n".join(result["output"].splitlines()[-20:])
+                raise RuntimeError(f"Level {step[0]} failed (exit {result['returncode']}):\n{tail}")
+        if not pck.is_file():
+            raise RuntimeError(f"--export-pack wrote no {pck.name}")
+        changed = len(git("status", "--porcelain", root=src).decode().splitlines())
+        level.update(dict.fromkeys(missing, pck))
+        exported_by.update(dict.fromkeys(missing, editor.name))
+    digests = {}
+    for pck in set(level.values()):  # Godot reads override.cfg from the main pack's directory
+        (pck.parent / "override.cfg").write_text(LEVEL_OVERRIDE, encoding="utf-8")
+        digests[pck] = sha_file(pck)
+    info = {label: {"path": rel(pck), "pck_sha256": digests[pck], "pck_bytes": pck.stat().st_size,
+                    "exported_by": exported_by.get(label, "--pck"), "repository": pin["url"], "commit": pin["commit"],
+                    "license": pin["license"], "robots": LEVEL_ROBOTS, "frames": LEVEL_FRAMES,
+                    **({"editor_changed_files": changed} if label in exported_by else {})}
+            for label, pck in level.items() if label in labels}
+    return level, info
+
+
+def print_level(info):
+    """One LEVEL line per distinct .pck."""
+    for sha in dict.fromkeys(i["pck_sha256"] for i in info.values()):
+        users = [label for label, i in info.items() if i["pck_sha256"] == sha]
+        first = info[users[0]]
+        changed = first.get("editor_changed_files")
+        print(f"LEVEL {sha[:16]} ({first['pck_bytes'] / 1048576:.0f} MB) for {', '.join(users)},"
+              f" exported by {first['exported_by']}"
+              + ("" if changed is None else f", {changed} files changed by the editor in the copy"), flush=True)
 
 
 def prepare_scene_project():
@@ -552,7 +576,7 @@ def gdbench_command(exe, params, ctx):
 
 def level_command(exe, params, ctx):
     # Windowed on Vulkan (render-thread CPU needs a window); no audio device, so no audio thread or sound.
-    return [str(exe), "--main-pack", str(ctx["level"]), "--script", str(LEVEL_SCRIPT), "--fixed-fps", "60",
+    return [str(exe), "--main-pack", str(ctx["level"][ctx["label"]]), "--script", str(LEVEL_SCRIPT), "--fixed-fps", "60",
             "--rendering-driver", "vulkan", "--resolution", "1920x1080", "--audio-driver", "Dummy", "--",
             f"--frames={ctx.get('frames', LEVEL_FRAMES)}", f"--robots={LEVEL_ROBOTS}"]
 
@@ -898,7 +922,12 @@ CANDIDATE_NAME = re.compile(r"[a-z0-9_]+")
 # Not candidate names: the other sides, and the series subdirectories a candidate's outputs would land in.
 RESERVED_NAMES = ("control", "aa", "build", "counters", "editor_cache", "editor_startup", "editor_project", "official")
 # Binary suffixes a candidate name would collide with: the layout twins and the baseline control (03.1-REVIEW IN-04).
+# layoutK=FORK_LAYOUT_PAD=K is the twin itself (same binary, same flags), so it stays a valid smoke candidate.
 SUFFIX_NAMES = re.compile(r"layout[1-3]|b[0-9a-f]{6}")
+
+
+def is_layout_twin(name, defines):
+    return re.fullmatch(r"layout[1-3]", name) is not None and defines.strip() == f"FORK_LAYOUT_PAD={name[-1]}"
 
 
 def parse_candidates(values):
@@ -906,13 +935,37 @@ def parse_candidates(values):
     pairs, seen = [], set()
     for value in values:
         name, _, defines = value.partition("=")
-        if (not CANDIDATE_NAME.fullmatch(name) or name in RESERVED_NAMES or SUFFIX_NAMES.fullmatch(name)
+        if (not CANDIDATE_NAME.fullmatch(name) or name in RESERVED_NAMES
+                or (SUFFIX_NAMES.fullmatch(name) and not is_layout_twin(name, defines))
                 or name in seen or not defines.strip()):
             raise ValueError(f"--candidate {value!r}: needs NAME=DEFINES with a unique NAME of a-z, 0-9 and _"
-                             f" (not {', '.join(RESERVED_NAMES)}, layout1-3 or b<6 hex>) and non-empty DEFINES")
+                             f" (not {', '.join(RESERVED_NAMES)}, b<6 hex>, or layout1-3 unless it is"
+                             " layoutK=FORK_LAYOUT_PAD=K) and non-empty DEFINES")
         seen.add(name)
         pairs.append((name, defines.strip()))
     return pairs
+
+
+REFERENCE_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def object_type(sha):
+    try:
+        return git("cat-file", "-t", sha).decode().strip()
+    except subprocess.CalledProcessError:
+        return None
+
+
+def parse_pcks(values, labels):
+    """--pck LABEL=PATH: label -> absolute .pck path (the engine resolves relative paths from its project)."""
+    pcks = {}
+    for value in values:
+        label, _, path = value.partition("=")
+        if label not in labels or label in pcks or not Path(path).is_file():
+            raise ValueError(f"--pck {value!r}: needs LABEL=PATH with one of {', '.join(labels)} (once each) and an"
+                             " existing file")
+        pcks[label] = Path(path).resolve()
+    return pcks
 
 
 def write_candidate(out, label, summary, count_rows):
@@ -935,8 +988,8 @@ def print_rules(n):
 
 
 def ensure_worktree(sha, create):
-    """A commit in its own git worktree, so the live tree stays as it is; custom.py copied in. Unused since
-    series have no previous side (2026-12-02); kept for Phase 3.3's official Godot reference side."""
+    """A commit in its own git worktree, so the live tree stays as it is; custom.py copied in. Builds the official
+    reference side (compare --reference, BENCH-15)."""
     path = OUT / "wt" / sha[:7]
     if not path.is_dir():
         if not create:
@@ -964,12 +1017,14 @@ def write_csv(path, rows):
 
 
 def run_series(args, sides):
-    """sides: the binaries in round-1 order, each {label, suffix, variant, defines, commit}, all built from the
-    live tree; in compare the control is last and every other side is a candidate."""
+    """sides: the binaries in round-1 order, each {label, suffix, variant, defines, commit}, built from the live
+    tree or from side["root"] (a worktree); in compare the control is last and every other side is a candidate,
+    except a side with "reference" (compare --reference): built from its worktree, run, never judged (BENCH-15)."""
     mode = args.command
     workloads = [(spec, *parse_workload(spec)) for spec in args.workloads.split(",")]
     builds = args.builds.split(",")
     labels = [side["label"] for side in sides]
+    ref = next((side["label"] for side in sides if side.get("reference")), None)
     mask = osb.p_core_mask()
     base = getattr(args, "base_defines", "")
     control_variant = next(s["variant"] for s in sides if s["label"] == "control")
@@ -987,12 +1042,16 @@ def run_series(args, sides):
         raise RuntimeError(f"{checks['disk_free_gb']} GB free on the repository's disk, below {MIN_BUILD_FREE_GB} GB:"
                            " a bench variant writes about 3 GB of objects and a 0.7 GB pdb; delete the objects"
                            " (bin/obj/**/*.<variant>.obj) of variants you no longer need")
+    def has(side, tests):  # the reference has no tests build (no tests/fork, D-10)
+        return not (tests and side.get("reference"))
+
     if not args.skip_build:
         for build, tests in kinds:
             for side in sides:
-                osb.build(build, side["variant"], side["defines"], None, tests)
-    exes = {(b, s["label"], t): osb.engine_exe(b, s["suffix"] + (".tests" if t else ""))
-            for b, t in kinds for s in sides}
+                if has(side, tests):
+                    osb.build(build, side["variant"], side["defines"], side.get("root"), tests)
+    exes = {(b, s["label"], t): osb.engine_exe(b, s["suffix"] + (".tests" if t else ""), s.get("root", ROOT))
+            for b, t in kinds for s in sides if has(s, t)}
     missing = [str(exe.relative_to(ROOT)) for exe in exes.values() if not exe.is_file()]
     if missing:
         raise RuntimeError(f"Missing {', '.join(missing)}; run without --skip-build")
@@ -1010,9 +1069,8 @@ def run_series(args, sides):
     if "editor_startup" in names:
         prepare_editor_projects(out, labels)
     if "level" in names:
-        ctx["level"], level_info = prepare_level(out, mask)
-        print(f"LEVEL {level_info['pck_sha256'][:16]} ({level_info['pck_bytes'] / 1048576:.0f} MB),"
-              f" {level_info['editor_changed_files']} files changed by the editor in the copy", flush=True)
+        ctx["level"], level_info = prepare_level(out, mask, labels, getattr(args, "pck_labels", None))
+        print_level(level_info)
     meta = {
         **machine_meta(mask), **checks,
         "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -1023,12 +1081,12 @@ def run_series(args, sides):
             {
                 "build": build, "label": s["label"], "exe": exes[build, s["label"], tests].name, "commit": s["commit"],
                 "build_ps1_args" if os.name == "nt" else "build_command":
-                    osb.build_args(build, s["variant"], s["defines"], None, tests),
+                    osb.build_args(build, s["variant"], s["defines"], s.get("root"), tests),
                 "scons_args": osb.scons_args(build, s["variant"], s["defines"], tests),
                 "cppdefines": osb.bench_defines(s["defines"]),
             }
             for build, tests in kinds
-            for s in sides
+            for s in sides if has(s, tests)
         ],
     }
     if "gdbench" in names:
@@ -1037,6 +1095,15 @@ def run_series(args, sides):
         meta["level"] = level_info
 
     raw, values, clocks, temps, cold_s = [], {}, {}, {}, {}  # values: (item, metric, build, label) -> {round: value}
+    ref_cold = {}  # the reference's cold seconds: counted in the budget, never in the round plan
+    # (spec, build) -> why the reference skips it for the whole series (D-10, and its failed cold processes).
+    na = {(spec, b): "no tests/fork" for spec, name, _ in workloads if ref and is_tests(name)
+          for b in builds if runs_on(name, b)}
+    for spec in dict.fromkeys(spec for spec, _ in na):
+        print(f"NA {ref} {spec}: no tests/fork (D-10)", flush=True)
+
+    def skipped(label, spec, build):
+        return label == ref and (spec, build) in na
     counts = {}  # (item, count, build, label) -> {round: count}; a binary without the counter has none
     # item label -> (spec, name, params, item_def): every workload's process item, plus the cases found.
     items = {spec: (spec, name, params, item_def(spec, name, params, spec)) for spec, name, params in workloads}
@@ -1051,7 +1118,7 @@ def run_series(args, sides):
         }
 
     def record(rnd, position, label, build, spec, name, params, result, wall, call):
-        """Rows for one process; returns what the progress line shows."""
+        """Rows for one process; returns what the progress line shows and why the process failed (None: it didn't)."""
         fields = process_fields(spec, name, result, call, expected.get(spec, ()))
         if rnd == 0 and WORKLOADS[name].get("cases"):
             expected.setdefault(spec, set()).update(k for k, (f, _) in fields.items() if k != spec and f is not None)
@@ -1088,7 +1155,7 @@ def run_series(args, sides):
                     shown.append(f"{metric}={value:.1f}")
         if len(fields) > 1:
             shown.append(f"cases={len(fields) - 1} failed={len(failed_cases)}")
-        return shown, failed_cases
+        return shown, failed_cases, fields[spec][1]
 
     def run_round(rnd, order, specs):
         osb.ensure_idle()
@@ -1099,6 +1166,8 @@ def run_series(args, sides):
                 if not runs_on(name, build):
                     continue
                 for label in order:
+                    if skipped(label, spec, build):
+                        continue
                     position += 1
                     call = {**ctx, "label": label, "round": f"r{rnd}"}
                     command = WORKLOADS[name]["command"](exes[build, label, is_tests(name)], params, call)
@@ -1107,14 +1176,20 @@ def run_series(args, sides):
                     wall = time.perf_counter() - start
                     if result["child_mask"] != mask:
                         raise RuntimeError(f"Child affinity {hex(result['child_mask'])}, expected {hex(mask)}")
-                    if rnd == 0:
+                    if rnd == 0 and label == ref:  # the reference never changes the round plan
+                        ref_cold[spec, build] = wall
+                    elif rnd == 0:
                         cold_s[spec] = max(cold_s.get(spec, 0.0), wall)
-                    shown, failed_cases = record(rnd, position, label, build, spec, name, params, result, wall, call)
+                    shown, failed_cases, reason = record(rnd, position, label, build, spec, name, params, result,
+                                                         wall, call)
                     tag = "cold" if rnd == 0 else f"r{rnd}"
                     print(f"[{tag}] {build:16} {spec} {label:9} {' '.join(shown)} cpu_s={result['cpu_s']:.2f}",
                           flush=True)
                     for line in failed_cases[:3]:
                         print(f"  FAILED {line}", flush=True)
+                    if rnd == 0 and label == ref and reason:  # the reference n/a rule: skipped from here on
+                        na[spec, build] = reason
+                        print(f"NA {ref} {spec} {build}: {reason}", flush=True)
         clocks[rnd] = UNAVAILABLE if sampler == UNAVAILABLE else probe(sampler.stop)
         temps[rnd] = probe(lambda: sampler.temperature_c)  # Linux hwmon; the Windows sampler has none
         shown = clocks[rnd] if clocks[rnd] == UNAVAILABLE else f"{clocks[rnd]:.0f} MHz"
@@ -1137,6 +1212,8 @@ def run_series(args, sides):
         spec, name, params = first
         for b in (b for b in builds if runs_on(name, b)):
             for s in labels:
+                if skipped(s, spec, b):
+                    continue
                 call = {**ctx, "label": s, "round": "workers"}
                 command = WORKLOADS[name]["command"](exes[b, s, is_tests(name)], params, call)
                 found[editor_mode][f"{b}/{s}"] = worker_count(command, mask, process_env(name, call))
@@ -1162,8 +1239,11 @@ def run_series(args, sides):
     total = 0.0
     for spec, name, _ in workloads:
         n, run_builds = n_of[spec], [b for b in builds if runs_on(name, b)]
-        processes = n * len(sides) * len(run_builds)
-        minutes = budget_minutes([(cold_s.get(spec, 0.0), n)], len(sides), len(run_builds))
+        judged = len(sides) - (ref is not None)
+        ref_runs = [ref_cold[spec, b] for b in run_builds if (spec, b) in ref_cold and (spec, b) not in na]
+        processes = n * (judged * len(run_builds) + len(ref_runs))
+        minutes = (budget_minutes([(cold_s.get(spec, 0.0), n)], judged, len(run_builds))
+                   + budget_minutes([(seconds, n) for seconds in ref_runs], 1, 1))
         total += minutes
         print(f"PLAN {spec:28} {cold_s.get(spec, 0.0):9.2f} {'costly' if costly(spec, name) else 'cheap':>6} {n:3}"
               f" {wins_needed(n):3} {processes:9} {minutes:7.1f}")
@@ -1171,6 +1251,8 @@ def run_series(args, sides):
     meta["plan"] = {s: {"seconds": round(cold_s.get(s, 0.0), 3), "n": n_of[s], "k": wins_needed(n_of[s])}
                     for s in n_of}
     meta["plan_minutes"] = round(total, 2)
+    if ref:
+        meta["reference_na"] = {f"{spec}@{b}": reason for (spec, b), reason in na.items()}
     (out / "meta.json").write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
     if total > args.budget:
         raise RuntimeError(f"The plan takes {total:.1f} min, above --budget {args.budget:g}: run fewer workloads"
@@ -1181,7 +1263,7 @@ def run_series(args, sides):
     for rnd in range(1, max(n_of.values()) + 1):
         order = labels if rnd % 2 else labels[::-1]  # odd rounds in round-1 order, even rounds reversed
         run_round(rnd, order, [w for w in workloads if n_of[w[0]] >= rnd])
-    found_counters = counter_pass(workloads, builds, labels, exes, ctx, mask, out) if args.counters else None
+    found_counters = counter_pass(workloads, builds, labels, exes, ctx, mask, out, skipped) if args.counters else None
 
     flags = clock_flags(clocks)
     for entry in raw:
@@ -1209,17 +1291,21 @@ def run_series(args, sides):
             write_csv(out / "counts.csv", count_rows)
         print(f"\nraw.csv, summary.csv and meta.json in {out}")
         return
-    for side in sides[:-1]:  # each candidate against the shared control, as if it ran alone
+    for side in sides[:-1]:  # each candidate against the shared control, as if it ran alone; the reference unjudged
         label = side["label"]
-        print(f"\nCANDIDATE {label}: {side['defines']}")
-        summary = summarize_compare(args, ordered, builds, values, n_of, meta, label)
+        if side.get("reference"):
+            print(f"\nREFERENCE {label}: {side['commit'][:10]} (information only, never judged)")
+        else:
+            print(f"\nCANDIDATE {label}: {side['defines']}")
+        summary = summarize_compare(args, ordered, builds, values, n_of, meta, label,
+                                    na=na if side.get("reference") else None)
         if found_counters is not None:
             add_counter_columns(summary, found_counters, (label, "control"))
         write_candidate(out, label, summary, summarize_counts(mode, ordered, builds, counts, label))
     print(f"\nraw.csv and meta.json in {out}; summary.csv and counts.csv in {out / '<candidate>'}")
 
 
-def counter_pass(workloads, builds, labels, exes, ctx, mask, out):
+def counter_pass(workloads, builds, labels, exes, ctx, mask, out, skipped=lambda *_: False):
     """BENCH-08: one perf stat pass per binary and workload after the timed rounds, never part of a timed or
     memory sample. Returns (spec, build, label) -> counter values (None: not counted)."""
     found = {}
@@ -1228,6 +1314,8 @@ def counter_pass(workloads, builds, labels, exes, ctx, mask, out):
             if not runs_on(name, build):
                 continue
             for label in labels:
+                if skipped(label, spec, build):
+                    continue
                 call = {**ctx, "label": label, "round": "counters"}
                 command = WORKLOADS[name]["command"](exes[build, label, is_tests(name)], params, call)
                 path = out / "counters" / f"{profile_stem(spec, build)}.{label}.txt"
@@ -1345,8 +1433,12 @@ def pct(value):
     return value if isinstance(value, str) else f"{value * 100:.2f}%"
 
 
-def summarize_compare(args, items, builds, values, n_of, meta, label):
-    """One candidate (label) against the control; the other candidates' values are never read."""
+def summarize_compare(args, items, builds, values, n_of, meta, label, na=None):
+    """One candidate (label) against the control; the other candidates' values are never read. With na (the
+    reference's (spec, build) -> n/a reason) the side is information only: no floor or verdict() is read, every row
+    is rule "info", verdict "INFO" (or n/a with the reason), plus ratio = its median / the control's (BENCH-15)."""
+    if na is not None:
+        return summarize_reference(items, builds, values, label, na)
     floors = load_floors(args.floors)
     machine = floor_meta(meta)
     targets = set(args.target.split(","))
@@ -1395,6 +1487,40 @@ def summarize_compare(args, items, builds, values, n_of, meta, label):
                     "verdict": token,
                 })
             if runs_on(name, build):
+                print_info(item, d, build, values, (label, "control"))
+    return summary
+
+
+def summarize_reference(items, builds, values, label, na):
+    summary = []
+    for item, (spec, name, params, d) in items:
+        for build in sorted(builds):
+            for metric in sorted(d["metrics"]):
+                row = {"workload": item, "metric": metric, "build": build, "n": 0, "candidate_median": "",
+                       "control_median": "", "median_diff": "", "wins": "", "losses": "", "aa_floor": "",
+                       "layout_floor": "", "floor": "", "rule": "info", "verdict": "INFO", "ratio": ""}
+                summary.append(row)
+                if not runs_on(name, build) or (spec, build) in na:
+                    row["verdict"] = only_on(name) if not runs_on(name, build) else f"n/a ({label}: {na[spec, build]})"
+                    print(f"REF {item} {metric} {build}: {row['verdict']}")
+                    continue
+                ref, ctrl = (values.get((item, metric, build, side), {}) for side in (label, "control"))
+                diffs = paired_diffs(ctrl, ref)
+                row["n"] = len(diffs)
+                row["wins"], row["losses"] = wins_losses(diffs)
+                if diffs:
+                    row["median_diff"] = statistics.median(diffs)
+                if ref:
+                    row["candidate_median"] = statistics.median(ref.values())
+                if ctrl:
+                    row["control_median"] = statistics.median(ctrl.values())
+                if ref and ctrl:
+                    row["ratio"] = row["candidate_median"] / row["control_median"]
+                ref_m, ctrl_m, ratio = (f"{row[k]:.3f}" if row[k] != "" else "n/a"
+                                        for k in ("candidate_median", "control_median", "ratio"))
+                print(f"REF {item} {metric} {build}: {label} {ref_m}, control {ctrl_m};"
+                      f" ratio {label}/control {ratio} (information only)", flush=True)
+            if runs_on(name, build) and (spec, build) not in na:
                 print_info(item, d, build, values, (label, "control"))
     return summary
 
@@ -1734,7 +1860,7 @@ def run_profile(args, _sides):
     if name == "editor_startup":
         prepare_editor_projects(out, [ctx["label"]])
     if name == "level":
-        ctx["level"], _ = prepare_level(out, mask)
+        ctx["level"], _ = prepare_level(out, mask, [ctx["label"]])
     form = w["profile"]
     if form == "frames":
         ctx["frames"] = PROFILE_FRAMES
@@ -1858,6 +1984,9 @@ def main():
         series.add_argument("--out", default=None)
         series.add_argument("--counters", action="store_true",
                             help="Linux: one perf stat pass per binary and workload after the rounds (not judged)")
+        series.add_argument("--pck", action="append", default=[], metavar="LABEL=PATH",
+                            help="repeatable: the level .pck of one side (D-11); the control editor exports one for"
+                                 " the sides without")
     aa.add_argument("--write-floors", action="store_true", help="merge the measured floors into --floors")
     aa.add_argument("--layout", type=int, choices=(1, 2, 3), default=None,
                     help="layout floor: the twin is the control plus FORK_LAYOUT_PAD=K (binary bench.layoutK);"
@@ -1873,6 +2002,9 @@ def main():
                               " every candidate with them plus its own")
     compare.add_argument("--build-only", action="store_true",
                          help="build the binaries the series needs, print BUILT lines and stop (no measuring)")
+    compare.add_argument("--reference", default=None, metavar="SHA",
+                         help="40-hex commit (official Godot) built in devtools/out/bench/wt/<sha7> with the same"
+                              " flags and run as the side 'official': information only, never judged (BENCH-15)")
     args = parser.parse_args()
     if getattr(args, "compiler", COMPILER) not in COMPILERS:
         parser.error(f"--compiler {args.compiler} does not build on this OS (use {' or '.join(COMPILERS)})")
@@ -1929,11 +2061,23 @@ def main():
         except ValueError as error:
             parser.error(str(error))
         base = args.base_defines.strip()
+        if base and any(SUFFIX_NAMES.fullmatch(name) for name, _ in pairs):
+            parser.error("A layoutK candidate is the layout twin binary: it takes no --base-defines")
         if base:
             control = {**control, "suffix": f"bench.{base_variant(base)}", "variant": base_variant(base),
                        "defines": base}
         sides = [{**control, "label": name, "suffix": f"bench.{name}", "variant": name,
                   "defines": " ".join(d for d in (base, defines) if d)} for name, defines in pairs] + [control]
+        if args.reference is not None:
+            if not (REFERENCE_SHA.fullmatch(args.reference) and object_type(args.reference) == "commit"):
+                parser.error(f"--reference {args.reference!r}: needs the full 40-hex sha of a commit")
+            sides.insert(-1, {"label": "official", "suffix": "bench", "variant": None, "defines": None,
+                              "commit": args.reference, "root": ensure_worktree(args.reference, not args.skip_build),
+                              "reference": True})
+    try:
+        args.pck_labels = parse_pcks(args.pck, [side["label"] for side in sides])
+    except ValueError as error:
+        parser.error(str(error))
     locked(args, run_series, sides)
 
 

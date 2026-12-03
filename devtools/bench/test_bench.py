@@ -212,6 +212,12 @@ class Candidates(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertRaisesRegex(ValueError, "layout"):
                     bench.parse_candidates([f"{name}=A=1"])
+        # The twin itself (the same binary as aa --layout K) stays a smoke candidate; other defines would replace it.
+        self.assertEqual(bench.parse_candidates(["layout1=FORK_LAYOUT_PAD=1"]), [("layout1", "FORK_LAYOUT_PAD=1")])
+        for value in ("layout1=FORK_LAYOUT_PAD=2", "layout3=FORK_LAYOUT_PAD=3 A=1", "b1a2b3c=FORK_LAYOUT_PAD=1"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "layout"):
+                    bench.parse_candidates([value])
 
     def test_two_candidates_from_one_control_get_independent_verdicts(self):
         item, metric, build = "scene:churn:10", "frame_ms_p50", "editor"
@@ -961,6 +967,77 @@ class EditorCache(unittest.TestCase):
             self.assertEqual(bench.editor_fields(ctx), ({"main_start_ms": 1500.0, "first_scan_ms": 250.0}, None))
             path.write_text(bench.json.dumps({**marks, bench.DOC_RUN_2: 9.0}), encoding="utf-8")
             self.assertEqual(bench.editor_fields(ctx), (None, "doc cache regenerated"))
+
+
+class Reference(unittest.TestCase):
+    """compare --reference: the official side is run and reported, never judged (BENCH-15); --pck (D-11)."""
+
+    META = {"msvc_toolset": "v", "compiler_version": "v", "bios": "b", "microcode": "m", "os_build": "1.1"}
+
+    def series(self, tmp, labels):
+        item, build = "scene:churn:10", "editor"
+        name, params = bench.parse_workload(item)
+        floors = Path(tmp) / "floors.json"
+        floors.write_text(bench.json.dumps({
+            prefix + bench.floor_key(name, "churn:10", m, build, bench.COMPILER): {
+                "floor": 0.02, "bias": 0.0, "n": 5, "compiler_version": "v", "bios": "b", "microcode": "m",
+                "os_build": "1.1"} for prefix in ("", bench.LAYOUT) for m in ("frame_ms_p50", "peak_ws_mb")}))
+        args = type("Args", (), {"floors": str(floors), "target": item})()
+        items = [(item, (item, name, params, bench.item_def(item, name, params, item)))]
+        scale = {"fast": 0.9, "official": 1.25, "control": 1.0}
+        values = {(item, m, build, label): {r: 10.0 * scale[label] for r in range(1, 6)}
+                  for m in ("frame_ms_p50", "peak_ws_mb") for label in labels}
+        return args, items, [build], values
+
+    def test_reference_rows_are_info_with_a_ratio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, items, builds, values = self.series(tmp, ("fast", "official", "control"))
+            rows = bench.summarize_compare(args, items, builds, values, {items[0][0]: 5}, self.META, "official", na={})
+        self.assertEqual([(r["rule"], r["verdict"], r["ratio"]) for r in rows], [("info", "INFO", 1.25)] * 2)
+        self.assertTrue(all(r["aa_floor"] == r["layout_floor"] == r["floor"] == "" for r in rows))
+
+    def test_reference_n_a_rows_carry_the_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, items, builds, values = self.series(tmp, ("control",))
+            na = {(items[0][0], "editor"): "ERROR: boom"}
+            rows = bench.summarize_compare(args, items, builds, values, {items[0][0]: 5}, self.META, "official", na=na)
+        self.assertEqual({r["verdict"] for r in rows}, {"n/a (official: ERROR: boom)"})
+        self.assertEqual({r["ratio"] for r in rows}, {""})
+
+    def test_candidate_rows_ignore_the_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args, items, builds, values = self.series(tmp, ("fast", "official", "control"))
+            alone = {k: v for k, v in values.items() if k[3] != "official"}
+            n_of = {items[0][0]: 5}
+            with_ref = bench.summarize_compare(args, items, builds, values, n_of, self.META, "fast")
+            without = bench.summarize_compare(args, items, builds, alone, n_of, self.META, "fast")
+        self.assertEqual(with_ref, without)
+        self.assertEqual([r["verdict"] for r in with_ref], ["ACCEPT", "WITHIN-NOISE"])
+        self.assertNotIn("ratio", with_ref[0])
+
+    def test_reference_needs_a_full_commit_sha(self):
+        for sha in ("7c97c29", "Z" * 40, "7c97c297793ce4711679491d34693a5719a79ebe0"):
+            with self.subTest(sha=sha):
+                result = subprocess.run([sys.executable, str(HERE / "bench.py"), "compare", "--candidate", "x=A=1",
+                                         "--workloads", "scene:churn:10", "--target", "scene:churn:10",
+                                         "--reference", sha], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("--reference", result.stderr)
+
+    def test_pck_per_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pck = Path(tmp) / "a.pck"
+            pck.write_bytes(b"x")
+            parsed = bench.parse_pcks([f"official={pck}"], ["fast", "official", "control"])
+            self.assertEqual(parsed, {"official": pck.resolve()})
+            for values in ([f"nobody={pck}"], [f"official={pck}.missing"], [f"official={pck}", f"official={pck}"],
+                           [str(pck)]):
+                with self.subTest(values=values):
+                    with self.assertRaisesRegex(ValueError, "--pck"):
+                        bench.parse_pcks(values, ["fast", "official", "control"])
+        ctx = {"level": {"official": Path("o.pck"), "control": Path("c.pck")}, "label": "official"}
+        command = bench.level_command(Path("godot.exe"), [], ctx)
+        self.assertEqual(command[command.index("--main-pack") + 1], "o.pck")
 
 
 class MicroRefusals(unittest.TestCase):
