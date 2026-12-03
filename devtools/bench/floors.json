@@ -1,4 +1,32 @@
 {
+  "bullets||frame_ms_p50|template_release|msvc": {
+    "bios": "1.K0",
+    "build": "template_release",
+    "case": "",
+    "compiler": "msvc",
+    "compiler_version": "14.51.36231",
+    "date": "2026-12-03",
+    "floor": 0.00919589392643288,
+    "metric": "frame_ms_p50",
+    "microcode": "0x12b",
+    "n": 5,
+    "os_build": "26100.9974",
+    "workload": "bullets"
+  },
+  "bullets||peak_ws_mb|template_release|msvc": {
+    "bios": "1.K0",
+    "build": "template_release",
+    "case": "",
+    "compiler": "msvc",
+    "compiler_version": "14.51.36231",
+    "date": "2026-12-03",
+    "floor": 0.004292402620442568,
+    "metric": "peak_ws_mb",
+    "microcode": "0x12b",
+    "n": 5,
+    "os_build": "26100.9974",
+    "workload": "bullets"
+  },
   "editor_startup||peak_ws_mb|editor|clang": {
     "bios": "1.K0",
     "build": "editor",
@@ -11450,6 +11478,46 @@
     "n": 5,
     "os_build": "26100.9711",
     "workload": "gdbench"
+  },
+  "layout|bullets||frame_ms_p50|template_release|msvc": {
+    "bias": 0.007979296959240873,
+    "bios": "1.K0",
+    "build": "template_release",
+    "case": "",
+    "compiler": "msvc",
+    "compiler_version": "14.51.36231",
+    "date": "2026-12-03",
+    "floor": 0.019940602460755262,
+    "metric": "frame_ms_p50",
+    "microcode": "0x12b",
+    "n": 5,
+    "os_build": "26100.9974",
+    "variants": [
+      1,
+      2,
+      3
+    ],
+    "workload": "bullets"
+  },
+  "layout|bullets||peak_ws_mb|template_release|msvc": {
+    "bias": 0.001765102877809888,
+    "bios": "1.K0",
+    "build": "template_release",
+    "case": "",
+    "compiler": "msvc",
+    "compiler_version": "14.51.36231",
+    "date": "2026-12-03",
+    "floor": 0.004548475354513521,
+    "metric": "peak_ws_mb",
+    "microcode": "0x12b",
+    "n": 5,
+    "os_build": "26100.9974",
+    "variants": [
+      1,
+      2,
+      3
+    ],
+    "workload": "bullets"
   },
   "layout|editor_startup||peak_ws_mb|editor|msvc": {
     "bias": 0.004906066770372143,

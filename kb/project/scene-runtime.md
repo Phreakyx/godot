@@ -40,6 +40,11 @@ milestone in the roadmap and the architecture page
 | sparse | 0.029 / 0.032 (ranges overlap) | 0.635 to 0.587 (-7%) |
 | reparent | 0.133 / 0.135 | 1.953 to 2.016 (+3%) |
 
+Measured check on the i9-14900K (Phase 3.3): official Godot 4.8-rc1
+against the fork control, template_release, instancing 2.77x at 10k and
+16.68x at 100k, churn 4.27x and 22.18x, in
+[the fork against official Godot 4.8-rc1](/project/fork-vs-official.md).
+
 # What was learned
 
 - Groups made instancing and churn quadratic (a scan per join, a search

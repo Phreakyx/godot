@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: mimalloc under Memory:: (ALLOC-01 candidate)
-description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring).
+description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring). Phase 3.3 MSVC (value 1, revised rule): PASS, script:script template_release -24.88%, largest judged peak +4.51% under the +15% cap; ctl_* rows 8 layout and 1 not reproduced, D-09 not needed; 03.3-07 makes value 1 the default.
 tags: [core, memory, allocator, mimalloc, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T00:00:00Z }
@@ -557,3 +557,163 @@ recorded and the verdict stands.
 2. The series:
    `python devtools/bench/bench.py compare --skip-build --reference 7c97c297793ce4711679491d34693a5719a79ebe --candidate alloc1=FORK_BACKEND_ALLOCATOR=1 --target script:script --workloads <the suite plus scene:instance:100000 and scene:churn:100000> --builds editor,template_release --budget <from the dry run>`.
 3. The `ctl_*` micro series (alloc1, ctl1, ctl2 and the control).
+
+# Results (Phase 3.3, MSVC)
+
+Value 1 (`FORK_BACKEND_ALLOCATOR=1`, default purge settings) under the
+rule above, read in 03.3-04. Series `devtools/out/bench/p33-series`
+(sides `alloc1`, `official` and the control; numbers from
+`alloc1/summary.csv`, `alloc1/counts.csv`, `meta.json` and the series
+log). `bench.py verdict --series devtools/out/bench/p33-series/alloc1 --rows script:script@template_release --rule allocator`
+exited 0 and printed (`devtools/out/bench/p33-state/verdict.txt`):
+
+```
+PASS devtools\out\bench\p33-series\alloc1
+INFO 903 rows outside the allocator rule (information only)
+```
+
+**Reading: PASS.** One series, no repeat: it did not refuse, 0 of 12
+rounds were clock-flagged, and it did not read UNJUDGED.
+
+**Target** `script:script` `frame_ms_p50` template_release: control
+2.326 ms, alloc1 1.761 ms, median difference -24.88%, 11 wins of 11,
+effective floor 6.94% (A/A 6.94%, layout 5.55%): ACCEPT.
+
+**Every in-scope row** (template_release; `scene:*:10000`, `script:*`,
+`level`, `bullets`; the 100k rows are information only). Time rows are
+judged against the effective floor; an in-scope `peak_ws_mb` row is judged
+by the +15% cap alone and its floor token is ignored:
+
+| Workload | Metric | Control | alloc1 | Median diff | Wins of n | Effective floor | Rule reads |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `script:script` | `frame_ms_p50` | 2.326 | 1.761 | -24.88% | 11/11 | 6.94% | ACCEPT |
+| `script:script` | `peak_ws_mb` | 94.043 | 93.844 | -0.20% | 9/11 | 0.91% | within +15% |
+| `script:nodes` | `frame_ms_p50` | 1.259 | 1.147 | -7.83% | 11/11 | 6.24% | WITHIN-NOISE |
+| `script:nodes` | `peak_ws_mb` | 118.039 | 120.492 | +2.02% | 0/11 | 0.71% | within +15% |
+| `script:instance` | `frame_ms_p50` | 3.330 | 2.725 | -20.07% | 11/11 | 18.79% | WITHIN-NOISE |
+| `script:instance` | `peak_ws_mb` | 88.820 | 89.730 | +1.12% | 0/11 | 1.33% | within +15% |
+| `scene:instance:10000` | `frame_ms_p50` | 7.576 | 4.108 | -44.40% | 11/11 | 12.07% | WITHIN-NOISE |
+| `scene:instance:10000` | `peak_ws_mb` | 93.012 | 96.293 | +3.55% | 0/11 | 0.99% | within +15% |
+| `scene:churn:10000` | `frame_ms_p50` | 0.200 | 0.184 | -8.00% | 11/11 | 9.90% | WITHIN-NOISE |
+| `scene:churn:10000` | `peak_ws_mb` | 94.160 | 98.418 | +4.51% | 0/11 | 0.54% | within +15% |
+| `scene:reparent:10000` | `frame_ms_p50` | 0.050 | 0.047 | -6.25% | 10/11 | 11.11% | WITHIN-NOISE |
+| `scene:reparent:10000` | `peak_ws_mb` | 93.074 | 96.875 | +4.12% | 0/11 | 0.65% | within +15% |
+| `scene:script:10000` | `frame_ms_p50` | 1.249 | 1.015 | -18.80% | 11/11 | 10.53% | WITHIN-NOISE |
+| `scene:script:10000` | `peak_ws_mb` | 94.414 | 97.676 | +3.45% | 0/11 | 0.67% | within +15% |
+| `level` | `load_ms` | 503.715 | 431.040 | -14.67% | 5/5 | 1.76% | WITHIN-NOISE |
+| `level` | `instance_ms` | 70.005 | 57.240 | -18.63% | 5/5 | 3.02% | WITHIN-NOISE |
+| `level` | `main_ms_p50` | 2.713 | 2.670 | -1.59% | 5/5 | 10.49% | WITHIN-NOISE |
+| `level` | `render_cpu_ms_p50` | 1.362 | 1.334 | -1.69% | 5/5 | 2.52% | WITHIN-NOISE |
+| `level` | `peak_ws_mb` | 1397.621 | 1432.820 | +2.50% | 0/5 | 0.57% | within +15% |
+| `bullets` | `frame_ms_p50` | 4.642 | 3.838 | -17.22% | 5/5 | 1.99% | WITHIN-NOISE |
+| `bullets` | `peak_ws_mb` | 450.320 | 465.824 | +3.57% | 0/5 | 0.45% | within +15% |
+
+- **No in-scope time row reads REGRESSION**, and **no row reads
+  MEMORY-CAP**: the largest in-scope peak growth is `scene:churn:10000`
+  +4.51%, under a third of the cap. Seven of the nine in-scope peak rows
+  read REGRESSION in `summary.csv` (against floors of 0.45-0.99%); under
+  the rule only the cap counts. WITHIN-NOISE on a faster non-target row is
+  the regression rule's token: those rows are checked for slowdowns only.
+- **Out of scope, information only (REGRESSION in `summary.csv`):**
+  gdbench `peak_ws_mb` editor 339.562 to 582.660 MB (+71.52%, floor
+  1.25%) and template_release 320.371 to 497.961 MB (+55.43%, 0.29%);
+  `gdbench/array.benchmark_fill_loop` template_release +12.54% (10.17%);
+  `gdbench/string_manipulation.benchmark_is_valid_filename` editor
+  +19.76% (15.51%); `micro_engine/hashmap_sname_miss_4096`
+  template_release +22.40% (18.67%) and `hashmap_variant_miss_256`
+  template_release +22.59% (22.17%); the editor `peak_ws_mb` rows of
+  `scene:churn:10000` +3.68%, `scene:instance:10000` +3.17%,
+  `scene:reparent:10000` +3.18%, `scene:script:10000` +3.03%,
+  `script:instance` +1.73%, `script:nodes` +1.83%, `script:script`
+  +1.09% and the level +2.79%. Every one 0 wins.
+- **The 100k rows (no floors, information only):** `scene:instance:100000`
+  template_release frame 81.113 to 45.686 ms (-43.78%), peak 209.879 to
+  246.582 MB (+17.48%); editor -42.82% and +14.19%.
+  `scene:churn:100000` template_release frame -17.08%, peak +0.34%;
+  editor -16.07% and -4.45%.
+- **Editor, information only:** `script:script` -20.68% (ACCEPT, floor
+  5.69%), `scene:instance:10000` -35.13%, level `load_ms` -14.58%,
+  `editor_startup` `wall_ms` 1643.494 to 1434.798 ms (-12.70%,
+  WITHIN-NOISE against 6.59%) and its peak -0.53%.
+- **Counts:** 1178 rows NO-INCREASE (identical to the control: value 1
+  does not change the `Memory::` calls) and 4 COUNT-NONDETERMINISTIC, the
+  level's `load_allocs` and `fly_allocs` on both builds, whose ranges
+  overlap the control's (template_release `fly_allocs` 703,946-703,948
+  against 703,945-703,946), as in the A/A run. No ALLOC-INCREASE.
+
+## Conditions
+
+Source S `259e8050e2` (binaries from 03.3-04, measured with
+`--skip-build`); control the plain `bench` variant of S; official Godot
+4.8-rc1 `7c97c29779` as an unjudged side. MSVC toolset 14.51.36231,
+Visual Studio 18.11.0, i9-14900K, BIOS 1.K0, microcode 0x12b, Windows
+build 26100.9974, power plan `fe1217fb-3f66-46bf-adc6-e48c27825f80`
+(core parking off), Game Mode on, bench CPUs 0xfffc, `--max-load` 10, no
+`MIMALLOC_*` variable set. Window 2026-12-03 10:13-11:02 UTC, PC idle:
+bullets floors 10:13-10:18, series 10:18:41-10:52:44 (bench CPUs 2.2%
+busy at the start), `ctl_*` micro 10:53:51-11:02:02 (7.4%). Series
+clocks 3712-4016 MHz, 0 of 12 rounds clock-flagged, no FAILED process,
+no refusal, `WORKERS` 14 on every side. Planned 31.1 minutes of
+measurement (budget 120; the dry run planned 33.4), actual 34 minutes.
+`meta.json` reads `dirty: true`: the four bullets keys in `floors.json`,
+committed with this record.
+
+## Third-party `ctl_*` insert rows (Phase 3.3 labels)
+
+Micro series `devtools/out/bench/p33-micro-ctl`: sides `alloc1`, `ctl1`
+(`FORK_MIMALLOC_LINK_ONLY=1`) and `ctl2` against one control, n = 11,
+the harness edit of `core/os/fork_mimalloc.c` applied for the run and
+reverted in the same command. `prep.txt`: `start_check=usable` (alloc1
+and ctl1 start mimalloc) and `ctl2=usable` (built, not started; defines
+`FORK_MIMALLOC_LINK_ONLY=1 MI_WIN_INIT_USE_TLS_DLLMAIN=1 MI_SHARED_LIB=1 MI_SHARED_LIB_EXPORT=1 MI_WIN_NOREDIRECT=1`).
+`LAYOUT-SENTINEL`: 19 of 256 control rows moved for alloc1, 2 of 256 for
+ctl1 and ctl2. Micro `cl` 19.51.36260; the micro runner's clocks read
+3160-3769 MHz.
+
+Median difference against the control and the row's effective floor,
+per side, and the label the frozen rule gave
+(`devtools/out/bench/p33-state/labels.txt`, applied by script):
+
+| Row | alloc1 | ctl1 | ctl2 | Effective floor | Label |
+| --- | --- | --- | --- | --- | --- |
+| `ctl_unordered_dense_i64_insert_4096` | +161.60% | -1.42% | -1.86% | 7.49% | layout |
+| `ctl_unordered_dense_i64_insert_32768` | +75.51% | +1.36% | -0.72% | 10.10% | layout |
+| `ctl_unordered_dense_str_insert_4096` | +16.50% | -0.27% | +0.71% | 6.81% | layout |
+| `ctl_unordered_dense_str_insert_32768` | +19.23% | -0.36% | -0.25% | 6.93% | layout |
+| `ctl_boost_flat_i64_insert_4096` | +18.31% | +1.82% | +1.97% | 7.39% | layout |
+| `ctl_boost_node_i64_insert_4096` | +11.07% | +1.41% | +1.24% | 7.15% | layout |
+| `ctl_boost_node_i64_insert_32768` | +23.49% | +1.51% | +0.63% | 9.82% | layout |
+| `ctl_boost_node_str_insert_32768` | +9.76% | -1.72% | -0.85% | 7.78% | layout |
+| `ctl_std_umap_i64_insert_32768` | +4.76% | +0.36% | +0.89% | 7.71% | not reproduced |
+
+As the tool printed it:
+
+```
+ctl_unordered_dense_i64_insert_4096: layout (alloc1 +161.60% / 7.49%, ctl1 -1.42% / 7.49%, ctl2 -1.86% / 7.49%)
+ctl_unordered_dense_i64_insert_32768: layout (alloc1 +75.51% / 10.10%, ctl1 +1.36% / 10.10%, ctl2 -0.72% / 10.10%)
+ctl_unordered_dense_str_insert_4096: layout (alloc1 +16.50% / 6.81%, ctl1 -0.27% / 6.81%, ctl2 +0.71% / 6.81%)
+ctl_unordered_dense_str_insert_32768: layout (alloc1 +19.23% / 6.93%, ctl1 -0.36% / 6.93%, ctl2 -0.25% / 6.93%)
+ctl_boost_flat_i64_insert_4096: layout (alloc1 +18.31% / 7.39%, ctl1 +1.82% / 7.39%, ctl2 +1.97% / 7.39%)
+ctl_boost_node_i64_insert_4096: layout (alloc1 +11.07% / 7.15%, ctl1 +1.41% / 7.15%, ctl2 +1.24% / 7.15%)
+ctl_boost_node_i64_insert_32768: layout (alloc1 +23.49% / 9.82%, ctl1 +1.51% / 9.82%, ctl2 +0.63% / 9.82%)
+ctl_boost_node_str_insert_32768: layout (alloc1 +9.76% / 7.78%, ctl1 -1.72% / 7.78%, ctl2 -0.85% / 7.78%)
+ctl_std_umap_i64_insert_32768: not reproduced (alloc1 +4.76% / 7.71%, ctl1 +0.36% / 7.71%, ctl2 +0.89% / 7.71%)
+D09=not-needed
+```
+
+Eight rows read **layout** and one **not reproduced**; no row reads
+startup or link-or-startup, so **D-09 is not triggered** and the PhysX
+check is not run. Every row has n = 11; none is INCOMPLETE.
+
+**Note (observation, not a label):** the rule says "layout" because
+`ctl1`, with mimalloc linked and started, does not reproduce the
+slowdowns (every ctl1 and ctl2 difference is within 2%). So neither
+linking mimalloc nor starting it slows these rows; as measured, they slow
+only when `Memory::` itself goes to mimalloc. The label stands as
+printed; which mechanism of that routing slows C runtime code that does
+not call it is not tested.
+
+## Outcome
+
+**PASS** (ALLOC-03 done): value 1 passes the revised rule on MSVC, and
+D-09 does not block it. 03.3-07 makes value 1 the default.

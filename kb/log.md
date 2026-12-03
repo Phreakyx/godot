@@ -1,5 +1,32 @@
 # Update log
 
+## 2026-12-03 (Phase 3.3: allocator results, bullets floors, the fork against official)
+
+* **Updated**: [mimalloc allocator](/project/mimalloc-allocator.md): new
+  section "Results (Phase 3.3, MSVC)": `bench.py verdict --rule allocator`
+  on `p33-series` printed PASS (exit 0, no repeat); `script:script`
+  template_release 2.326 to 1.761 ms (-24.88%, 11/11, floor 6.94%),
+  no in-scope time REGRESSION, every in-scope peak within +15% (largest
+  `scene:churn:10000` +4.51%), gdbench peak +71.52%/+55.43% as
+  information; counts identical; conditions. "Third-party `ctl_*` insert
+  rows (Phase 3.3 labels)": eight layout, one not reproduced, D-09 not
+  triggered, with the observation that the rows slow only when
+  `Memory::` goes to mimalloc (ctl1, linked and started, does not).
+  Outcome PASS: 03.3-07 makes value 1 the default. The frozen rules
+  section is unchanged.
+* **Updated**: [noise floors](/project/benchmark-noise-floors.md): bullets
+  floors (template_release, MSVC, n = 5): `frame_ms_p50` A/A 0.92%,
+  layout 1.99%; `peak_ws_mb` A/A 0.43%, layout 0.45%; committed in
+  `devtools/bench/floors.json` with this entry. The 100k rows have no
+  floors by rule.
+* **Added**: [the fork against official Godot 4.8-rc1](/project/fork-vs-official.md):
+  every suite row on the i9 for official 4.8-rc1, the fork control and
+  alloc1, the scene-runtime claim checked (template_release instancing
+  2.77x and 16.68x, churn 4.27x and 22.18x at 10k and 100k against the
+  Ryzen 5 3600's 2.2x, 10.7x, 2.8x, 11.4x), and the BENCH-18 spike and
+  per-thread figures of level and bullets (information only).
+  [Scene runtime](/project/scene-runtime.md) links it under its totals.
+
 ## 2026-12-03 (Phase 3.3: spike metrics, per-thread CPU, the i5-4590 profile)
 
 * **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): new

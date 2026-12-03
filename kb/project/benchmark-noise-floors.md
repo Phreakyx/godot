@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: A/A noise floors on the i9-14900K (MSVC, GCC, Clang)
-description: The largest paired difference between two same-source builds for every suite workload, metric and build type, and for every micro case, on MSVC, GCC and Clang; frame floors 1-15% (cheap Linux frames up to 53% from one round), level 0.3-8%, gdbench cases median 2-4%, micro cases median 5-7%; perf counters next to the Linux medians; Linux peak memory of the small workloads not measured (BENCH-13 dropped 2026-12-02, MSVC decides). MSVC layout floors (Phase 3.1, three twins, BENCH-12 met): frame rows up to 18.8%, one-sided offsets of 5-10% where A/A was 1-2%, case medians about doubled.
+description: The largest paired difference between two same-source builds for every suite workload, metric and build type, and for every micro case, on MSVC, GCC and Clang; frame floors 1-15% (cheap Linux frames up to 53% from one round), level 0.3-8%, gdbench cases median 2-4%, micro cases median 5-7%; perf counters next to the Linux medians; Linux peak memory of the small workloads not measured (BENCH-13 dropped 2026-12-02, MSVC decides). MSVC layout floors (Phase 3.1, three twins, BENCH-12 met): frame rows up to 18.8%, one-sided offsets of 5-10% where A/A was 1-2%, case medians about doubled. Bullets (Phase 3.3, template_release): frame_ms_p50 A/A 0.92%, layout 1.99%; peak_ws_mb A/A 0.43%, layout 0.45%.
 tags: [benchmark, noise-floor, msvc, gcc, clang, linux, i9-14900K, phase-2]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T03:00:00Z }
@@ -483,6 +483,37 @@ previous 1641-1645 ms, control 1640-1643 ms, candidate (mimalloc)
 - **BENCH-13 dropped** by the user's decision of 2026-12-02: MSVC decides,
   with no Linux series and no Linux floors or layout floors. The 34 Linux
   peak floors of the small workloads stay `NO-FLOOR`.
+
+# Bullets floors (Phase 3.3, MSVC)
+
+The bullet hell (`bullets`, windowed on Vulkan) got its floors on
+2026-12-03 (10:13-10:18 UTC, PC idle), before the Phase 3.3 series, from
+source `259e8050e2`: template_release only, MSVC 14.51.36231, n = 5,
+`bench.py aa --skip-build --workloads bullets --builds template_release --write-floors`
+and the same with `--layout K` for K = 1, 2, 3. The `FLOOR` lines of
+`devtools/out/bench/p33-bullets-aa.log` and `p33-bullets-layout{1,2,3}.log`:
+
+| Run | `frame_ms_p50` | `peak_ws_mb` | Clocks (MHz) |
+| --- | --- | --- | --- |
+| A/A | 0.92% | 0.43% | 4245-4577 |
+| layout twin 1 | 1.99% (bias 0.80%) | 0.20% (bias 0.01%) | 4274-4385 |
+| layout twin 2 | 1.73% (bias 0.02%) | 0.45% (bias 0.18%) | 4216-4372 |
+| layout twin 3 | 1.08% (bias 0.06%) | 0.31% (bias 0.03%) | 4210-4363 |
+
+Stored in `floors.json` (`bullets||<metric>|template_release|msvc` and
+`layout|bullets||<metric>|template_release|msvc`, variants [1, 2, 3]):
+
+| Metric | A/A | Layout | Bias | Effective |
+| --- | --- | --- | --- | --- |
+| `frame_ms_p50` | 0.92% | 1.99% | 0.80% | 1.99% |
+| `peak_ws_mb` | 0.43% | 0.45% | 0.18% | 0.45% |
+
+No `FLOOR` line read INCOMPLETE and none was repeated. Allocation counts
+were identical on both sides of every run. The editor build has no
+bullets floor (its rows read `NO-FLOOR`; the allocator rule judges
+template_release only). `scene:instance:100000` and `scene:churn:100000`
+have no floors by rule (D-05 of Phase 3.3): they are information only,
+kept for the fork-against-official check.
 
 # Allocation counts in the A/A run
 
