@@ -1,5 +1,28 @@
 # Update log
 
+## 2026-12-03 (Phase 3.3: mimalloc as the default allocator, D015)
+
+* **Updated**: [mimalloc allocator](/project/mimalloc-allocator.md): new
+  section "Decision (Phase 3.3)": value 1 passed the revised rule and
+  D-09 did not block it, so `FORK_BACKEND_ALLOCATOR` defaults to 1 on
+  Windows (MSVC ABI) and Linux and to 0 elsewhere; values 2 and 3 and
+  their tooling deleted (code last at `259e8050e2`); the Linux GCC and
+  Clang build of value 1 is first compiled at Phase 6's Linux check;
+  exported games need new export templates. Description and index line
+  updated.
+* **Updated**: [container contracts](/project/container-contracts.md):
+  the allocator row, the Phase 3.1 paragraph, the `alloc2` row and the
+  remaining-macros sentence state the Phase 3.3 outcome; the release-notes
+  hint sits next to the CowData one.
+* **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): the
+  control is now value 1; upstream's allocator is
+  `--candidate upstream=FORK_BACKEND_ALLOCATOR=0`; every floor was
+  measured with the allocator at 0 (Phase 5 decides on re-measuring); the
+  micro wrapper bullet follows the new default.
+* D015 added to `docs/core-modernization/decisions.md`; mimalloc's
+  stanza added to `COPYRIGHT.txt` (Expat) and its `thirdparty/README.md`
+  entry says it ships in the Windows and Linux binaries.
+
 ## 2026-12-03 (Phase 3.3: allocator results, bullets floors, the fork against official)
 
 * **Updated**: [mimalloc allocator](/project/mimalloc-allocator.md): new

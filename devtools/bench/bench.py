@@ -963,7 +963,7 @@ def is_layout_twin(name, defines):
 
 
 def parse_candidates(values):
-    """--candidate NAME=DEFINES: (name, defines) pairs, split at the first "=" (alloc2=FORK_BACKEND_ALLOCATOR=2)."""
+    """--candidate NAME=DEFINES: (name, defines) pairs, split at the first "=" (upstream=FORK_BACKEND_ALLOCATOR=0)."""
     pairs, seen = [], set()
     for value in values:
         name, _, defines = value.partition("=")
@@ -1631,7 +1631,7 @@ STRING_METHODS = (
     "bool String::operator<(const char32_t *p_str) const",
     "bool String::operator<(const String &p_str) const",
 )
-# core/os/fork_mimalloc.c is C and empty unless the side's defines set FORK_BACKEND_ALLOCATOR non-zero.
+# core/os/fork_mimalloc.c is C and compiles mimalloc unless the side's defines set FORK_BACKEND_ALLOCATOR to 0.
 MICRO_TREE_INPUTS = ("core/os/memory.cpp", "core/os/fork_alloc_counters.cpp", "core/os/fork_mimalloc.c",
                      "core/profiling/profiling.gen.h")
 MICRO_FIELDS = ("ns_per_op", "operations", "live_bytes", "allocs", "checksum")
@@ -2063,7 +2063,7 @@ def main():
                     help="build the control and the twin, print BUILT lines and stop (no measuring)")
     compare.add_argument("--candidate", action="append", required=True, metavar="NAME=DEFINES",
                          help="repeatable: a candidate (build.ps1 -Variant NAME, binary bench.<NAME>) built with the"
-                              " space-separated macros after the first =, e.g. alloc2=FORK_BACKEND_ALLOCATOR=2")
+                              " space-separated macros after the first =, e.g. upstream=FORK_BACKEND_ALLOCATOR=0")
     compare.add_argument("--target", required=True, help="comma list of workloads judged by the accept rule")
     compare.add_argument("--base-defines", default="",
                          help="space-separated baseline macros: the control builds as variant b<hash> with them,"
@@ -2179,9 +2179,6 @@ def main_micro(parser, args):
         pairs = parse_candidates(args.candidate)
     except ValueError as error:
         parser.error(str(error))
-    if "FORK_BACKEND_ALLOCATOR=3" in " ".join([args.base_defines, *(d for _, d in pairs)]).split():
-        parser.error("FORK_BACKEND_ALLOCATOR=3 overrides malloc for the whole process: it is measured by compare"
-                     " only (the micro build compiles mimalloc without -fno-builtin-malloc)")
     if not (ROOT / "core/profiling/profiling.gen.h").is_file():
         parser.error("Missing core/profiling/profiling.gen.h (SCons-generated): build Godot once first")
     head = git("rev-parse", "HEAD").decode().strip()

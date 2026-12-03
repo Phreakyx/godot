@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: mimalloc under Memory:: (ALLOC-01 candidate)
-description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring). Phase 3.3 MSVC (value 1, revised rule): PASS, script:script template_release -24.88%, largest judged peak +4.51% under the +15% cap; ctl_* rows 8 layout and 1 not reproduced, D-09 not needed; 03.3-07 makes value 1 the default.
+description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring). Phase 3.3 MSVC (value 1, revised rule): PASS, script:script template_release -24.88%, largest judged peak +4.51% under the +15% cap; ctl_* rows 8 layout and 1 not reproduced, D-09 not needed; 03.3-07 makes value 1 the default. Decision (Phase 3.3): accepted; FORK_BACKEND_ALLOCATOR defaults to 1 on Windows (MSVC ABI) and Linux, 0 elsewhere; values 2 and 3 deleted (code last at 259e8050e2); D015.
 tags: [core, memory, allocator, mimalloc, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T00:00:00Z }
@@ -17,7 +17,7 @@ sources:
     title: The _fork_sys_* helpers
   - id: switch
     resource: ../../core/templates/fork_backends.h
-    title: FORK_BACKEND_ALLOCATOR (default 0)
+    title: FORK_BACKEND_ALLOCATOR (default 1 on Windows, MSVC ABI, and Linux since Phase 3.3)
   - id: upstream
     resource: https://github.com/microsoft/mimalloc/tree/v3.7.0
     title: mimalloc v3.7.0 (tag commit 1ed67b5156a763441d2ec3c20221a7b3cd866129)
@@ -717,3 +717,28 @@ not call it is not tested.
 
 **PASS** (ALLOC-03 done): value 1 passes the revised rule on MSVC, and
 D-09 does not block it. 03.3-07 makes value 1 the default.
+
+# Decision (Phase 3.3)
+
+**Accepted as the default** (ALLOC-05, D015 in
+[decisions](../../docs/core-modernization/decisions.md)): value 1 passed
+the revised allocator rule on MSVC and D-09 did not block it
+(`decision.txt` FLIP, from `verdict=PASS` and `D09=not-triggered`).
+
+- **Condition.** `FORK_BACKEND_ALLOCATOR` defaults to 1 when
+  `(_WIN32 && _MSC_VER) || (__linux__ && !__ANDROID__)`, and to 0 on every
+  other platform (Android, macOS, iOS, the Web, MinGW) until a build is
+  checked there. `-Defines FORK_BACKEND_ALLOCATOR=0` still builds
+  upstream's C runtime calls, which stay under 0. Only 0 and 1 are
+  accepted; only `Memory::` calls mimalloc, nothing is overridden.
+- **Deleted.** Value 2 (the `purge_delay` 0 static setting and its test)
+  and value 3 (the Linux process-wide override: the `MI_MALLOC_OVERRIDE`
+  branch, its realloc branch, its Linux-only `#error`, its test and the
+  micro runner's refusal). Their code is last at `259e8050e2`.
+- **Linux.** The GCC and Clang build of value 1 is first compiled at
+  Phase 6's Linux check; no Linux series is run (user decision 2026-12-02).
+- **Exported games** get the allocator only with new export templates;
+  the release notes say "new export templates required".
+- **Benchmarks.** The control (`bench`) is now value 1; upstream's
+  allocator is measured as `--candidate upstream=FORK_BACKEND_ALLOCATOR=0`
+  ([protocol](/tooling/benchmark-protocol.md)).

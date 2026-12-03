@@ -209,13 +209,13 @@ if env["builtin_zstd"]:
     env_thirdparty.add_source_files(thirdparty_obj, thirdparty_zstd_sources)
 
 # mimalloc (fork): always compiled, but core/os/fork_mimalloc.c is empty unless
-# FORK_BACKEND_ALLOCATOR is non-zero in core/templates/fork_backends.h, so the control links no
-# mimalloc code. core/os/SCsub takes only *.cpp files, hence the explicit entry here.
+# FORK_BACKEND_ALLOCATOR is 1 in core/templates/fork_backends.h (the default on Windows with the
+# MSVC ABI and on Linux), so a build with 0 links no mimalloc code. core/os/SCsub takes only
+# *.cpp files, hence the explicit entry here.
 env_mimalloc = env_thirdparty.Clone()
 env_mimalloc.Prepend(CPPPATH=["#thirdparty/mimalloc/include"])
-# As mimalloc's CMake does with its override on: GCC must not turn a malloc plus memset inside
-# the allocator into a calloc call that re-enters it (FORK_BACKEND_ALLOCATOR=3). SCons does not
-# read the macro; with 1 and 2 mimalloc never calls malloc, so the flag changes nothing there.
+# As mimalloc's CMake does: GCC must not turn a malloc plus memset inside the allocator into a
+# calloc call. Kept as mimalloc builds itself; with 1 mimalloc never calls malloc, so it is harmless.
 if not env.msvc:
     env_mimalloc.Append(CCFLAGS=["-fno-builtin-malloc"])
 env_mimalloc.add_source_files(thirdparty_obj, "#core/os/fork_mimalloc.c")

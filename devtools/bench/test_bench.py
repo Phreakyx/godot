@@ -1116,14 +1116,6 @@ class MicroRefusals(unittest.TestCase):
         return subprocess.run([sys.executable, str(HERE / "bench.py"), "micro", *args], capture_output=True,
                               text=True)
 
-    def test_allocator_override_is_refused(self):
-        for args in (("--candidate", "x=A=1", "--candidate", "y=FORK_BACKEND_ALLOCATOR=3"),
-                     ("--candidate", "x=A=1", "--base-defines", "FORK_BACKEND_ALLOCATOR=3")):
-            with self.subTest(args=args):
-                result = self.run_micro(*args)
-                self.assertEqual(result.returncode, 2)
-                self.assertIn("measured by compare", result.stderr)
-
     def test_aa_or_candidates_never_both(self):
         for args in ((), ("--aa", "--candidate", "x=A=1")):
             with self.subTest(args=args):

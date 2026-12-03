@@ -51,7 +51,7 @@ the Fork cases.
 
 | Macro | State | Values | Container | What changes | Pins that cover it | Entry |
 | --- | --- | --- | --- | --- | --- | --- |
-| `FORK_BACKEND_ALLOCATOR` | Kept, default 0, Phase 3.1 | 0, 1, 3 (Linux only) | `Memory::` under every container | mimalloc under `alloc_static` and friends (1), or for the whole process (3) | `[Fork][Memory]`, `[Fork][Backends] Allocator scope`, the full suite | [mimalloc](/project/mimalloc-allocator.md) |
+| `FORK_BACKEND_ALLOCATOR` | Accepted in Phase 3.3: default 1 on Windows (MSVC ABI) and Linux, 0 elsewhere; upstream's C runtime calls under 0; values 2 and 3 deleted, last at `259e8050e2` | 0, 1 | `Memory::` under every container | mimalloc under `alloc_static` and friends (1) | `[Fork][Memory]`, `[Fork][Backends] Allocator scope`, the full suite | [mimalloc](/project/mimalloc-allocator.md) |
 | `FORK_BACKEND_TABLE_KEY_HASH` | Kept in Phase 3; deleted in Phase 3.1 (below) | 0, 1 | HashMap, AHashMap, HashSet (default hasher) | StringName keys by data pointer, pointer keys by one multiply, in `hash_table_key()` | `[Fork][Hash]` public outputs, key-type pins | [table-key hash](/project/table-key-hash.md) |
 | `FORK_BACKEND_HASHMAP_SMALL` | Kept in Phase 3; deleted in Phase 3.1 (below) | 0, 1 to 16 (the threshold) | HashMap | No index at or below the threshold, list walk; index built from the list past it, kept on erase, dropped by `clear()` | The five threshold pins, node-memory pin, every HashMap pin | [small map](/project/hashmap-small-map.md) |
 | `FORK_BACKEND_HASHMAP_POOL` | Deleted, last at `e2c08be5d2` | | HashMap | Nodes from a per-map pool of pages that never move | HashMap pointer, page-boundary, move and node-memory pins (kept) | [node pool](/project/hashmap-node-pool.md) |
@@ -69,19 +69,23 @@ State after the MSVC series (2026-12-02). Each candidate was measured on
 MSVC by rules frozen before its series; an MSVC rejection is final, so the
 two rejected hash candidates were deleted, and their code is last at
 `8129fdd89f`. The allocator's value 2 was rejected on MSVC; its code stays
-in the tree, off by default, because Phase 3.3 re-judges value 1 under the
+in the tree, off by default, because Phase 3.3 re-judged value 1 under the
 revised allocator rule (user decision 2026-12-02). ALLOC-04, the Linux
 process-wide override (value 3), was dropped unmeasured (user decision
-2026-12-02: no Linux series).
+2026-12-02: no Linux series). Phase 3.3 outcome: value 1 passed the
+revised rule on MSVC and became the default on Windows (MSVC ABI) and
+Linux; values 2 and 3 were deleted, last at `259e8050e2` (D015,
+[mimalloc](/project/mimalloc-allocator.md)).
 
 | Candidate | Macro and value | MSVC outcome | State |
 | --- | --- | --- | --- |
 | HASH-08, `tkh2` | `FORK_BACKEND_TABLE_KEY_HASH=1` (128-bit fold) | Micro gate PASS; engine FAIL in the series and its repeat | Deleted, last at `8129fdd89f`; [table-key hash](/project/table-key-hash.md) |
-| ALLOC-03, `alloc2` | `FORK_BACKEND_ALLOCATOR=2` (purge delay 0) | Micro information only; engine FAIL: value 2 rejected on MSVC | Kept, default 0; value 1 re-judged in Phase 3.3 under the revised allocator rule (user decision 2026-12-02); [mimalloc](/project/mimalloc-allocator.md) |
+| ALLOC-03, `alloc2` | `FORK_BACKEND_ALLOCATOR=2` (purge delay 0) | Micro information only; engine FAIL: value 2 rejected on MSVC | Deleted in Phase 3.3, last at `259e8050e2`; value 1 passed the revised allocator rule (user decision 2026-12-02) and is the default on Windows (MSVC ABI) and Linux; [mimalloc](/project/mimalloc-allocator.md) |
 | HASH-09, `smallr` | `FORK_BACKEND_HASHMAP_SMALL=8`, Variant keys out | Micro gate PASS; engine FAIL, HASH-09 not met | Deleted, last at `8129fdd89f`; [small map](/project/hashmap-small-map.md) |
 
-Remaining macros: `FORK_BACKEND_SELFTEST` (read by no container) and
-`FORK_BACKEND_ALLOCATOR` (0, 1, 2, 3 on Linux only), both default 0. The
+Remaining macros: `FORK_BACKEND_SELFTEST` (read by no container, default
+0) and `FORK_BACKEND_ALLOCATOR` (0 or 1; since Phase 3.3 default 1 on
+Windows, MSVC ABI, and Linux, 0 elsewhere). The
 threshold pins in `tests/fork/test_fork_hash_contracts.cpp` stay, with
 `FORK_SMALL_THRESHOLD_FOR_TESTS` fixed at 8: they pin upstream's growth
 across 8 elements. With variant-out, Dictionary compiled to upstream's
@@ -273,7 +277,9 @@ layout reads pass with `DATA_OFFSET` 32 ([Linux builds](/project/linux-build.md)
 
 When upstream changes the CowData header or these structs, update the C#
 structs, the formula and the asserts together; the release notes then say
-"new export templates required".
+"new export templates required". The first release with the allocator
+default (Phase 3.3) says the same: exported games keep the C runtime
+allocator until they are exported with new templates.
 
 # Thread safety
 

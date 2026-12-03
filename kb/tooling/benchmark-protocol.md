@@ -277,6 +277,13 @@ reads it: rows outside the rule are counted in one `INFO <n> rows outside
 the allocator rule` line and never judged, every other row follows the
 order above. The rule is the `RULES["allocator"]` entry in `bench.py`.
 
+**Since Phase 3.3** (D015) the control (`bench`) is allocator value 1 on
+MSVC, since that is the default; upstream's allocator is measured as
+`--candidate upstream=FORK_BACKEND_ALLOCATOR=0`. Every floor in
+`floors.json` was measured with the allocator at 0, and the micro
+harness control now links mimalloc too; Phase 5 decides whether the
+floors are re-measured first.
+
 ## Official reference side (BENCH-15, Phase 3.3)
 
 `compare --reference <40-hex sha>` runs official Godot next to the fork,
@@ -731,12 +738,13 @@ diagnostics are stubbed, and any diagnostic fails the run.
   call; on Linux `gcc` or `clang -O2 -std=gnu17`), with the same `/D`/`-D`
   defines and `thirdparty/mimalloc/include` on the include path, and
   links the object into the C++ command. `meta.json` records these flags
-  as `c_flags` and hashes the wrapper with the other tree sources. It is
-  empty unless the side's
-  defines set `FORK_BACKEND_ALLOCATOR=1` (the candidate of
-  `--candidate alloc1=FORK_BACKEND_ALLOCATOR=1`): then mimalloc is the side's
-  allocator under `memory.cpp`, and `live_bytes` still counts requested
-  bytes, not mimalloc's per-block overhead.
+  as `c_flags` and hashes the wrapper with the other tree sources. It
+  compiles mimalloc unless the side's defines set
+  `FORK_BACKEND_ALLOCATOR=0` (since Phase 3.3 the default is 1, so the
+  control links it; `--candidate upstream=FORK_BACKEND_ALLOCATOR=0` is
+  upstream's allocator): with 1 mimalloc is the side's allocator under
+  `memory.cpp`, and `live_bytes` still counts requested bytes, not
+  mimalloc's per-block overhead.
 - **Never decides alone.** A micro row never accepts or rejects a
   candidate; acceptance comes from the engine workloads. Micro rows feed
   the max-gain estimate and the layout sentinel.

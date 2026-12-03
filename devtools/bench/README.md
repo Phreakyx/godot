@@ -37,7 +37,7 @@ python devtools/bench/test_bench.py
   `editor_startup`, `editor_project`, `official`, `b<6 hex>`, or `layout1` to `layout3` except as
   `layoutK=FORK_LAYOUT_PAD=K`, the layout twin itself, which smoke runs use) is
   its label, its `build.ps1 -Variant` and binary `bench.<NAME>` (micro: its build directory); the
-  space-separated macros after the first `=` are its defines (`alloc2=FORK_BACKEND_ALLOCATOR=2`).
+  space-separated macros after the first `=` are its defines (`upstream=FORK_BACKEND_ALLOCATOR=0`).
   Round 1 runs the candidates in the order given, then the control; even rounds run the reverse.
   Each candidate is judged against the control as if it ran alone and gets its own block
   (`CANDIDATE <name>: <defines>`), `summary.csv` and `counts.csv` in `<series>/<name>/`.
@@ -134,8 +134,8 @@ python devtools/bench/test_bench.py
   `allocs` counted); operations and checksum must repeat in every process. Runs on editor and template_release
   (`tests=yes` builds for both). `micro_engine:<name>` runs only the cases whose name holds
   `<name>` (`--test-case=*Bench*<name>*`).
-- `micro` refuses `FORK_BACKEND_ALLOCATOR=3` in a `--candidate` or `--base-defines`: the malloc
-  override is measured by `compare` only.
+- Since Phase 3.3 the control is allocator value 1 (mimalloc), and upstream's allocator is
+  measured as `--candidate upstream=FORK_BACKEND_ALLOCATOR=0`.
 - `--skip-build` reuses the binaries in `bin/`; `--rounds` fixes n; `--budget` is the minutes of measurement
   allowed (default 30); `--floors` is the floors file (default `devtools/bench/floors.json`).
 - Linux (CachyOS, `bench_linux.py`): the same commands with `python3`, `--compiler gcc|clang`
