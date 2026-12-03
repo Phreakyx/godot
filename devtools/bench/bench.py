@@ -557,6 +557,16 @@ def level_command(exe, params, ctx):
             f"--frames={ctx.get('frames', LEVEL_FRAMES)}", f"--robots={LEVEL_ROBOTS}"]
 
 
+BULLETS_SCRIPT = ROOT / "devtools/bench/workloads/bullets.gd"
+
+
+def bullets_command(exe, params, ctx):
+    # D-02: windowed on Vulkan like level (sprites draw, so the canvas renderer counts), in the bench project.
+    return [str(exe), "--path", str(ROOT / "misc/scene_bench_project"), "--script", str(BULLETS_SCRIPT),
+            "--fixed-fps", "60", "--rendering-driver", "vulkan", "--resolution", "1920x1080", "--audio-driver", "Dummy",
+            "--", f"--frames={ctx.get('frames', LEVEL_FRAMES)}"]
+
+
 MICRO_ENGINE_PARITY = ("operations", "checksum")  # the same work in every process of a series, as in micro
 
 
@@ -641,12 +651,17 @@ WORKLOADS = {
               "counts": ("load_allocs", "fly_allocs", "fly_reallocs"),
               "info": ("first_frame_ms", "main_ms_p95", "render_cpu_ms_p95", "gpu_ms_p50", "wall_ms"),
               "costly": True, "profile": "frames"},
+    # D-06: frame_ms_p50 and the peak are judged; p99 and the spike fields are information only.
+    "bullets": {"command": bullets_command, "metrics": ("frame_ms_p50", "peak_ws_mb"), "counts": SCENE_COUNTS,
+                "info": ("frame_ms_p99", "frame_ms_max", "render_cpu_ms_p50", "physics_ms_p50", "alive_min"),
+                "costly": True, "profile": "frames"},
 }
 
 
 # The fixed suite `--workloads all` runs; the standalone container harness is `micro --aa` (D-03).
 SUITE = ("scene:instance:10000", "scene:churn:10000", "scene:reparent:10000", "scene:script:10000",
-         "script:nodes", "script:script", "script:instance", "gdbench", "editor_startup", "level", "micro_engine")
+         "script:nodes", "script:script", "script:instance", "gdbench", "editor_startup", "level", "bullets",
+         "micro_engine")
 
 
 def parse_workload(spec):
@@ -799,10 +814,34 @@ def parse_rows(rows):
     return {tuple(spec.rsplit("@", 1)) for spec in specs}
 
 
-def series_verdict(series, rows):
-    """bench.py verdict: (exit code, lines). Reads summary.csv and counts.csv; changes no rule. In this order:
-    no listed accept-rule row: FAIL (1); any REGRESSION: FAIL (1); any unjudged row: UNJUDGED (3); a listed row
-    not ACCEPT: FAIL (1); else PASS (0). PASS needs every row judged (03-REVIEW WR-01)."""
+# User decision 2026-12-02 (kb/project/mimalloc-allocator.md, "Phase 3.3: rules stated before measuring"): the
+# allocator is judged on template_release real workloads only; peak_ws_mb may grow by at most +15% (inclusive).
+RULES = {
+    "allocator": {"builds": ("template_release",), "families": ("scene", "script", "level", "bullets"),
+                  "info": ("scene:instance:100000", "scene:churn:100000"), "peak_cap": 0.15},
+}
+
+
+def _in_rule(row, rule):
+    family = re.split(r"[:/]", row["workload"], maxsplit=1)[0]
+    return row["build"] in rule["builds"] and family in rule["families"] and row["workload"] not in rule["info"]
+
+
+def _number(text):
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return value if math.isfinite(value) else None
+
+
+def series_verdict(series, rows, rule=None):
+    """bench.py verdict: (exit code, lines). Reads summary.csv and counts.csv. In this order: no listed
+    accept-rule row: FAIL (1); any REGRESSION (or MEMORY-CAP under a rule): FAIL (1); the listed rows all judged
+    and none ACCEPT: FAIL (1); any unjudged row: UNJUDGED (3); else PASS (0). PASS needs every row judged
+    (03-REVIEW WR-01); an unjudged row never hides a definite FAIL (03.1-REVIEW WR-01). rule: a RULES name; rows
+    outside its scope are information only, and an in-scope peak_ws_mb row with a number is judged by the cap
+    alone (its floor token is ignored)."""
     series = Path(series)
     if not (series / "summary.csv").is_file():
         return 2, [f"FAIL {series}: no summary.csv (an interrupted series writes none)"]
@@ -818,22 +857,37 @@ def series_verdict(series, rows):
 
     wanted = parse_rows(rows)
     listed = [r for r in summary if (r["workload"], r["build"]) in wanted and r["rule"] == "accept"]
-    regressions = [r for r in summary if r["verdict"] == "REGRESSION"]
+    info, caps = [], []
+    if rule:
+        scope = RULES[rule]
+        info = [f"INFO {sum(not _in_rule(r, scope) for r in summary)} rows outside the {rule} rule"
+                " (information only)"]
+        summary = [r for r in summary if _in_rule(r, scope)]
+        for r in summary:
+            diff = _number(r.get("median_diff"))
+            if r["metric"] == "peak_ws_mb" and diff is not None:
+                r["verdict"] = "MEMORY-CAP" if diff > scope["peak_cap"] else "WITHIN-CAP"
+                if diff > scope["peak_cap"]:
+                    caps.append(f"MEMORY-CAP {name(r)}: {diff * 100:+.2f}% above +{scope['peak_cap'] * 100:.0f}%")
+    regressions = [r for r in summary if r["verdict"] in ("REGRESSION", "MEMORY-CAP")]
     unjudged = [r for r in summary if r["verdict"] in UNJUDGED]
+    listed_unjudged = [r for r in listed if r["verdict"] in UNJUDGED]
     # Joined before the f-strings: nested same-type quotes are Python 3.12 only (03-REVIEW CR-01).
     reads = ", ".join(name(r) + " reads " + r["verdict"] for r in listed)
     tokens = ", ".join(sorted({r["verdict"] for r in unjudged}))
     if not listed:
         result = (1, f"FAIL {series}: no accept-rule row for {rows}")
     elif regressions:
-        result = (1, f"FAIL {series}: REGRESSION in {', '.join(name(r) for r in regressions)}")
+        parts = [token + " in " + ", ".join(name(r) for r in regressions if r["verdict"] == token)
+                 for token in ("REGRESSION", "MEMORY-CAP") if any(r["verdict"] == token for r in regressions)]
+        result = (1, f"FAIL {series}: {'; '.join(parts)}")
+    elif not listed_unjudged and not any(r["verdict"] == "ACCEPT" for r in listed):
+        result = (1, f"FAIL {series}: {reads}")
     elif unjudged:
         result = (3, f"UNJUDGED {series}: {len(unjudged)} rows have no usable floor ({tokens})")
-    elif not any(r["verdict"] == "ACCEPT" for r in listed):
-        result = (1, f"FAIL {series}: {reads}")
     else:
         result = (0, f"PASS {series}")
-    lines = [result[1]]
+    lines = [result[1], *caps, *info]
     lines += [f"UNJUDGED {name(r)}: {r['verdict']}" for r in unjudged]
     lines += [f"COUNT {name(r)}: {r['verdict']} (explain in kb)" for r in counts
               if r["verdict"] in ("ALLOC-INCREASE", "INCREASE")]
@@ -842,7 +896,9 @@ def series_verdict(series, rows):
 
 CANDIDATE_NAME = re.compile(r"[a-z0-9_]+")
 # Not candidate names: the other sides, and the series subdirectories a candidate's outputs would land in.
-RESERVED_NAMES = ("control", "aa", "build", "counters", "editor_cache")
+RESERVED_NAMES = ("control", "aa", "build", "counters", "editor_cache", "editor_startup", "editor_project", "official")
+# Binary suffixes a candidate name would collide with: the layout twins and the baseline control (03.1-REVIEW IN-04).
+SUFFIX_NAMES = re.compile(r"layout[1-3]|b[0-9a-f]{6}")
 
 
 def parse_candidates(values):
@@ -850,9 +906,10 @@ def parse_candidates(values):
     pairs, seen = [], set()
     for value in values:
         name, _, defines = value.partition("=")
-        if not CANDIDATE_NAME.fullmatch(name) or name in RESERVED_NAMES or name in seen or not defines.strip():
+        if (not CANDIDATE_NAME.fullmatch(name) or name in RESERVED_NAMES or SUFFIX_NAMES.fullmatch(name)
+                or name in seen or not defines.strip()):
             raise ValueError(f"--candidate {value!r}: needs NAME=DEFINES with a unique NAME of a-z, 0-9 and _"
-                             f" (not {', '.join(RESERVED_NAMES)}) and non-empty DEFINES")
+                             f" (not {', '.join(RESERVED_NAMES)}, layout1-3 or b<6 hex>) and non-empty DEFINES")
         seen.add(name)
         pairs.append((name, defines.strip()))
     return pairs
@@ -1468,8 +1525,9 @@ def fastest_controls(medians):
 
 def layout_sentinel(summary):
     """(control rows beyond their floor, control rows with a floor) in a compare summary (Pitfall 2)."""
-    rows = [r for r in summary if r["workload"].startswith("micro/ctl_") and r["floor"] != "" and r["n"]]
-    return sum(abs(r["median_diff"]) > r["floor"] for r in rows), len(rows)
+    # The A/A floor, not the effective floor: a layout floor would blunt the sentinel (03.1-REVIEW WR-02).
+    rows = [r for r in summary if r["workload"].startswith("micro/ctl_") and r["aa_floor"] != "" and r["n"]]
+    return sum(abs(r["median_diff"]) > r["aa_floor"] for r in rows), len(rows)
 
 
 def micro_counts(cases, control_rows, candidate_rows, label):
@@ -1757,10 +1815,13 @@ def main():
     micro = sub.add_parser("micro", help="container micro-benchmark: --aa, or candidates and one control")
     prof = sub.add_parser("profile", help="sampling profile of one workload with its family shares (no build)")
     judge = sub.add_parser("verdict", help="PASS (exit 0), FAIL (1), no summary.csv (2) or UNJUDGED (3) of a finished"
-                           " series from its summary.csv (changes no rule)")
+                           " series from its summary.csv; --rule allocator reads the allocator rule (template_release"
+                           " scene, script, level and bullets rows; peak_ws_mb at most +15%%)")
     judge.add_argument("--series", required=True, help="the series directory")
     judge.add_argument("--rows", required=True, help="comma list of <workload>@<build> target rows,"
                        " e.g. script:script@template_release or micro/<case>@standalone")
+    judge.add_argument("--rule", choices=tuple(RULES), default=None,
+                       help="judge only the rows the rule covers; the others are information only")
     prof.add_argument("--workload", required=True, help="e.g. scene:instance:10000")
     prof.add_argument("--build", default="editor", choices=("editor", "template_release"))
     prof.add_argument("--variant", default=None,
@@ -1831,7 +1892,7 @@ def main():
             parse_rows(args.rows)
         except ValueError as error:
             parser.error(str(error))
-        code, lines = series_verdict(args.series, args.rows)
+        code, lines = series_verdict(args.series, args.rows, args.rule)
         print("\n".join(lines))
         raise SystemExit(code)
     if args.command == "micro":

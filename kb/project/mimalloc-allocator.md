@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: mimalloc under Memory:: (ALLOC-01 candidate)
-description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained.
+description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring).
 tags: [core, memory, allocator, mimalloc, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T00:00:00Z }
@@ -472,3 +472,88 @@ kb drafts of this plan and, for the diagnostic only, its harness edit.
 template_release regresses) and 30 rows regress. Rejected on MSVC (final:
 acceptance needs every compiler). Value 2 fixes the peak value 1 had but
 costs the wins that made value 1 worth keeping.
+
+# Phase 3.3: rules stated before measuring (value 1, MSVC)
+
+Written and committed before any Phase 3.3 number exists. Later plans
+read this section and never edit it.
+
+**Why the rule changed.** The user, 2026-12-02, on the Phase 3 and 3.1
+results, verbatim:
+
+> "only the purposely built synthetic test is actually bad and its bad still in terms of 100-200 mb but actual performance increases are significant up to 38% ... can help low powered systems like the steam deck or phones and vr ... The synthetic test is just not a real world use case"
+
+Real workloads decide; synthetic ones inform.
+
+**The rule (value 1, `FORK_BACKEND_ALLOCATOR=1`, default purge settings).**
+
+- Judged on `template_release` only.
+- The target `script:script` must read `ACCEPT`.
+- No time `REGRESSION` beyond the effective floor on `scene:*`,
+  `script:*`, `level` and `bullets` (the bullet hell).
+- `peak_ws_mb` grows by at most **+15%** on those rows (the user raised it
+  from +5%). Inclusive: a median paired difference of +15.00% passes,
+  anything above fails (`MEMORY-CAP`), whatever the row's floor token.
+- `gdbench`, `micro_engine` and every editor row are information only.
+- `scene:instance:100000` and `scene:churn:100000` are information only and
+  get no floors; they are kept for the fork-against-official check (D-05).
+  Instancing and churn stay judged at 10k, where floors exist.
+- `bullets` is judged on `frame_ms_p50` and the cap; `frame_ms_p99` and the
+  spike metrics are information only (D-06).
+- Value 1 only. 03.1-REVIEW WR-03 (the false-PASS rate with several
+  candidates against one control) does not apply: one candidate, and the
+  official Godot side gets no verdict.
+
+**The reading.** `bench.py verdict` reads the rule mechanically:
+
+```
+python devtools/bench/bench.py verdict --series devtools/out/bench/p33-series/alloc1 --rows script:script@template_release --rule allocator
+```
+
+Exit 0 PASS, 1 FAIL, 3 UNJUDGED. The series is repeated once when it
+refuses, has more than a fifth of its rounds clock-flagged, or reads
+UNJUDGED; the repeat's reading stands, and a repeat still UNJUDGED keeps
+the default 0. PASS with no D-09 block (below): 03.3-07 makes value 1 the
+default. Anything else: the default stays 0.
+
+**The `ctl_*` label rule (D-08).** The nine unexplained rows of the table
+above run in one micro series with three sides besides the control:
+
+- `alloc1`: value 1.
+- `ctl1`: mimalloc linked and started, `Memory::` still on the C runtime
+  (`FORK_MIMALLOC_LINK_ONLY=1`, through a harness-only edit of
+  `core/os/fork_mimalloc.c` that is never committed).
+- `ctl2`: linked, not started (ctl1 plus mimalloc's DllMain init mode),
+  only if it builds and its start check shows no start.
+
+Per row, against its effective floor:
+
+1. `alloc1` within its floor: **not reproduced**.
+2. Else `ctl1` within its floor, or beyond it with the opposite sign:
+   **layout**.
+3. Else `ctl2` beyond its floor: **layout**; `ctl2` within its floor:
+   **startup**.
+4. No usable `ctl2`: **link-or-startup**.
+
+A "startup" or "link-or-startup" label triggers D-09. "layout" and "not
+reproduced" have no effect on the verdict.
+
+**The D-09 rule.** One real workload that allocates through the C
+runtime decides: the PhysX example (`ROOT.parent / "godot-physx-example"`,
+the CPU scene `demo/cpu/physx_ballpit.tscn`; PhysX allocates through
+`PxDefaultAllocator`, so the C runtime), exported once by the control
+editor, run on `template_release`, `physics_ms_p50` judged. One A/A pair
+(control against `bench.aa`) gives the noise floor, then control against
+`alloc1` in paired rounds. The default is blocked only when `alloc1`'s
+median paired difference is above the A/A floor with losses >= k (the
+regression rule with the A/A floor alone). Otherwise the startup label is
+recorded and the verdict stands.
+
+**The window's commands (03.3-04).**
+
+1. Bullets floors, frozen before the series:
+   `python devtools/bench/bench.py aa --skip-build --workloads bullets --builds template_release --write-floors`,
+   then the same with `--layout K` for K = 1, 2, 3.
+2. The series:
+   `python devtools/bench/bench.py compare --skip-build --reference 7c97c297793ce4711679491d34693a5719a79ebe --candidate alloc1=FORK_BACKEND_ALLOCATOR=1 --target script:script --workloads <the suite plus scene:instance:100000 and scene:churn:100000> --builds editor,template_release --budget <from the dry run>`.
+3. The `ctl_*` micro series (alloc1, ctl1, ctl2 and the control).

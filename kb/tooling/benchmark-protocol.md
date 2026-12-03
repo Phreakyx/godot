@@ -157,12 +157,15 @@ is from another machine state or n), `NO-LAYOUT-FLOOR` (an A/A floor but
 no layout floor, see below). The last four leave a row unjudged.
 
 `bench.py verdict` is the mechanical reading of a finished series with these
-rules and changes none of them, in this order: FAIL (exit 1) when no listed
-target row has the accept rule or any row reads `REGRESSION`; then
+rules, in this order: FAIL (exit 1) when no listed target row has the
+accept rule or any row reads `REGRESSION`; then FAIL when the listed
+targets are all judged and none reads `ACCEPT` (an unjudged row elsewhere
+cannot turn that into a pass, 03.1-REVIEW WR-01, Phase 3.3); then
 `UNJUDGED <series>: <k> rows have no usable floor (<tokens>)` (exit 3) when
-any row reads an unjudged token; then FAIL when no listed target reads
-`ACCEPT`; else PASS (exit 0). Exit 2: the series has no `summary.csv`. A
-series never passes with an unjudged row.
+any row reads an unjudged token; else PASS (exit 0). Exit 2: the series has
+no `summary.csv`. A series never passes with an unjudged row. `--rule
+<name>` applies a rule stated for one decision (below); without it every
+row is judged.
 
 ## Layout-noise floor (BENCH-12, Phase 3.1)
 
@@ -248,6 +251,32 @@ and before any candidate of Phase 3.1 is measured.
     (505 of 576 rows within the effective floor), and since 2026-12-02 the
     previous build is no longer run.
 
+## Allocator rule (user decision 2026-12-02)
+
+Stated before any Phase 3.3 number exists; the full text, the `ctl_*`
+label rule and the PhysX check are in
+[the allocator entry](/project/mimalloc-allocator.md) ("Phase 3.3: rules
+stated before measuring"). The user's words:
+
+> "only the purposely built synthetic test is actually bad and its bad still in terms of 100-200 mb but actual performance increases are significant up to 38% ... can help low powered systems like the steam deck or phones and vr ... The synthetic test is just not a real world use case"
+
+- Judged on `template_release`; the target `script:script` must read
+  `ACCEPT`.
+- No time `REGRESSION` beyond the effective floor on `scene:*`, `script:*`,
+  `level` and `bullets`.
+- `peak_ws_mb` at most **+15%** on those rows, inclusive (+15.00% passes),
+  whatever the row's floor token (`MEMORY-CAP` above it).
+- `gdbench`, `micro_engine` and editor rows are information only, and so
+  are `scene:instance:100000` and `scene:churn:100000` (no floors; kept for
+  the fork-against-official check).
+- `bullets` is judged on `frame_ms_p50` and the cap; its p99 and spike
+  metrics are information only.
+
+`python devtools/bench/bench.py verdict --series <series>/alloc1 --rows script:script@template_release --rule allocator`
+reads it: rows outside the rule are counted in one `INFO <n> rows outside
+the allocator rule` line and never judged, every other row follows the
+order above. The rule is the `RULES["allocator"]` entry in `bench.py`.
+
 # Machine
 
 - Intel i9-14900K (8 P-cores with HT, 16 E-cores, 32 logical CPUs),
@@ -313,6 +342,7 @@ Cheap workloads (a process under 3 s) get n = 11; costly ones n = 5.
 | `gdbench` | `devtools/bench/workloads/gdbench.gd`: a godot-benchmarks subset and the fork's Dictionary benchmark, one process, every case once to warm up and once timed | `time_ms` per case, `peak_ws_mb` per process | `allocs`, `reallocs` per case | costly | both |
 | `editor_startup` | headless `--editor --quit` on a copy of `misc/large_world_test_project`, with `--benchmark-file` | `wall_ms` (process creation to exit), `peak_ws_mb` | none | costly | editor only |
 | `level` | `devtools/bench/workloads/real_level.gd` on the Godot TPS demo `.pck`: load, instancing, 32 extra robots, 600 frames of a camera path after 120 warm-up, windowed on Vulkan | `load_ms`, `instance_ms`, `main_ms_p50`, `render_cpu_ms_p50`, `peak_ws_mb` | `load_allocs`, `fly_allocs`, `fly_reallocs` | costly | both |
+| `bullets` | `devtools/bench/workloads/bullets.gd`: a bullet hell of Area2D nodes, 85 instanced and about as many freed per frame, 600 frames after 120 warm-up, windowed on Vulkan | `frame_ms_p50`, `peak_ws_mb` | `allocs`, `reallocs` | costly | both |
 
 - **Scene project.** `scene`, `script` and `gdbench` run headless in
   `misc/scene_bench_project` with `--fixed-fps 60` (14 workers).
@@ -413,6 +443,37 @@ Cheap workloads (a process under 3 s) get n = 11; costly ones n = 5.
 - **Exit.** The driver frees the level after the BENCH line and keeps the
   tree running 500 ms before it quits, so the audio thread has removed the
   music's playback ([quit right after freeing audio](/mistakes/quit-right-after-freeing-audio.md)).
+- **Bullet hell (BENCH-14, Phase 3.3, D-01 to D-06).** A typical Godot
+  bullet hell, node version only: every bullet is an `Area2D` with a
+  `CollisionShape2D` (circle, radius 4), a `Sprite2D` (one 8x8 white
+  `ImageTexture`) and a GDScript that moves it in `_process` (D-01). The
+  bullet scene is built in code and packed once (template builds cannot
+  import a `.tscn` or a `.png`). 85 bullets are instanced per frame with
+  `PackedScene.instantiate()` (D-03, D-04) at the left edge, at heights
+  from an RNG seeded 20261202, and each is `queue_free()`d once it leaves
+  the visible rect grown by 16 px; at the fixed 1/60 delta about 4,850
+  are alive in steady state. No pooling and no server-direct path. Bullets
+  are on layer 2 with mask 1 and not monitorable, so they never pair with
+  each other; one player `Area2D` on layer 1 keeps the hit-test path
+  running. It runs windowed on Vulkan (D-02) in `misc/scene_bench_project`
+  with `--fixed-fps 60 --rendering-driver vulkan --resolution 1920x1080
+  --audio-driver Dummy`, so sprites draw and the canvas renderer counts.
+  Over the 600 measured frames: `frame_ms` is the wall time start to
+  start, `render_cpu_ms` the viewport's render CPU time plus the frame
+  setup time, `physics_ms` the engine's physics process time. Judged:
+  `frame_ms_p50` and `peak_ws_mb` (D-06); `frame_ms_p99`, `frame_ms_max`,
+  `render_cpu_ms_p50`, `physics_ms_p50` and `alive_min` are `INFO`; the
+  BENCH line also carries the window's start and end times and its render
+  and physics sums. A process whose `alive_min` is below 4,500, or whose
+  first bullet has no script, prints `BENCH_FAIL` and is a failed sample,
+  never a number. Floors (D-05): an A/A floor and the three MSVC layout
+  twins on `template_release`, frozen before the Phase 3.3 series. The run
+  is renderer-bound (windowed), so expect a large layout floor and a
+  lenient regression rule on it
+  ([renderer-bound frames](/mistakes/renderer-bound-frame-for-scene-changes.md)).
+- **100k rows.** `scene:instance:100000` and `scene:churn:100000` run in
+  the Phase 3.3 series for the fork-against-official check only: no
+  floors, information only under the allocator rule.
 - **Order.** `summary.csv`, `counts.csv` and the printed summary go by
   workload, then case, then build type, then metric.
 
@@ -670,7 +731,7 @@ and round. Before 2026-12-02 a comparison of one candidate ran three
 **The suite.** `--workloads all` is `SUITE` in `bench.py`:
 `scene:instance:10000`, `scene:churn:10000`, `scene:reparent:10000`,
 `scene:script:10000`, `script:nodes`, `script:script`, `script:instance`,
-`gdbench`, `editor_startup`, `level`, `micro_engine`; the standalone
+`gdbench`, `editor_startup`, `level`, `bullets` (Phase 3.3), `micro_engine`; the standalone
 container harness is the micro tier (`micro --aa`, `micro --candidate`).
 Planned full compare on MSVC (i9-14900K, three binaries as of 02-10, editor and
 `template_release`, default n), from the cold rounds of `suite-10a`
@@ -691,6 +752,11 @@ took 11.2 s per process (12.3 min, 33.0 min in total), almost all of it
 interning the same 2M StringNames in three test cases; sharing one key
 set brought it to 5.7 s with every case kept, so nothing else was cut
 (gdbench `ITERATIONS`, level frames and the 1M-cell cases stay).
+
+The Phase 3.3 series (control, `alloc1` and the official 4.8-rc1 side,
+the suite plus the two 100k rows, editor and `template_release`) is well
+above 30 minutes, about 120 by the plan: it runs with `--budget` set from
+its dry run's PLAN total.
 
 # What every run records (BENCH-11)
 

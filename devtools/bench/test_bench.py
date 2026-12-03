@@ -199,10 +199,19 @@ class Candidates(unittest.TestCase):
 
     def test_refusals(self):
         for values in (["noequals"], ["x="], ["x=  "], ["=A=1"], ["Big=A=1"], ["a-b=A=1"], ["control=A=1"],
-                       ["aa=A=1"], ["build=A=1"], ["x=A=1", "x=B=1"]):
+                       ["aa=A=1"], ["build=A=1"], ["x=A=1", "x=B=1"], ["editor_startup=A=1"],
+                       ["editor_project=A=1"], ["official=A=1"], ["layout2=A=1"], ["b1a2b3c=A=1"]):
             with self.subTest(values=values):
                 with self.assertRaisesRegex(ValueError, "--candidate"):
                     bench.parse_candidates(values)
+
+    def test_reserved_names_and_binary_suffixes_are_refused(self):  # 03.1-REVIEW IN-04
+        self.assertEqual(bench.parse_candidates(["alloc1=FORK_BACKEND_ALLOCATOR=1"]),
+                         [("alloc1", "FORK_BACKEND_ALLOCATOR=1")])
+        for name in ("editor_startup", "editor_project", "official", "layout2", "b1a2b3c"):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "layout"):
+                    bench.parse_candidates([f"{name}=A=1"])
 
     def test_two_candidates_from_one_control_get_independent_verdicts(self):
         item, metric, build = "scene:churn:10", "frame_ms_p50", "editor"
@@ -464,12 +473,22 @@ class Micro(unittest.TestCase):
 
     def test_layout_sentinel_counts_control_rows_beyond_their_floor(self):
         summary = [
-            {"workload": "micro/ctl_std_map_i64_hit_256", "n": 11, "median_diff": 0.05, "floor": 0.02},
-            {"workload": "micro/ctl_std_map_i64_hit_4096", "n": 11, "median_diff": -0.01, "floor": 0.02},
-            {"workload": "micro/ctl_std_map_i64_miss_4096", "n": 11, "median_diff": 0.5, "floor": ""},
-            {"workload": "micro/hashmap_i64_hit_256", "n": 11, "median_diff": 0.5, "floor": 0.02},
+            {"workload": "micro/ctl_std_map_i64_hit_256", "n": 11, "median_diff": 0.05, "aa_floor": 0.02},
+            {"workload": "micro/ctl_std_map_i64_hit_4096", "n": 11, "median_diff": -0.01, "aa_floor": 0.02},
+            {"workload": "micro/ctl_std_map_i64_miss_4096", "n": 11, "median_diff": 0.5, "aa_floor": ""},
+            {"workload": "micro/hashmap_i64_hit_256", "n": 11, "median_diff": 0.5, "aa_floor": 0.02},
         ]
         self.assertEqual(bench.layout_sentinel(summary), (1, 2))
+
+    def test_layout_sentinel_reads_the_aa_floor(self):  # 03.1-REVIEW WR-02
+        summary = [
+            # beyond the A/A floor, within a larger effective floor: counted
+            {"workload": "micro/ctl_std_map_i64_hit_256", "n": 11, "median_diff": 0.05, "aa_floor": 0.02,
+             "floor": 0.10},
+            # an effective floor but no A/A floor: not a control row with a floor
+            {"workload": "micro/ctl_std_map_i64_hit_4096", "n": 11, "median_diff": 0.5, "aa_floor": "", "floor": 0.02},
+        ]
+        self.assertEqual(bench.layout_sentinel(summary), (1, 1))
 
     def test_harness_csv_parses_and_a_failed_process_raises(self):
         output = "case," + ",".join(bench.MICRO_FIELDS) + "\nhashmap_i64_hit_16,2.5,1600,640,3,12\n"
@@ -782,10 +801,11 @@ class SeriesVerdict(unittest.TestCase):
 
     HEADER = "workload,metric,build,rule,verdict\n"
 
-    def series(self, summary, counts=None):
+    def series(self, summary, counts=None, header=None):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
-        (tmp / "summary.csv").write_text(self.HEADER + "".join(f"{r}\n" for r in summary), encoding="utf-8")
+        (tmp / "summary.csv").write_text((header or self.HEADER) + "".join(f"{r}\n" for r in summary),
+                                         encoding="utf-8")
         if counts is not None:
             (tmp / "counts.csv").write_text("workload,metric,build,verdict\n" + "".join(f"{r}\n" for r in counts),
                                             encoding="utf-8")
@@ -851,6 +871,56 @@ class SeriesVerdict(unittest.TestCase):
                 self.assertEqual(code, 3)
                 self.assertEqual(lines[0], f"UNJUDGED {tmp}: 1 rows have no usable floor ({token})")
                 self.assertIn(f"UNJUDGED scene:instance:10000 peak_ws_mb editor: {token}", lines)
+
+    def test_a_rejected_target_fails_even_with_unjudged_rows(self):  # 03.1-REVIEW WR-01
+        other = "scene:instance:10000,frame_ms_p50,editor,regression,NO-FLOOR"
+        code, lines = bench.series_verdict(
+            self.series(["script:script,frame_ms_p50,template_release,accept,REJECT", other]),
+            "script:script@template_release")
+        self.assertEqual(code, 1)
+        self.assertTrue(lines[0].startswith("FAIL"))
+        tmp = self.series([self.TARGET, other])
+        self.assertEqual(bench.series_verdict(tmp, "script:script@template_release")[0], 3)
+
+    RULE_HEADER = "workload,metric,build,median_diff,rule,verdict\n"
+    RULE_TARGET = "script:script,frame_ms_p50,template_release,-0.2,accept,ACCEPT"
+
+    def allocator(self, rows):
+        return bench.series_verdict(self.series([self.RULE_TARGET, *rows], header=self.RULE_HEADER),
+                                    "script:script@template_release", rule="allocator")
+
+    def test_allocator_rule_ignores_rows_outside_its_scope(self):
+        code, lines = self.allocator([
+            "editor_startup,wall_ms,editor,0.3,regression,REGRESSION",
+            "scene:instance:10000,frame_ms_p50,editor,0.3,regression,REGRESSION",
+            "gdbench/binary_trees,time_ms,template_release,0.3,regression,REGRESSION",
+            "micro_engine/variant_hash,ns_per_op,template_release,0.3,regression,REGRESSION",
+            "scene:instance:100000,frame_ms_p50,template_release,0.3,regression,NO-FLOOR",
+            "scene:churn:100000,peak_ws_mb,template_release,0.9,regression,NO-FLOOR",
+        ])
+        self.assertEqual(code, 0)
+        self.assertTrue(lines[0].startswith("PASS"))
+        self.assertIn("INFO 6 rows outside the allocator rule (information only)", lines)
+        # Without the rule the same kind of row fails, as before.
+        tmp = self.series([self.RULE_TARGET, "gdbench/binary_trees,time_ms,template_release,0.3,regression,REGRESSION"],
+                          header=self.RULE_HEADER)
+        self.assertEqual(bench.series_verdict(tmp, "script:script@template_release")[0], 1)
+
+    def test_allocator_rule_judges_time_rows_in_scope(self):
+        in_scope = "scene:churn:10000,frame_ms_p50,template_release,0.01,regression,NO-FLOOR"
+        self.assertEqual(self.allocator([in_scope])[0], 3)
+        code, lines = self.allocator(["bullets,frame_ms_p50,template_release,0.2,regression,REGRESSION"])
+        self.assertEqual(code, 1)
+        self.assertIn("bullets frame_ms_p50 template_release", lines[0])
+
+    def test_allocator_rule_caps_peak_memory_at_15_percent(self):
+        peak = "level,peak_ws_mb,template_release,{},regression,{}"
+        code, lines = self.allocator([peak.format(0.1501, "WITHIN-NOISE")])
+        self.assertEqual(code, 1)
+        self.assertIn("MEMORY-CAP level peak_ws_mb template_release: +15.01% above +15%", lines)
+        self.assertEqual(self.allocator([peak.format(0.15, "REGRESSION")])[0], 0)  # inclusive: +15.00% passes
+        self.assertEqual(self.allocator([peak.format(0.1499, "REGRESSION")])[0], 0)
+        self.assertEqual(self.allocator([peak.format("", "NO-FLOOR")])[0], 3)  # no number: its token stands
 
     def test_rows_without_at_are_refused(self):
         self.assertEqual(bench.parse_rows(" script:script@template_release , micro/x@standalone"),

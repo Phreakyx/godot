@@ -1,5 +1,23 @@
 # Update log
 
+## 2026-12-03 (Phase 3.3: the allocator rule, before measuring)
+
+* **Updated**: [mimalloc allocator](/project/mimalloc-allocator.md): new
+  section "Phase 3.3: rules stated before measuring (value 1, MSVC)": the
+  user's words of 2026-12-02, the revised rule (template_release real
+  workloads, `script:script` ACCEPT, peak at most +15% inclusive, gdbench,
+  micro_engine, editor and the two 100k rows information only), the
+  `verdict --rule allocator` reading and its repeat, the `ctl_*` label rule
+  (ctl1, ctl2; not reproduced, layout, startup, link-or-startup), the D-09
+  PhysX check and the idle window's commands. Committed before any Phase
+  3.3 number exists.
+* **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): the
+  allocator rule, the `bullets` workload (BENCH-14: an Area2D bullet hell,
+  85 instanced per frame, about 4,850 alive, windowed on Vulkan; judged on
+  `frame_ms_p50` and the peak, p99 and spike fields information only), the
+  100k rows, the verdict order after 03.1-REVIEW WR-01, and the Phase 3.3
+  budget.
+
 ## 2026-12-02 (Phase 3.2: D-02 reverted after the sync review)
 
 * **Updated**: [the 2026-12 sync](/project/fork-sync-2026-12.md): the

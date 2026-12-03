@@ -32,7 +32,8 @@ python devtools/bench/test_bench.py
 ```
 
 - `--candidate NAME=DEFINES` (compare and micro, repeatable) adds a candidate: NAME (lowercase
-  letters, digits and `_`, unique, not `control`, `aa`, `build`, `counters` or `editor_cache`) is
+  letters, digits and `_`, unique, not `control`, `aa`, `build`, `counters`, `editor_cache`,
+  `editor_startup`, `editor_project`, `official`, `layout1` to `layout3` or `b<6 hex>`) is
   its label, its `build.ps1 -Variant` and binary `bench.<NAME>` (micro: its build directory); the
   space-separated macros after the first `=` are its defines (`alloc2=FORK_BACKEND_ALLOCATOR=2`).
   Round 1 runs the candidates in the order given, then the control; even rounds run the reverse.
@@ -44,10 +45,15 @@ python devtools/bench/test_bench.py
   sorted macros>` with the baseline macros and every candidate with them plus its own.
   `aa --build-only` builds the control and the twin the same way.
   `verdict --series <series>/<name>` reads one candidate's `summary.csv` and `counts.csv`, in this order: no listed
-  `<workload>@<build>` accept-rule row, or any row reading REGRESSION: FAIL (exit 1); any row
-  without a usable floor (INCOMPLETE, NO-FLOOR, RE-MEASURE-AA, NO-LAYOUT-FLOOR): `UNJUDGED`
-  (exit 3); a listed row not ACCEPT: FAIL (exit 1); else PASS (exit 0); no `summary.csv`: exit 2.
-  Then it prints the unjudged and increased-count rows. A `--rows` entry without `@` is refused.
+  `<workload>@<build>` accept-rule row, or any row reading REGRESSION: FAIL (exit 1); the listed
+  rows all judged and none ACCEPT: FAIL (exit 1); any row without a usable floor (INCOMPLETE,
+  NO-FLOOR, RE-MEASURE-AA, NO-LAYOUT-FLOOR): `UNJUDGED` (exit 3); else PASS (exit 0); no
+  `summary.csv`: exit 2. Then it prints the unjudged and increased-count rows. A `--rows` entry
+  without `@` is refused. `verdict --rule allocator` reads the allocator rule (user decision
+  2026-12-02, `kb/project/mimalloc-allocator.md`): only `template_release` rows of `scene`,
+  `script`, `level` and `bullets` are judged (not `scene:instance:100000` or
+  `scene:churn:100000`), the others are counted in one `INFO` line; an in-scope `peak_ws_mb` row
+  fails (`MEMORY-CAP`) only above +15%.
 - Layout floors: `aa --layout K` (K = 1, 2 or 3) measures the control against layout twin K, the
   same source built with `FORK_LAYOUT_PAD=K` (variant `layoutK`, binary `bench.layoutK`), which
   links a never-called pad of 16*K bytes before the engine code (`core/os/memory.cpp`). `micro
@@ -70,7 +76,10 @@ python devtools/bench/test_bench.py
   or `XDG_CACHE_HOME`; a sample that rebuilt the doc cache fails as `doc cache regenerated`) and
   `level` (`workloads/real_level.gd` on the Godot TPS demo: load, instancing, main-thread and
   render-thread CPU per frame along a fixed camera path; windowed on Vulkan, so close GPU-heavy
-  programs first).
+  programs first) and `bullets` (`workloads/bullets.gd`: a bullet hell of about 4,850 Area2D bullets
+  with a GDScript each, 85 instanced and freed per frame, windowed on Vulkan in
+  `misc/scene_bench_project`; `frame_ms_p50` and `peak_ws_mb` judged, p99, max, render and physics
+  CPU and `alive_min` information only; below 4,500 alive it fails).
 - `fetch` fetches the pinned third-party sources (`PINS` in `bench.py`: godot-benchmarks
   `ff8e67af1e`, MIT; tps-demo `a82f15448e`, MIT code and CC-BY 3.0 assets, 470 MB; the micro
   controls unordered_dense v5.3.3 MIT, gtl v1.3.1 Apache-2.0, emhash v1.3.0 MIT and the Boost
