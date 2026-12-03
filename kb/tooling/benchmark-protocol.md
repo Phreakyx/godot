@@ -939,6 +939,19 @@ started in the same second as another gets a `-2` suffix):
 - With `level` or `bullets`: `threads.csv` at the series root, the
   per-thread CPU groups of every measured process (BENCH-18, see "Spike
   metrics and per-thread CPU").
+- `stalls/` (only after a timeout, 2026-12-03, D-20): one file per
+  measured process the runner killed for its timeout,
+  `<round>-<build>-<label>-<workload>.txt`. It holds the last 200 output
+  lines, then on Linux every thread's comm, state, wchan and syscall (read
+  from `/proc/<pid>/task` before the kill) and a gdb backtrace of every
+  thread when gdb is installed and allowed to attach (`gdb -p <pid> -batch
+  -ex "thread apply all bt"`, its own 60 s timeout; a refusal is kept as
+  text). On Windows the file has the output only. The capture reads state
+  and changes nothing: same timeout, same kill. `raw.csv`'s reason for such
+  a process reads `timeout (after BENCH): <dump>` (the workload printed its
+  BENCH line, so it stalled in shutdown) or `timeout (before BENCH):
+  <dump>`. Dumps can hold local paths: kb takes reasons and numbers from
+  them, never their contents.
 - `meta.json`: commit, dirty flag and the sha256 of `git diff HEAD`, the
   binaries in round-1 order with their commit, `build.ps1` and SCons
   arguments and cppdefines, MSVC toolset and Visual Studio versions, CPU
@@ -1116,7 +1129,10 @@ stops: no load, clock or power checks, only the 5 GB disk check.
 `--base-defines` (compare and micro) puts a baseline under control and
 candidates: the control builds as variant `b<first 6 hex of the SHA-1 of the
 sorted macro list>` with those macros, every candidate with them plus its
-own. `meta.json` records `base_defines` and `control_variant`.
+own; a macro the candidate also sets takes the candidate's value
+(`merge_defines`, 2026-12-03), so `--base-defines FORK_BACKEND_ALLOCATOR=0`
+with a candidate `FORK_BACKEND_ALLOCATOR=2` builds with one define, not
+two. `meta.json` records `base_defines` and `control_variant`.
 `verdict --series <series>/<name> --rows
 <workload>@<build>[,...]` (micro rows: `micro/<case>@standalone`) prints
 `PASS <dir>` (exit 0) or `FAIL <dir>: <reason>` (exit 1; exit 2 without a

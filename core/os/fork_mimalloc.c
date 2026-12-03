@@ -30,7 +30,8 @@
 
 // Fork-owned. Compiles mimalloc (thirdparty/mimalloc) as one translation unit when
 // FORK_BACKEND_ALLOCATOR is 1 (core/templates/fork_backends.h), the default on Windows (MSVC
-// ABI) and Linux. With 0 this file is empty. With 1 only core/os/memory.cpp calls mimalloc;
+// ABI) and Linux. With 0 or 2 this file is empty (2 compiles mimalloc 2.5.5 through
+// core/os/fork_mimalloc2.c instead). With 1 only core/os/memory.cpp calls mimalloc;
 // malloc, free, operator new and delete stay the C runtime's.
 //
 // Why a guarded file instead of a conditional SCsub entry: once linked, mimalloc's Windows
@@ -40,7 +41,7 @@
 
 #include "core/templates/fork_backends.h"
 
-#if FORK_BACKEND_ALLOCATOR
+#if FORK_BACKEND_ALLOCATOR == 1
 
 #ifdef MI_MALLOC_OVERRIDE
 #error "MI_MALLOC_OVERRIDE must not be defined: only Memory:: calls mimalloc."
@@ -67,4 +68,4 @@
 
 #include "thirdparty/mimalloc/src/static.c"
 
-#endif // FORK_BACKEND_ALLOCATOR
+#endif // FORK_BACKEND_ALLOCATOR == 1

@@ -58,7 +58,9 @@ python devtools/bench/test_bench.py
 - `compare --build-only` builds what the series needs and prints one `BUILT <label> <binary>` line
   per binary, without measuring or the load and clock checks (the disk check stays).
   `--base-defines` (compare and micro) builds the control as variant `b<6 hex of the SHA-1 of the
-  sorted macros>` with the baseline macros and every candidate with them plus its own.
+  sorted macros>` with the baseline macros and every candidate with them plus its own; a macro the
+  candidate also sets takes the candidate's value (`merge_defines`), so each side gets one define
+  per macro.
   `aa --build-only` builds the control and the twin the same way.
   `verdict --series <series>/<name>` reads one candidate's `summary.csv` and `counts.csv`, in this order: no listed
   `<workload>@<build>` accept-rule row, or any row reading REGRESSION: FAIL (exit 1); the listed
@@ -70,6 +72,12 @@ python devtools/bench/test_bench.py
   `script`, `level` and `bullets` are judged (not `scene:instance:100000` or
   `scene:churn:100000`), the others are counted in one `INFO` line; an in-scope `peak_ws_mb` row
   fails (`MEMORY-CAP`) only above +15%.
+- A measured process that times out leaves `<series>/stalls/<round>-<build>-<label>-<workload>.txt`:
+  its last 200 output lines, then on Linux every thread's comm, state, wchan and syscall (from
+  `/proc/<pid>/task`) and, when gdb is on PATH, `gdb -p <pid> -batch -ex "thread apply all bt"`
+  (own 60 s timeout; a ptrace refusal is kept as text), read before the same kill as before. Windows
+  keeps the output only. `raw.csv`'s reason reads `timeout (after BENCH): <dump>` or
+  `timeout (before BENCH): <dump>`. There is no engine-side stall watchdog.
 - Layout floors: `aa --layout K` (K = 1, 2 or 3) measures the control against layout twin K, the
   same source built with `FORK_LAYOUT_PAD=K` (variant `layoutK`, binary `bench.layoutK`), which
   links a never-called pad of 16*K bytes before the engine code (`core/os/memory.cpp`). `micro

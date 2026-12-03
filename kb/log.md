@@ -1,5 +1,20 @@
 # Update log
 
+## 2026-12-03 (Phase 3.3 extension: mimalloc 2.5.5 trial, runner)
+
+* **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md):
+  `--base-defines` merges by macro name (`merge_defines`): a macro the
+  candidate also sets takes the candidate's value, so the C runtime
+  control (`FORK_BACKEND_ALLOCATOR=0`) and the candidates `alloc1`
+  (mimalloc 3.7.0, value 1) and `mi2` (mimalloc 2.5.5, vendored in
+  `thirdparty/mimalloc2/` as the new candidate value 2) each build with
+  one define; and the D-20 stall capture: a measured process that times
+  out leaves `<series>/stalls/` (output tail, on Linux every thread's
+  comm, state, wchan and syscall and a gdb backtrace when gdb is
+  installed and may attach, on Windows the output only), and `raw.csv`
+  reads `timeout (after BENCH): <dump>` or `timeout (before BENCH):
+  <dump>`.
+
 ## 2026-12-03 (Phase 3.3: the i5-4590 low-end run)
 
 * **Updated**: [fork against official](/project/fork-vs-official.md):

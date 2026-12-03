@@ -703,8 +703,10 @@ def bench_lines(result, need_line=True):
     errors = [line for line in lines if line.startswith("ERROR") and "screen reader support driver" not in line]
     bench = [line for line in lines if line.startswith("BENCH: ")]
     reason = None
-    if result["timed_out"]:
-        reason = "timeout"
+    if result["timed_out"]:  # D-20: whether the workload got as far as its BENCH line, and where its dump is
+        reason = "timeout (after BENCH)" if bench else "timeout (before BENCH)"
+        if result.get("stall_dump"):
+            reason += f": {result['stall_dump']}"
     elif any("SCRIPT ERROR" in line for line in lines):
         reason = next(line for line in lines if "SCRIPT ERROR" in line)
     elif errors:
@@ -718,6 +720,15 @@ def bench_lines(result, need_line=True):
     if reason:
         return None, reason.strip()
     return [dict(re.findall(r"(\w+)=(\S+)", line[len("BENCH: ") :])) for line in bench], None
+
+
+def save_stall(result, path):
+    """D-20: a timed-out process's last 200 output lines, then its thread dump (Linux) or a note that there is none."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tail = result["output"].splitlines()[-200:]
+    path.write_text("\n".join([*tail, result.get("stall") or "no thread dump: Windows keeps the output only"]) + "\n",
+                    encoding="utf-8")
+    return path
 
 
 def process_fields(spec, name, result, ctx, expected=()):
@@ -856,6 +867,13 @@ def run_checks(mask, max_load, perf=False):
 def base_variant(base_defines):
     """The control's variant on a baseline: b + 6 hex of the SHA-1 of the sorted macro list (order-free)."""
     return "b" + hashlib.sha1(" ".join(sorted(base_defines.split())).encode()).hexdigest()[:6]
+
+
+def merge_defines(base, own):
+    """Baseline macros plus a side's own: one entry per macro name, the side's value wins."""
+    merged = {d.split("=", 1)[0]: d for d in base.split()}
+    merged.update({d.split("=", 1)[0]: d for d in own.split()})
+    return " ".join(merged.values())
 
 
 UNJUDGED = ("INCOMPLETE", "NO-FLOOR", "RE-MEASURE-AA", "NO-LAYOUT-FLOOR")
@@ -1220,6 +1238,11 @@ def run_series(args, sides):
                                             threads=WORKLOADS[name].get("threads", False))
                     wall = time.perf_counter() - start
                     call["threads"] = result.get("threads")
+                    if result["timed_out"]:  # D-20: keep what the process left; record() puts the path in raw.csv
+                        name_part = f"{'cold' if rnd == 0 else f'r{rnd}'}-{build}-{label}-{spec.replace(':', '_')}"
+                        dump = save_stall(result, out / "stalls" / f"{name_part}.txt")
+                        rel = dump.relative_to(ROOT) if dump.is_relative_to(ROOT) else dump
+                        result["stall_dump"] = rel.as_posix()
                     if result["child_mask"] != mask:
                         raise RuntimeError(f"Child affinity {hex(result['child_mask'])}, expected {hex(mask)}")
                     if rnd == 0 and label == ref:  # the reference never changes the round plan
@@ -2135,7 +2158,7 @@ def main():
             control = {**control, "suffix": f"bench.{base_variant(base)}", "variant": base_variant(base),
                        "defines": base}
         sides = [{**control, "label": name, "suffix": f"bench.{name}", "variant": name,
-                  "defines": " ".join(d for d in (base, defines) if d)} for name, defines in pairs] + [control]
+                  "defines": merge_defines(base, defines)} for name, defines in pairs] + [control]
         if args.reference is not None:
             if not (REFERENCE_SHA.fullmatch(args.reference) and object_type(args.reference) == "commit"):
                 parser.error(f"--reference {args.reference!r}: needs the full 40-hex sha of a commit")
@@ -2192,7 +2215,8 @@ def main_micro(parser, args):
         base = args.base_defines.split()
         if base:
             print(f"BASE {' '.join(base)} (control variant {base_variant(' '.join(base))})", flush=True)
-        sides = [{**control, "label": name, "dir": name, "defines": base + defines.split()} for name, defines in pairs]
+        sides = [{**control, "label": name, "dir": name, "defines": merge_defines(" ".join(base), defines).split()}
+                 for name, defines in pairs]
         sides.append({**control, "defines": base})
     locked(args, run_micro, sides)
 

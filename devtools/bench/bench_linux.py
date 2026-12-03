@@ -274,6 +274,49 @@ def task_times(proc_root, pid, hz=None):
     return out
 
 
+def task_states(proc_root, pid):
+    """D-20: one line per task of <proc_root>/<pid>/task, "tid comm state wchan syscall"; a task gone mid-read is left
+    out, an unreadable wchan or syscall reads "?". The state is stat field 3, read after the last ")"."""
+    try:
+        tids = sorted(os.listdir(f"{proc_root}/{pid}/task"), key=int)
+    except OSError:
+        return []
+    out = []
+    for tid in tids:
+        task = Path(f"{proc_root}/{pid}/task/{tid}")
+        try:
+            stat = (task / "stat").read_text(errors="replace")
+            comm = (task / "comm").read_text(errors="replace").rstrip("\n")
+        except OSError:
+            continue
+        extra = []
+        for name in ("wchan", "syscall"):
+            try:
+                extra.append((task / name).read_text(errors="replace").strip() or "?")
+            except OSError:
+                extra.append("?")
+        out.append(" ".join([tid, comm, stat[stat.rindex(")") + 1 :].split()[0], *extra]))
+    return out
+
+
+def stall_dump(pid):
+    """D-20: a process about to be killed for its timeout: every thread's state and, with gdb on PATH, every thread's
+    backtrace. Reads only; a gdb refusal (Yama ptrace_scope), error or timeout is kept as text, never raised."""
+    text = ["threads (tid comm state wchan syscall):", *task_states("/proc", pid)]
+    gdb = shutil.which("gdb")
+    if gdb is None:
+        return "\n".join([*text, "gdb: not on PATH"])
+    try:
+        run = subprocess.run([gdb, "-p", str(pid), "-batch", "-ex", "thread apply all bt"], capture_output=True,
+                             text=True, encoding="utf-8", errors="replace", timeout=60)
+        text += ["gdb (thread apply all bt):", run.stdout, run.stderr]
+    except subprocess.TimeoutExpired:
+        text.append("gdb: timed out after 60 s")
+    except OSError as error:
+        text.append(f"gdb: {error}")
+    return "\n".join(text)
+
+
 def run_pinned(args, cwd, mask, timeout, env=None, threads=False):
     """Start args pinned, reap it with wait4 (its rusage: peak RSS, CPU time), as bench_windows.run_pinned. With
     threads, a poller reads /proc every 0.1 s until wait4 reaps the child (its tasks vanish at exit); result
@@ -300,14 +343,24 @@ def run_pinned(args, cwd, mask, timeout, env=None, threads=False):
     if poller:
         poller.start()
     timed_out = threading.Event()
+    stall = []
 
     def kill():
         timed_out.set()
+        try:  # D-20: read its threads first; the kill below is unchanged
+            stall.append(stall_dump(proc.pid))
+        except Exception as error:  # a failed dump never stops the kill
+            stall.append(f"thread dump failed: {error!r}")
         os.kill(proc.pid, signal.SIGKILL)  # our own child only, not reaped yet
 
     timer = threading.Timer(timeout, kill)
     timer.start()
     try:
+        # Wait for the exit without reaping, and let a running kill() (the dump can take up to 60 s) finish first:
+        # until wait4 reaps the child its pid can't be reused, so the SIGKILL never hits another process.
+        os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
+        timer.cancel()
+        timer.join()
         _, status, usage = os.wait4(proc.pid, 0)
     finally:
         timer.cancel()
@@ -327,6 +380,7 @@ def run_pinned(args, cwd, mask, timeout, env=None, threads=False):
         "cpu_s": usage.ru_utime + usage.ru_stime,
         "wall_s": wall,
         "threads": polls if threads else None,
+        "stall": stall[0] if stall else None,
     }
 
 

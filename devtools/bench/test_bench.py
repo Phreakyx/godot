@@ -1013,6 +1013,58 @@ class SeriesVerdict(unittest.TestCase):
         self.assertNotEqual(bench.base_variant("A=1 B=1"), bench.base_variant("A=1"))
         self.assertRegex(bench.base_variant("A=1"), r"^b[0-9a-f]{6}$")
 
+    def test_merge_defines_side_wins_by_macro_name(self):  # D-16: one -D per macro
+        m = bench.merge_defines
+        self.assertEqual(m("FORK_BACKEND_ALLOCATOR=0", "FORK_BACKEND_ALLOCATOR=2"), "FORK_BACKEND_ALLOCATOR=2")
+        self.assertEqual(m("A=0 X=1", "A=1"), "A=1 X=1")  # base order kept
+        self.assertEqual(m("FORK_BACKEND_ALLOCATOR=0", "FORK_BACKEND_ALLOCATOR=2 MI_DEFAULT_ARENA_EAGER_COMMIT=0"),
+                         "FORK_BACKEND_ALLOCATOR=2 MI_DEFAULT_ARENA_EAGER_COMMIT=0")
+        self.assertEqual(m("", "A=1"), "A=1")
+        self.assertEqual(m("A=0", ""), "A=0")
+        self.assertEqual(m("FLAG A=0", "FLAG=1"), "FLAG=1 A=0")  # a macro without "=" is keyed by its name
+
+
+class Stalls(unittest.TestCase):
+    """D-20: what a timed-out process leaves in the series (reason, output tail, thread dump)."""
+    RESULT = {"output": "start\nBENCH: a=1\n", "timed_out": True, "returncode": -9}
+
+    def test_timeout_reason_says_before_or_after_bench_and_names_the_dump(self):
+        dump = "devtools/out/bench/s/stalls/x.txt"
+        self.assertEqual(bench.bench_lines({**self.RESULT, "stall_dump": dump})[1], f"timeout (after BENCH): {dump}")
+        self.assertEqual(bench.bench_lines({**self.RESULT, "output": "start\n", "stall_dump": dump})[1],
+                         f"timeout (before BENCH): {dump}")
+        self.assertEqual(bench.bench_lines(self.RESULT)[1], "timeout (after BENCH)")
+        self.assertEqual(bench.bench_lines({**self.RESULT, "output": ""})[1], "timeout (before BENCH)")
+
+    def test_save_stall_keeps_the_tail_and_the_dump(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = "\n".join(f"line {i}" for i in range(250))
+            path = bench.save_stall({**self.RESULT, "output": out, "stall": "threads: 42 main S"},
+                                    Path(tmp) / "a" / "stalls" / "x.txt")
+            lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines[0], "line 50")  # the last 200 lines
+            self.assertIn("line 249", lines)
+            self.assertNotIn("line 49", lines)
+            self.assertEqual(lines[-1], "threads: 42 main S")
+            short = bench.save_stall(self.RESULT, Path(tmp) / "y.txt").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(short[:2], ["start", "BENCH: a=1"])
+            self.assertEqual(short[-1], "no thread dump: Windows keeps the output only")
+
+    def test_task_states_reads_every_thread(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for tid, comm, state, wchan, syscall in ((42, "godot.linuxbsd.", "S", "futex_wait_queue", "202 0x1 0x2"),
+                                                     (43, "a) (b", "D", "0", "running")):
+                task = Path(tmp) / "42" / "task" / str(tid)
+                task.mkdir(parents=True)
+                (task / "comm").write_text(comm + "\n")
+                (task / "stat").write_text(f"{tid} ({comm}) {state} 1 2 3\n")
+                (task / "wchan").write_text(wchan)
+                (task / "syscall").write_text(syscall + "\n")
+            (Path(tmp) / "42" / "task" / "44").mkdir()  # vanished mid-read: skipped
+            states = bench_linux.task_states(tmp, 42)
+            self.assertEqual(states, ["42 godot.linuxbsd. S futex_wait_queue 202 0x1 0x2", "43 a) (b D 0 running"])
+            self.assertEqual(bench_linux.task_states(tmp, 7), [])  # no such process: empty, no error
+
 
 class EditorCache(unittest.TestCase):
     """Each binary's editor processes get their own cache directory; a rebuilt doc cache fails the sample."""

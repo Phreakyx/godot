@@ -42,6 +42,7 @@
 // the table-key hash and small-map candidates, rejected on MSVC. Phase 3.3 accepted the allocator
 // below (mimalloc under Memory::) as the default on Windows (MSVC ABI) and Linux, under the revised
 // allocator rule, and deleted its values 2 and 3 (kb/project/container-contracts.md, D015).
+// The Phase 3.3 extension trials mimalloc 2.5.5 as the allocator's value 2.
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -61,8 +62,11 @@
 //    malloc, free, operator new and delete stay the C runtime's.
 // 1 is the default on Windows with the MSVC ABI and on Linux since Phase 3.3 (the revised
 // allocator rule); every other platform (Android, macOS, iOS, the Web, MinGW) keeps 0 until a
-// build is checked there. Values 2 (purge setting) and 3 (Linux process-wide override) were
-// deleted in Phase 3.3.
+// build is checked there.
+// 2: mimalloc 2.5.5 (thirdparty/mimalloc2), called the same way and compiled by
+//    core/os/fork_mimalloc2.c; a candidate under trial in the Phase 3.3 extension (D-15), not the
+//    Phase 3.1 purge setting that once had this number. No platform's default uses it.
+// The old values 2 (purge setting) and 3 (Linux process-wide override) were deleted in Phase 3.3.
 #ifndef FORK_BACKEND_ALLOCATOR
 #if (defined(_WIN32) && defined(_MSC_VER)) || (defined(__linux__) && !defined(__ANDROID__))
 #define FORK_BACKEND_ALLOCATOR 1
@@ -70,6 +74,6 @@
 #define FORK_BACKEND_ALLOCATOR 0
 #endif
 #endif
-#if !(FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1)
-#error "FORK_BACKEND_ALLOCATOR must be 0 or 1."
+#if !(FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1 || FORK_BACKEND_ALLOCATOR == 2)
+#error "FORK_BACKEND_ALLOCATOR must be 0, 1 or 2."
 #endif
