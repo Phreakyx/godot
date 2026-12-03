@@ -1,5 +1,26 @@
 # Update log
 
+## 2026-12-03 (Phase 3.3 extension: the mimalloc 2.5.5 trial rule)
+
+* **Updated**: [mimalloc under Memory::](/project/mimalloc-allocator.md):
+  new section "Phase 3.3 extension: rules stated before measuring
+  (mimalloc 2.5.5)", approved by the user on 2026-12-03 (approve-A) and
+  committed before any trial number exists: `alloc1` (3.7.0, value 1)
+  and `mi2` (2.5.5, value 2) against one C runtime or glibc control,
+  each under the frozen allocator rule; Bonferroni on the target
+  (`script:script` 10 of 11 wins); the repeat rule; the platform value
+  (one passes: its value, neither: 0, both: option A, 2.5.5 must
+  dominate); deletion and numbering; arena eager commit pinned off on
+  Linux for a Linux winner; the Linux floors (D-17) with the A/A-only
+  fallback on. Also "Linux before the trial (information only)": the
+  CachyOS GCC reference run, the spot runs, the computed peaks against
+  glibc (2.5.5 e0 +17.3% and +16.5% on two 10k rows) and the GCC layout
+  twin finding. None of these is a verdict.
+* **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md):
+  "Phase 3.3 extension (two candidates)": the WR-03 choice, the D-17
+  Linux exception and the base-floor limit (met on MSVC, waived on Linux
+  for this trial).
+
 ## 2026-12-03 (Phase 3.3 extension: mimalloc 2.5.5 trial, runner)
 
 * **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md):

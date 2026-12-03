@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: mimalloc under Memory:: (ALLOC-01 candidate)
-description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring). Phase 3.3 MSVC (value 1, revised rule): PASS, script:script template_release -24.88%, largest judged peak +4.51% under the +15% cap; ctl_* rows 8 layout and 1 not reproduced, D-09 not needed; 03.3-07 makes value 1 the default. Decision (Phase 3.3): accepted; FORK_BACKEND_ALLOCATOR defaults to 1 on Windows (MSVC ABI) and Linux, 0 elsewhere; values 2 and 3 deleted (code last at 259e8050e2); D015.
+description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring). Phase 3.3 MSVC (value 1, revised rule): PASS, script:script template_release -24.88%, largest judged peak +4.51% under the +15% cap; ctl_* rows 8 layout and 1 not reproduced, D-09 not needed; 03.3-07 makes value 1 the default. Decision (Phase 3.3): accepted; FORK_BACKEND_ALLOCATOR defaults to 1 on Windows (MSVC ABI) and Linux, 0 elsewhere; values 2 and 3 deleted (code last at 259e8050e2); D015. Phase 3.3 extension: mimalloc 2.5.5 vendored as value 2 and judged against the C runtime together with 3.7.0 under a rule frozen before measuring (option A tie-break, Bonferroni on the target); Linux decided on CachyOS GCC for this trial only.
 tags: [core, memory, allocator, mimalloc, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T00:00:00Z }
@@ -742,3 +742,151 @@ the revised allocator rule on MSVC and D-09 did not block it
 - **Benchmarks.** The control (`bench`) is now value 1; upstream's
   allocator is measured as `--candidate upstream=FORK_BACKEND_ALLOCATOR=0`
   ([protocol](/tooling/benchmark-protocol.md)).
+
+# Phase 3.3 extension: rules stated before measuring (mimalloc 2.5.5)
+
+Written and committed before any trial number exists. Later plans read
+this section and never edit it.
+
+Approved by the user on 2026-12-03: approve-A (tie-break option A,
+Bonferroni on the target, the Linux A/A-only fallback on).
+
+**Why.** The user's trial (D-15): mimalloc 2.5.5 may keep 3.7.0's gains
+at less memory. Both versions are candidates; 2.5.5 is vendored next to
+3.7.0 as `thirdparty/mimalloc2/` and compiled by `core/os/fork_mimalloc2.c`
+when `FORK_BACKEND_ALLOCATOR` is 2.
+
+**Sides.** One series per platform, one control, two candidates:
+
+- control: the C runtime (Windows) or glibc (Linux),
+  `--base-defines FORK_BACKEND_ALLOCATOR=0`;
+- `alloc1`: value 1 (3.7.0);
+- `mi2`: value 2 (2.5.5).
+
+On Linux both candidates also carry `MI_DEFAULT_ARENA_EAGER_COMMIT=0`
+(`alloc1="FORK_BACKEND_ALLOCATOR=1 MI_DEFAULT_ARENA_EAGER_COMMIT=0"`, the
+same for `mi2`), as the spot runs used. Windows does not overcommit, so
+arena eager commit is already off there in both versions; no setting.
+
+**Per candidate.** The Phase 3.3 allocator rule above, unchanged
+(`RULES["allocator"]`), read by
+
+```
+python devtools/bench/bench.py verdict --series <series>/<candidate> --rows script:script@template_release --rule allocator
+```
+
+**WR-03 (two candidates, one control): Bonferroni on the target only.**
+`script:script` needs wins of at least `bench.wins_needed(n, 0.025)`,
+10 of 11 at n 11, read from the `wins` column of `summary.csv`. The
+regression checks keep the per-candidate level, which is the stricter
+side for a candidate. A candidate passes only with exit 0 and the
+target's wins.
+
+**Repeat rule.** 03.3-04's: a refused series, more than a fifth of its
+rounds clock-flagged in `raw.csv`, or a candidate reading UNJUDGED
+repeats the series once, and the repeat stands. A candidate still
+UNJUDGED after the repeat makes the platform undecided: it keeps its
+current default (Windows 1 by D015, Linux 1 by D-18).
+
+**Platform value.**
+
+- One candidate passes: its value.
+- Neither passes: 0 (the C runtime or glibc) on that platform.
+- Both pass, **option A** (2.5.5 must dominate; the incumbent keeps
+  ties). With Δ = `median_diff(mi2) - median_diff(alloc1)` and floor =
+  the row's effective floor (`summary.csv` `floor`), over the judged
+  `template_release` rows (the allocator rule's scope), `mi2` wins only
+  if all three hold, otherwise `alloc1`:
+  1. no judged time row has Δ above +floor (the target included);
+  2. `mi2`'s largest judged `peak_ws_mb` `median_diff` is at most
+     `alloc1`'s;
+  3. at least one judged row (time or peak) has Δ below -floor.
+- The alternative, **option B** (memory first, time within noise): the
+  candidate with the smaller largest judged peak wins if its target
+  median is within the target's floor of the other's; otherwise the
+  faster target wins; ties go to `alloc1`. Not chosen at the approval.
+
+**Floors.**
+
+- Windows: the stored MSVC floors. All were measured with the allocator
+  at 0, which is this series' base, so the protocol's base-floor limit is
+  met. If the toolset, BIOS, microcode or major OS build differs from the
+  stored keys, the window does not run.
+- Linux (D-17): fresh GCC A/A floors measured on the Linux default
+  control (value 1; the base-floor limit is waived for this trial), then
+  the layout twins (K 1, 2) after the protocol's `nm -n` map check.
+  **Fallback** (approved): if the map check fails,
+  the effective floor is the A/A floor alone, applied through a floors
+  file for that series only whose GCC layout keys copy the A/A entries,
+  never merged into `floors.json`. (Without it, a failed map check would
+  have left Linux undecided, keeping value 1, D-18.)
+
+**Deletion and numbering.** A version is deleted when no platform's
+default uses it. A split (Windows one version, Linux the other) keeps
+both copies, each the default of its own platform. If neither version is
+used anywhere, 2.5.5 is deleted and 3.7.0 stays under value 1, off by
+default. 2.5.5 keeps value 2 if it wins, so recorded `-Defines` keep
+their meaning.
+
+**Linux eager commit.** A mimalloc that wins Linux gets
+`MI_DEFAULT_ARENA_EAGER_COMMIT 0` pinned in its wrapper under
+`__linux__` only (what was measured; Windows unchanged).
+
+**Information only, never a verdict:** the CachyOS GCC reference run
+(`p33-i9gcc`), the Linux spot runs and the i5 run.
+
+**The reading.** The two verdict commands, then
+
+```
+python devtools/out/bench/p33t-state/choose.py <platform> <series>/alloc1 <series>/mi2 --tie <A|B>
+```
+
+which prints `<platform>=<0|1|2|undecided>` first and writes
+`devtools/out/bench/p33t-state/decision-<platform>.txt`. The script is
+local and never committed; it reads only the two `summary.csv` files
+through bench.py's own functions (`series_verdict`, `wins_needed`,
+`RULES["allocator"]`) and prints each candidate's exit, target wins and
+need, and, when both pass, every judged row's Δ and floor and each
+tie-break condition. A dry reading of 03.3-04's series (`alloc1` as both
+candidates) reads `dry=1` with either option: both pass 11 of 11 against
+a need of 10, Δ is 0 on every row, and the incumbent keeps the tie.
+
+## Linux before the trial (information only)
+
+CachyOS on the i9, GCC full LTO, against glibc. None of these is a
+verdict; none had GCC floors.
+
+- **3.7.0 as shipped** (`p33-i9gcc`, n 11, A/A noise at most 1.1%):
+  `script:script` -10.7%, `scene:instance:10000` -17.1%, `bullets`
+  -29.0%, but `scene:churn:10000` +11.1% and `scene:churn:100000` +15.9%
+  with 0 of 11 wins. Peaks +17.3% to +28.3% on the scene and script rows,
+  +14.7% on `bullets`, +7.5% on `level`. Under the +15% cap this would
+  not pass on Linux.
+- **Spot runs** (`spot_alloc.py`, n 7, no floors), 2.5.5 built in with
+  arena eager commit off: churn -1.6% / -3.4% (10k / 100k), instancing
+  about -18%, `bullets` -26%, `script:script` -5% built in against -11%
+  preloaded into the control binary. The allocator is the same in both,
+  so the gap is the binary's code layout.
+- **Peaks against glibc** computed from the same spot batch, both versions
+  with arena eager commit off as the trial builds them:
+
+  | Build | `scene:churn:10000` peak | `scene:instance:10000` peak | `scene:churn:10000` time |
+  | --- | --- | --- | --- |
+  | 2.5.5 e0 | +17.3% | +16.5% | -1.6% |
+  | 3.7.0 e0 | +4.5% | +3.2% | +10.3% (0 of 7 wins) |
+  | 3.7.0 as shipped (eager on) | +21.8% | +21.6% | +7.9% (0 of 7 wins) |
+
+  2.5.5 e0 would be over the +15% cap on two judged 10k rows, and 3.7.0
+  e0 loses churn by about the MSVC churn floor (9.9%). "Neither" (glibc)
+  is a real Linux outcome. The earlier note "2.5.5 cost less extra memory
+  than 3.7.0" compared 2.5.5 e0 with 3.7.0 eager on; with both at e0,
+  3.7.0 uses less.
+- **GCC layout twin.** Under full LTO the `FORK_LAYOUT_PAD` twin moves
+  only code next to `memory.cpp` (`Memory::alloc_static` by -16 bytes);
+  `GDScriptFunction::call`, `StringName::unref`, `Variant::operator=` and
+  `mi_free` keep their addresses. The map check is therefore likely to
+  fail, and GCC layout floors from this twin would understate layout
+  noise (`script:script` is layout sensitive: MSVC floor 6.94%).
+- **Windows has no 2.5.5 number.** On MSVC 3.7.0 already won churn (-8%,
+  -17%) with every judged peak at most +4.5%; Linux spot numbers do not
+  predict Windows.

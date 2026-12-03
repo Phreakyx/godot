@@ -284,6 +284,22 @@ MSVC, since that is the default; upstream's allocator is measured as
 harness control now links mimalloc too; Phase 5 decides whether the
 floors are re-measured first.
 
+**Phase 3.3 extension (two candidates).** The mimalloc 2.5.5 trial runs
+3.7.0 (`alloc1`) and 2.5.5 (`mi2`) against one C runtime or glibc control
+(`--base-defines FORK_BACKEND_ALLOCATOR=0`). 03.1-REVIEW WR-03 (the
+false-PASS rate with several candidates against one control) is settled
+by Bonferroni on the target only: `script:script` needs at least
+`wins_needed(n, 0.025)` wins, 10 of 11 at n 11; the regression checks keep
+the per-candidate level. Linux exception (D-17): CachyOS GCC decides the
+Linux default for this trial only; MSVC decides every other verdict. The
+base-floor limit above is met on MSVC (every MSVC floor was measured at
+allocator value 0, the series' base) and waived on Linux for this trial
+(fresh GCC floors on the value-1 default control). The full rule, the
+platform value, the tie-break and the Linux floor fallback are in
+[the allocator entry](/project/mimalloc-allocator.md) ("Phase 3.3
+extension: rules stated before measuring (mimalloc 2.5.5)"), approved
+by the user on 2026-12-03 with option A and the fallback on.
+
 ## Official reference side (BENCH-15, Phase 3.3)
 
 `compare --reference <40-hex sha>` runs official Godot next to the fork,
