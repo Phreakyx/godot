@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: mimalloc under Memory:: (ALLOC-01 candidate)
-description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring). Phase 3.3 MSVC (value 1, revised rule): PASS, script:script template_release -24.88%, largest judged peak +4.51% under the +15% cap; ctl_* rows 8 layout and 1 not reproduced, D-09 not needed; 03.3-07 makes value 1 the default. Decision (Phase 3.3): accepted; FORK_BACKEND_ALLOCATOR defaults to 1 on Windows (MSVC ABI) and Linux, 0 elsewhere; values 2 and 3 deleted (code last at 259e8050e2); D015. Phase 3.3 extension: mimalloc 2.5.5 vendored as value 2 and judged against the C runtime together with 3.7.0 under a rule frozen before measuring (option A tie-break, Bonferroni on the target); Linux decided on CachyOS GCC for this trial only. Decision (Phase 3.3 extension): by user decisions after the results, against the frozen rule (which gave Windows 1 and Linux 0), FORK_BACKEND_ALLOCATOR defaults to 2, mimalloc 2.5.5 (moved into thirdparty/mimalloc), on Windows (MSVC ABI) and Linux, 0 elsewhere, arena eager commit off on Linux; 3.7.0 deleted (code last at a7f1062b6c); D016.
+description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring). Phase 3.3 MSVC (value 1, revised rule): PASS, script:script template_release -24.88%, largest judged peak +4.51% under the +15% cap; ctl_* rows 8 layout and 1 not reproduced, D-09 not needed; 03.3-07 makes value 1 the default. Decision (Phase 3.3): accepted; FORK_BACKEND_ALLOCATOR defaults to 1 on Windows (MSVC ABI) and Linux, 0 elsewhere; values 2 and 3 deleted (code last at 259e8050e2); D015. Phase 3.3 extension: mimalloc 2.5.5 vendored as value 2 and judged against the C runtime together with 3.7.0 under a rule frozen before measuring (option A tie-break, Bonferroni on the target); Linux decided on CachyOS GCC for this trial only. Results (Phase 3.3 extension): MSVC both pass (script:script alloc1 -24.72%, mi2 -25.30%, 11/11), tie-break A keeps 3.7.0 (mi2's largest judged peak bullets +5.50% against +4.57%; mi2 lower on 6 of 9 judged peak rows), the rule reads windows=1; GCC neither passes (3.7.0 slower on scene:churn:10000 +11.97%, 2.5.5 over the +15% cap on six small rows, +17.50% to +19.45%), the rule reads linux=0; GCC map check FAIL, A/A-only floors. Decision (Phase 3.3 extension): by user decisions after the results, against the frozen rule (which gave Windows 1 and Linux 0), FORK_BACKEND_ALLOCATOR defaults to 2, mimalloc 2.5.5 (moved into thirdparty/mimalloc), on Windows (MSVC ABI) and Linux, 0 elsewhere, arena eager commit off on Linux; 3.7.0 deleted (code last at a7f1062b6c); D016.
 tags: [core, memory, allocator, mimalloc, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T00:00:00Z }
@@ -893,6 +893,181 @@ verdict; none had GCC floors.
 - **Windows has no 2.5.5 number.** On MSVC 3.7.0 already won churn (-8%,
   -17%) with every judged peak at most +4.5%; Linux spot numbers do not
   predict Windows.
+
+# Results (Phase 3.3 extension, MSVC)
+
+The frozen trial rule above, read in 03.3-13. Series
+`devtools/out/bench/p33-trial` (sides `alloc1` = 3.7.0, `mi2` = 2.5.5,
+control the C runtime; numbers from `alloc1/summary.csv` and
+`mi2/summary.csv`). Both verdict commands exited 0
+(`devtools/out/bench/p33t-state/verdict-windows-*.txt`):
+
+```
+PASS devtools\out\bench\p33-trial\alloc1
+INFO 903 rows outside the allocator rule (information only)
+PASS devtools\out\bench\p33-trial\mi2
+INFO 903 rows outside the allocator rule (information only)
+```
+
+**Target** `script:script` `frame_ms_p50` template_release: control
+2.281 ms, `alloc1` 1.705 ms (-24.72%), `mi2` 1.708 ms (-25.30%), 11 wins
+of 11 each against the Bonferroni need of 10, effective floor 6.94%:
+ACCEPT for both. No repeat: the series was not refused, 2 of 12 rounds
+were clock-flagged (rounds 0 and 8, under a fifth) and no candidate read
+UNJUDGED.
+
+**Every judged row** (template_release). Time rows against the effective
+floor; a peak row by the +15% cap alone:
+
+| Workload | Metric | Control | alloc1 | Diff | Wins | mi2 | Diff | Wins | Floor | alloc1 reads | mi2 reads |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `script:script` | `frame_ms_p50` | 2.281 | 1.705 | -24.72% | 11/11 | 1.708 | -25.30% | 11/11 | 6.94% | ACCEPT | ACCEPT |
+| `script:script` | `peak_ws_mb` | 93.547 | 93.223 | -0.22% | 10/11 | 91.844 | -1.79% | 11/11 | 0.91% | within +15% | within +15% |
+| `script:nodes` | `frame_ms_p50` | 1.246 | 1.167 | -9.34% | 11/11 | 1.173 | -7.27% | 11/11 | 6.24% | WITHIN-NOISE | WITHIN-NOISE |
+| `script:nodes` | `peak_ws_mb` | 117.430 | 120.027 | +2.18% | 0/11 | 123.488 | +5.14% | 0/11 | 0.71% | within +15% | within +15% |
+| `script:instance` | `frame_ms_p50` | 3.353 | 2.642 | -18.94% | 11/11 | 2.586 | -21.98% | 11/11 | 18.79% | WITHIN-NOISE | WITHIN-NOISE |
+| `script:instance` | `peak_ws_mb` | 88.039 | 89.250 | +1.43% | 0/11 | 89.195 | +1.13% | 0/11 | 1.33% | within +15% | within +15% |
+| `scene:instance:10000` | `frame_ms_p50` | 6.915 | 4.064 | -40.98% | 11/11 | 3.964 | -42.59% | 11/11 | 12.07% | WITHIN-NOISE | WITHIN-NOISE |
+| `scene:instance:10000` | `peak_ws_mb` | 92.516 | 95.711 | +3.47% | 0/11 | 94.355 | +2.00% | 0/11 | 0.99% | within +15% | within +15% |
+| `scene:churn:10000` | `frame_ms_p50` | 0.195 | 0.176 | -7.50% | 11/11 | 0.171 | -12.31% | 11/11 | 9.90% | WITHIN-NOISE | WITHIN-NOISE |
+| `scene:churn:10000` | `peak_ws_mb` | 93.594 | 97.871 | +4.57% | 0/11 | 96.191 | +2.76% | 0/11 | 0.54% | within +15% | within +15% |
+| `scene:reparent:10000` | `frame_ms_p50` | 0.049 | 0.047 | -6.00% | 11/11 | 0.047 | -6.00% | 11/11 | 11.11% | WITHIN-NOISE | WITHIN-NOISE |
+| `scene:reparent:10000` | `peak_ws_mb` | 92.305 | 96.309 | +4.32% | 0/11 | 95.059 | +2.97% | 0/11 | 0.65% | within +15% | within +15% |
+| `scene:script:10000` | `frame_ms_p50` | 1.195 | 0.969 | -18.57% | 11/11 | 1.031 | -14.93% | 11/11 | 10.53% | WITHIN-NOISE | WITHIN-NOISE |
+| `scene:script:10000` | `peak_ws_mb` | 93.727 | 97.070 | +3.59% | 0/11 | 95.898 | +2.23% | 0/11 | 0.67% | within +15% | within +15% |
+| `level` | `load_ms` | 491.118 | 424.628 | -13.61% | 5/5 | 428.614 | -12.71% | 5/5 | 1.76% | WITHIN-NOISE | WITHIN-NOISE |
+| `level` | `instance_ms` | 69.525 | 58.311 | -16.81% | 5/5 | 55.867 | -19.64% | 5/5 | 3.02% | WITHIN-NOISE | WITHIN-NOISE |
+| `level` | `main_ms_p50` | 2.733 | 2.696 | -1.32% | 5/5 | 2.692 | -1.36% | 5/5 | 10.49% | WITHIN-NOISE | WITHIN-NOISE |
+| `level` | `render_cpu_ms_p50` | 1.365 | 1.350 | -1.55% | 5/5 | 1.337 | -2.46% | 5/5 | 2.52% | WITHIN-NOISE | WITHIN-NOISE |
+| `level` | `peak_ws_mb` | 1449.926 | 1489.793 | +2.67% | 0/5 | 1490.832 | +2.73% | 0/5 | 0.57% | within +15% | within +15% |
+| `bullets` | `frame_ms_p50` | 4.508 | 3.719 | -17.70% | 5/5 | 3.730 | -17.14% | 5/5 | 1.99% | WITHIN-NOISE | WITHIN-NOISE |
+| `bullets` | `peak_ws_mb` | 502.734 | 521.402 | +3.66% | 0/5 | 530.965 | +5.50% | 0/5 | 0.45% | within +15% | within +15% |
+
+**Tie-break (option A)**, as `choose.py` printed it
+(`devtools/out/bench/p33t-state/decision-windows.txt`, `windows=1`):
+
+```
+largest judged peak: alloc1 0.04570116861435726, mi2 0.054969206992692
+A1 no judged time row slower beyond floor: yes
+A2 mi2 largest peak <= alloc1's: no
+A3 at least one row better beyond floor: yes [('scene:churn:10000', 'peak_ws_mb'), ('scene:instance:10000', 'peak_ws_mb'), ('scene:reparent:10000', 'peak_ws_mb'), ('scene:script:10000', 'peak_ws_mb'), ('script:script', 'peak_ws_mb')]
+```
+
+Every judged time Δ (`mi2` minus `alloc1`) is inside its floor, the
+largest +3.65% on `scene:script:10000` (floor 10.53%). `mi2` has the
+lower peak on 6 of the 9 judged peak rows, 5 of them beyond their
+floors (the A3 list); it is higher on `script:nodes` (+2.96 points),
+`bullets` (+1.83) and `level` (+0.06).
+
+**Information only** (template_release unless named):
+
+| Row | Control | alloc1 | mi2 |
+| --- | --- | --- | --- |
+| `scene:instance:100000` frame (no floor) | 79.001 ms | -42.81% | -43.40% |
+| `scene:instance:100000` peak (no floor) | 209.3 MB | +17.60% | +6.47% |
+| `scene:churn:100000` frame (no floor) | 2.970 ms | -15.89% | -23.68% |
+| `scene:churn:100000` peak (no floor) | 243.8 MB | +0.42% | -1.34% |
+| gdbench peak | 319.8 MB | +55.53% | +20.10% |
+| gdbench peak, editor | 339.1 MB | +71.68% | +22.41% |
+| `script:script` frame, editor | 2.695 ms | -23.13% (ACCEPT) | -23.58% (ACCEPT) |
+| `level` `load_ms`, editor | 510.3 ms | -13.48% | -12.72% |
+| `editor_startup` `wall_ms` | 1642.1 ms | -12.64% | -10.91% |
+| `editor_startup` peak | 684.8 MB | -0.38% | +3.78% |
+
+Out of scope, `summary.csv` reads REGRESSION on 22 rows for `alloc1`
+and 28 for `mi2` (gdbench, micro and editor rows and the in-scope peak
+rows, whose floor token the rule ignores); none enters the rule.
+
+**Conditions.** Source `a7f1062b6c` (clean tree), control variant
+`b589817` (`--base-defines FORK_BACKEND_ALLOCATOR=0`), one allocator
+define per side. MSVC toolset 14.51.36231, Visual Studio 18.11.0,
+i9-14900K, BIOS 1.K0, microcode 0x12b, Windows build 26100.9974, the
+same power plan with core parking off, Game Mode on, bench CPUs 0xfffc
+(2.3% busy at the start), PC idle. Series from 2026-12-03 18:23 UTC,
+22.6 minutes (plan 23.4, budget 120), 12 rounds, clocks 3758-4145 MHz
+after the cold round, no FAILED process, no timeout, no refusal.
+
+# Results (Phase 3.3 extension, GCC)
+
+The same rule on the i9's CachyOS, read in 03.3-14. GCC 16.2.1 20261122,
+full LTO, kernel 7.3.7-2-cachyos, BIOS 1.K0, microcode 0x137; governor
+and EPP `performance`, turbo on, `sched_ext` disabled, the compilers
+held, bench CPUs 0xfffc (0.4% busy). Both candidates carry
+`MI_DEFAULT_ARENA_EAGER_COMMIT=0`; the control is glibc
+(`FORK_BACKEND_ALLOCATOR=0`); the PROVENANCE check passed on all three.
+
+**Floors.** Fresh GCC A/A floors on the Linux default control (value 1,
+the base-floor limit waived for this trial), from the third A/A run
+`p33t-gcc-aa-3` (0 of 12 rounds clock-flagged). The first two were
+INCOMPLETE on `level` (n 4, then n 3: `level` runs timed out before
+their BENCH line while no display output was on; 4 and 3 of 12 rounds
+were also clock-flagged). Those 157 GCC A/A keys are in `floors.json`
+(10 new, 147 replacing the 2026-11-21 entries); no 100k row has one.
+**Map check FAIL** (`MAPCHECK FAIL K=1 moved=0/5`): under GCC full LTO
+the layout pad moves no hot function (see the
+[protocol](/tooling/benchmark-protocol.md), "Linux"). **Fallback used**:
+the series read a floors file whose GCC layout keys copy the A/A
+entries, for this series only and never merged, so every effective
+floor below is the A/A floor.
+
+**Series** `devtools/out/bench/p33t-linux/p33t-gcc-2`, the repeat, which
+stands: the first compare (`p33t-gcc`) was refused (two `level` runs
+timed out before BENCH with no display output, then the runner's
+peak-RSS refusal) and wrote no `summary.csv`; the repeat ran with the
+display on, 0 of 12 rounds clock-flagged. Both verdicts exited 1
+(`verdict-linux-*.txt`):
+
+```
+FAIL devtools\out\bench\p33t-linux\p33t-gcc-2\alloc1: REGRESSION in scene:churn:10000 frame_ms_p50 template_release, scene:script:10000 frame_ms_p50 template_release
+FAIL devtools\out\bench\p33t-linux\p33t-gcc-2\mi2: MEMORY-CAP in scene:churn:10000 peak_ws_mb template_release, scene:instance:10000 peak_ws_mb template_release, scene:reparent:10000 peak_ws_mb template_release, scene:script:10000 peak_ws_mb template_release, script:instance peak_ws_mb template_release, script:nodes peak_ws_mb template_release
+```
+
+`choose.py` (`decision-linux.txt`): `linux=0`, neither passes (both 11
+of 11 on the target, need 10); no tie-break is read.
+
+| Workload | Metric | Control | alloc1 | Diff | Wins | mi2 | Diff | Wins | Floor | alloc1 reads | mi2 reads |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `script:script` | `frame_ms_p50` | 1.384 | 1.257 | -9.14% | 11/11 | 1.317 | -4.98% | 11/11 | 1.53% | ACCEPT | ACCEPT |
+| `script:script` | `peak_ws_mb` | 127.684 | 127.770 | +0.28% | 4/11 | 145.750 | +13.96% | 0/11 | 1.22% | within +15% | within +15% |
+| `script:nodes` | `frame_ms_p50` | 1.020 | 0.919 | -10.38% | 11/11 | 0.910 | -10.43% | 11/11 | 4.31% | WITHIN-NOISE | WITHIN-NOISE |
+| `script:nodes` | `peak_ws_mb` | 149.293 | 154.551 | +3.55% | 0/11 | 178.180 | +19.45% | 0/11 | 1.23% | within +15% | MEMORY-CAP |
+| `script:instance` | `frame_ms_p50` | 2.550 | 2.047 | -19.71% | 11/11 | 2.005 | -21.27% | 11/11 | 5.67% | WITHIN-NOISE | WITHIN-NOISE |
+| `script:instance` | `peak_ws_mb` | 120.719 | 124.426 | +2.95% | 0/11 | 141.789 | +17.50% | 0/11 | 1.16% | within +15% | MEMORY-CAP |
+| `scene:instance:10000` | `frame_ms_p50` | 3.566 | 2.979 | -16.60% | 11/11 | 2.934 | -17.61% | 11/11 | 7.23% | WITHIN-NOISE | WITHIN-NOISE |
+| `scene:instance:10000` | `peak_ws_mb` | 124.246 | 130.027 | +4.57% | 0/11 | 147.645 | +18.86% | 0/11 | 1.48% | within +15% | MEMORY-CAP |
+| `scene:churn:10000` | `frame_ms_p50` | 0.118 | 0.131 | +11.97% | 0/11 | 0.117 | -0.85% | 7/11 | 8.73% | REGRESSION | WITHIN-NOISE |
+| `scene:churn:10000` | `peak_ws_mb` | 126.047 | 132.555 | +5.03% | 0/11 | 149.527 | +18.99% | 0/11 | 2.89% | within +15% | MEMORY-CAP |
+| `scene:reparent:10000` | `frame_ms_p50` | 0.033 | 0.034 | +3.03% | 1/11 | 0.031 | -3.13% | 7/11 | 6.45% | WITHIN-NOISE | WITHIN-NOISE |
+| `scene:reparent:10000` | `peak_ws_mb` | 125.141 | 131.008 | +4.73% | 0/11 | 149.172 | +19.31% | 0/11 | 1.17% | within +15% | MEMORY-CAP |
+| `scene:script:10000` | `frame_ms_p50` | 0.594 | 0.602 | +1.68% | 2/11 | 0.561 | -5.56% | 10/11 | 0.50% | REGRESSION | WITHIN-NOISE |
+| `scene:script:10000` | `peak_ws_mb` | 126.645 | 131.895 | +4.31% | 0/11 | 149.258 | +17.84% | 0/11 | 1.33% | within +15% | MEMORY-CAP |
+| `level` | `load_ms` | 419.414 | 408.314 | -3.28% | 5/5 | 402.284 | -4.08% | 5/5 | 0.73% | WITHIN-NOISE | WITHIN-NOISE |
+| `level` | `instance_ms` | 48.409 | 40.125 | -16.89% | 5/5 | 39.692 | -17.90% | 5/5 | 4.70% | WITHIN-NOISE | WITHIN-NOISE |
+| `level` | `main_ms_p50` | 1.674 | 1.654 | -1.19% | 5/5 | 1.637 | -2.15% | 5/5 | 0.71% | WITHIN-NOISE | WITHIN-NOISE |
+| `level` | `render_cpu_ms_p50` | 1.181 | 1.118 | -5.57% | 5/5 | 1.098 | -7.37% | 5/5 | 1.24% | WITHIN-NOISE | WITHIN-NOISE |
+| `level` | `peak_ws_mb` | 1903.195 | 2002.863 | +5.26% | 0/5 | 1972.695 | +3.60% | 0/5 | 0.55% | within +15% | within +15% |
+| `bullets` | `frame_ms_p50` | 3.764 | 2.748 | -26.84% | 5/5 | 2.736 | -25.33% | 5/5 | 5.37% | WITHIN-NOISE | WITHIN-NOISE |
+| `bullets` | `peak_ws_mb` | 698.016 | 715.719 | +2.63% | 0/5 | 748.051 | +7.28% | 0/5 | 0.81% | within +15% | within +15% |
+
+`alloc1` fails on time (`scene:churn:10000` +11.97% with 0 wins,
+`scene:script:10000` +1.68% against a 0.50% floor). `mi2` has no judged
+time row slower than glibc and fails only the cap, on six small rows
+(+17.50% to +19.45%, 21.1 to 28.9 MB on 120 to 150 MB).
+
+**Information only** (template_release; Linux runs no editor rows):
+
+| Row | Control | alloc1 | mi2 |
+| --- | --- | --- | --- |
+| `scene:instance:100000` frame (no floor) | 40.543 ms | -17.63% | -19.61% |
+| `scene:instance:100000` peak (no floor) | 234.3 MB | +19.82% | +18.72% |
+| `scene:churn:100000` frame (no floor) | 1.643 ms | +14.59% | -3.71% |
+| `scene:churn:100000` peak (no floor) | 250.8 MB | +10.17% | +17.20% |
+| gdbench peak | 513.1 MB | +3.70% | -14.95% (-76.6 MB) |
+
+The series started 2026-12-04 07:54 UTC; its `meta.json` reads
+`dirty: true`: the clone's `devtools/bench/floors.json` held the fresh
+A/A floors, the one tracked change the session's run script allows; every
+binary printed `4.8.rc.custom_build.a7f1062b6`.
 
 # Decision (Phase 3.3 extension)
 

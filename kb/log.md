@@ -1,5 +1,36 @@
 # Update log
 
+## 2026-12-04 (Phase 3.3 extension: trial results and the MSVC gate)
+
+* **Updated**: [mimalloc under Memory::](/project/mimalloc-allocator.md):
+  new sections "Results (Phase 3.3 extension, MSVC)" and "Results (Phase
+  3.3 extension, GCC)", before the decision. MSVC (`p33-trial`): both
+  candidates pass, `script:script` `alloc1` -24.72% and `mi2` -25.30%,
+  11/11; tie-break A keeps 3.7.0 (`mi2`'s largest judged peak `bullets`
+  +5.50% against `scene:churn:10000` +4.57%; `mi2` lower on 6 of 9 judged
+  peak rows). GCC (`p33t-gcc-2`, the repeat): neither passes, `alloc1`
+  slower on `scene:churn:10000` (+11.97%) and `scene:script:10000`,
+  `mi2` over the +15% cap on six small rows (+17.50% to +19.45%); map
+  check FAIL, A/A-only floors.
+* **Updated**: [unit-test baseline](/project/unit-test-baseline.md): row
+  "Phase 3.3 extension final (MSVC)", `d0d192bf93`: 1612/1612, 9
+  skipped, 617763 assertions, `*Fork*` 101/101 printing
+  `FORK_BACKEND_ALLOCATOR=2` in the tests and dev tests builds; smoke and
+  `test_bench.py` (134) passed.
+* **Updated**: [benchmark protocol](/tooling/benchmark-protocol.md): the
+  bench control is allocator value 2 (2.5.5) on MSVC and Linux; the GCC
+  A/A floors of the trial were measured at value 1; the GCC full-LTO
+  layout finding (the pad shifts everything by +64 bytes, control and
+  A/A twin byte-identical, `--param=lto-partitions=127` a candidate
+  twin).
+* **Updated**: `devtools/bench/floors.json`: the trial's 157 GCC A/A
+  keys (template_release, 2026-12-04; 10 new, 147 replaced); no layout
+  key, no 100k key, every other key unchanged.
+* **Updated**: [build times](/project/build-times.md): the six CachyOS
+  GCC trial builds (2:40-3:51 each, 21 min) and the twelve MSVC trial
+  bench builds (5-6 min editor, 4-4.5 min template_release for a new
+  variant).
+
 ## 2026-12-04 (Phase 3.3 extension: mimalloc 2.5.5 the default on Windows and Linux)
 
 * **Updated**: [mimalloc under Memory::](/project/mimalloc-allocator.md):

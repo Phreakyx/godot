@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: Unit-test baseline per stage of the groundwork phase
-description: Full --test results of the tests build at each stage (pre-sync first), so a later failure is compared with the stage before it; pre-sync 143b8865d6 passes 1482/1482, post-sync, post-NVIDIA and C++20 (MSVC) 1497/1497, contracts (MSVC) 1564/1564, 3 skipped each; the bench cases (MSVC) add 10 skipped [Bench] cases, 1564/1564 with 13 skipped (6 cases, 9 skipped, since 02-10); contracts (GCC) and (Clang) on CachyOS 1570/1570 with 9 skipped, [Fork] 67/67 on GCC, Clang and the GCC dev build. Phase 3 final (MSVC): 1595/1595, 9 skipped; on GCC and Clang 1601/1601, 9 skipped, [Fork] 98/98, and 99/99 in the dev builds with the three kept macros on. Phase 3.1 final (MSVC, 0985a8eaeb): 1597/1597, 9 skipped, [Fork] 100/100 in the tests and dev tests builds. Post-merge 4.8-rc1 (MSVC, 11d1001d21): 1599/1599, 9 skipped. Phase 3.2 final (MSVC, b06ed5360c): 1612/1612, 9 skipped, [Fork] 100/100 in the tests and dev tests builds. Phase 3.2 after the D-02 revert (MSVC, e4b3e325fd): 1611/1611, 9 skipped, [Fork] 100/100 in the tests and dev tests builds. Phase 3.3 final (MSVC, 25362affa7, mimalloc the default allocator): 1612/1612, 9 skipped, [Fork] 101/101 in the tests and dev tests builds.
+description: Full --test results of the tests build at each stage (pre-sync first), so a later failure is compared with the stage before it; pre-sync 143b8865d6 passes 1482/1482, post-sync, post-NVIDIA and C++20 (MSVC) 1497/1497, contracts (MSVC) 1564/1564, 3 skipped each; the bench cases (MSVC) add 10 skipped [Bench] cases, 1564/1564 with 13 skipped (6 cases, 9 skipped, since 02-10); contracts (GCC) and (Clang) on CachyOS 1570/1570 with 9 skipped, [Fork] 67/67 on GCC, Clang and the GCC dev build. Phase 3 final (MSVC): 1595/1595, 9 skipped; on GCC and Clang 1601/1601, 9 skipped, [Fork] 98/98, and 99/99 in the dev builds with the three kept macros on. Phase 3.1 final (MSVC, 0985a8eaeb): 1597/1597, 9 skipped, [Fork] 100/100 in the tests and dev tests builds. Post-merge 4.8-rc1 (MSVC, 11d1001d21): 1599/1599, 9 skipped. Phase 3.2 final (MSVC, b06ed5360c): 1612/1612, 9 skipped, [Fork] 100/100 in the tests and dev tests builds. Phase 3.2 after the D-02 revert (MSVC, e4b3e325fd): 1611/1611, 9 skipped, [Fork] 100/100 in the tests and dev tests builds. Phase 3.3 final (MSVC, 25362affa7, mimalloc the default allocator): 1612/1612, 9 skipped, [Fork] 101/101 in the tests and dev tests builds. Phase 3.3 extension final (MSVC, d0d192bf93, mimalloc 2.5.5 the default allocator): 1612/1612, 9 skipped, [Fork] 101/101 in the tests and dev tests builds.
 tags: [testing, baseline, phase-1]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-19T23:21:34Z }
@@ -291,6 +291,23 @@ or value-3 case existed in the default build, so their deletion changes
 no count. `devtools/test/smoke.ps1` (PhysX game and editor, path tracer
 on Vulkan, DDGI interior) and `devtools/bench/test_bench.py` (130 tests)
 passed on the same tree.
+
+**Phase 3.3 extension final (MSVC)** (plan 03.3-16, 2026-12-04,
+`d0d192bf93`, the tree with mimalloc 2.5.5 as the default allocator:
+`FORK_BACKEND_ALLOCATOR` 2 on Windows (MSVC ABI) and 2 on Linux, 0
+elsewhere, `MI_MALLOC_VERSION` 20505, arena eager commit off on Linux,
+D016, [mimalloc](/project/mimalloc-allocator.md)): full `--test` 1612
+cases, 1612 passed, 0 failed, 9 skipped (617763 assertions); `*Fork*`
+101 cases (7531 assertions, 1520 skipped) in the tests and the dev tests
+build, both printing `FORK_BACKEND_ALLOCATOR=2` and
+`MI_MALLOC_VERSION=20505`. Equal to the Phase 3.3 final row: the
+`[Fork][Backends] Allocator scope` case still runs, since the Windows
+value is not 0 (it now checks 2.5.5's `mi_is_in_heap_region()`), and
+the deleted value 1 had no case of its own in the default build. The
+Linux value is first compiled at Phase 6's Linux check.
+`devtools/test/smoke.ps1` (PhysX game and editor, path tracer on Vulkan,
+DDGI interior) and `devtools/bench/test_bench.py` (134 tests) passed on
+the same tree.
 
 # Smoke on the same tree
 

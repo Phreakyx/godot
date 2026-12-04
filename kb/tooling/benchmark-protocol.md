@@ -277,12 +277,15 @@ reads it: rows outside the rule are counted in one `INFO <n> rows outside
 the allocator rule` line and never judged, every other row follows the
 order above. The rule is the `RULES["allocator"]` entry in `bench.py`.
 
-**Since Phase 3.3** (D015) the control (`bench`) is allocator value 1 on
-MSVC, since that is the default; upstream's allocator is measured as
-`--candidate upstream=FORK_BACKEND_ALLOCATOR=0`. Every floor in
-`floors.json` was measured with the allocator at 0, and the micro
-harness control now links mimalloc too; Phase 5 decides whether the
-floors are re-measured first.
+**Since the Phase 3.3 extension** (D016) the control (`bench`) is
+allocator value 2, mimalloc 2.5.5, on MSVC and on Linux, since that is
+the default there (from Phase 3.3, D015, to the extension it was value 1,
+3.7.0, now deleted); upstream's allocator is still measured as
+`--candidate upstream=FORK_BACKEND_ALLOCATOR=0`. Every MSVC and Clang
+floor in `floors.json` was measured with the allocator at 0; the GCC
+A/A floors of the trial's rows (2026-12-04) were measured on the Linux
+control at value 1 (3.7.0). The micro harness control links mimalloc
+too. Phase 5 decides whether the floors are re-measured first.
 
 **Phase 3.3 extension (two candidates).** The mimalloc 2.5.5 trial runs
 3.7.0 (`alloc1`) and 2.5.5 (`mi2`) against one C runtime or glibc control
@@ -1096,6 +1099,15 @@ it needs nothing beyond the standard library and `perf`
 - **Level.** Each `level` series exports its `.pck` with the Linux
   control editor; a Windows `.pck` is never copied over. `override.cfg`
   sets `rendering_device/driver.linuxbsd="vulkan"`.
+- **GCC layout twin (Phase 3.3 extension, information).** The map check
+  of the trial failed (`MAPCHECK FAIL K=1 moved=0/5`): under GCC full
+  LTO `FORK_LAYOUT_PAD` cannot move hot code. A `.text.hot` pad shifts
+  everything by exactly +64 bytes, because each LTO partition's `.text`
+  is 64-byte aligned, so nothing moves relative to the rest (two
+  placements tried). The GCC control and its A/A twin are byte-identical,
+  so GCC A/A floors hold no layout noise. A relink with
+  `--param=lto-partitions=127` moved 9 of 10 hot functions: a candidate
+  GCC layout twin, not yet part of the runner.
 - **What to copy back.** The GCC and Clang entries of
   `devtools/bench/floors.json` (merged, committed with their `kb/` notes),
   and from each series directory `summary.csv`, `counts.csv`,
