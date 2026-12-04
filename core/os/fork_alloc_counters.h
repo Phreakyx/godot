@@ -42,6 +42,20 @@
 static_assert(FORK_ALLOC_COUNTERS == 0 || FORK_ALLOC_COUNTERS == 1,
 		"FORK_ALLOC_COUNTERS must be 0 or 1.");
 
+// Fork-owned. With N > 0 (only the allocstk bench variant: build.ps1 -Bench -Variant allocstk
+// -Defines "FORK_ALLOC_STACKS=1024"), one counted allocation or reallocation in N on average keeps
+// its return-address stack; at exit they are written to the file named by FORK_ALLOC_STACKS_OUT.
+// The counts stay exact. Never in a judged or shipped build.
+#ifndef FORK_ALLOC_STACKS
+#define FORK_ALLOC_STACKS 0
+#endif
+static_assert(FORK_ALLOC_STACKS >= 0, "FORK_ALLOC_STACKS is the mean sampling interval, 0 or more.");
+static_assert(FORK_ALLOC_STACKS == 0 || FORK_ALLOC_COUNTERS == 1,
+		"FORK_ALLOC_STACKS needs FORK_ALLOC_COUNTERS=1 (a -Bench build).");
+#if FORK_ALLOC_STACKS && !defined(_WIN32)
+#error "FORK_ALLOC_STACKS is Windows only: the Linux census sessions run no allocation census (CENSUS-01 only)."
+#endif
+
 void fork_alloc_counters_on_alloc();
 void fork_alloc_counters_on_realloc();
 uint64_t fork_alloc_counters_allocs();
