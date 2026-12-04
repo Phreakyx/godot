@@ -76,6 +76,17 @@
 #define MI_DEFAULT_ARENA_EAGER_COMMIT 0
 #endif
 
+// mimalloc reads every option from MIMALLOC_* environment variables on first use, so without
+// this an exported game or a benchmark child could change the measured options above (for
+// example MIMALLOC_ARENA_EAGER_COMMIT=1 on Linux). An audit or option-sweep build opts back in
+// with -Defines FORK_MIMALLOC_ENV=1.
+#ifndef FORK_MIMALLOC_ENV
+#define FORK_MIMALLOC_ENV 0
+#endif
+#if !FORK_MIMALLOC_ENV && !defined(MI_NO_GETENV)
+#define MI_NO_GETENV 1
+#endif
+
 #include "thirdparty/mimalloc/src/static.c"
 
 #endif // FORK_BACKEND_ALLOCATOR == 2
