@@ -64,6 +64,7 @@
 #include "main/main_timer_sync.h"
 #include "main/performance.h"
 #include "main/splash.gen.h"
+#include "main/stall_watchdog.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "scene/property_list_helper.h"
@@ -220,6 +221,7 @@ static String locale;
 static String log_file;
 static bool show_help = false;
 static uint64_t quit_after = 0;
+static uint32_t stall_watchdog_seconds = 0; // Fork: --stall-watchdog.
 #ifdef TOOLS_ENABLED
 static ProcessID editor_pid = 0;
 static bool found_project = false;
@@ -639,6 +641,7 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--fixed-fps <fps>", "Force a fixed number of frames per second. This setting disables real-time synchronization.\n");
 	print_help_option("--delta-smoothing <enable>", "Enable or disable frame delta smoothing [\"enable\", \"disable\"].\n");
 	print_help_option("--print-fps", "Print the frames per second to the stdout.\n");
+	print_help_option("--stall-watchdog <seconds>", "Print \"STALL\" and the stage to stderr when the main loop or the shutdown makes no progress for <seconds> (with the main thread's native backtrace in builds with error_backtrace=yes).\n");
 #ifdef TOOLS_ENABLED
 	print_help_option("--single-threaded-scene", "Force scene tree to run in single-threaded mode. Sub-thread groups are disabled and run on the main thread.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--editor-pseudolocalization", "Enable pseudolocalization for the editor and the project manager.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -1783,6 +1786,14 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				N = N->next();
 			} else {
 				OS::get_singleton()->print("Missing number of iterations, aborting.\n");
+				goto error;
+			}
+		} else if (arg == "--stall-watchdog") { // Fork: see main/stall_watchdog.h.
+			if (N) {
+				stall_watchdog_seconds = (uint32_t)MAX(0, N->get().to_int());
+				N = N->next();
+			} else {
+				OS::get_singleton()->print("Missing number of seconds, aborting.\n");
 				goto error;
 			}
 		} else if (arg.ends_with("project.godot")) {
@@ -3992,6 +4003,7 @@ Error Main::setup2(bool p_show_boot_logo) {
 	OS::get_singleton()->benchmark_end_measure("Startup", "Finalize Setup");
 
 	_start_success = true;
+	StallWatchdog::start(stall_watchdog_seconds); // Fork: stopped at the end of Main::cleanup().
 
 	ClassDB::set_current_api(ClassDB::API_NONE); //no more APIs are registered at this point
 
@@ -5016,6 +5028,7 @@ bool Main::iteration() {
 	}
 
 	iterating++;
+	StallWatchdog::mark("main loop: XR and physics");
 
 	const uint64_t ticks = OS::get_singleton()->get_ticks_usec();
 	Engine::get_singleton()->_frame_ticks = ticks;
@@ -5150,6 +5163,7 @@ bool Main::iteration() {
 		Input::get_singleton()->flush_buffered_events();
 	}
 
+	StallWatchdog::mark("main loop: process");
 	uint64_t process_begin = OS::get_singleton()->get_ticks_usec();
 
 	GodotProfileZoneGrouped(_profile_zone, "process");
@@ -5171,6 +5185,7 @@ bool Main::iteration() {
 		Streamline::get_singleton()->emit_marker(STREAMLINE_MARKER_END_SIMULATION);
 	}
 
+	StallWatchdog::mark("main loop: rendering");
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
 	RenderingServer::get_singleton()->sync(); //sync if still drawing from previous frames.
 
@@ -5202,6 +5217,7 @@ bool Main::iteration() {
 	process_max = MAX(process_ticks, process_max);
 	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
 
+	StallWatchdog::mark("main loop: scripts, audio and debugger");
 	GodotProfileZoneGrouped(_profile_zone, "GDExtensionManager::frame");
 	GDExtensionManager::get_singleton()->frame();
 
@@ -5253,6 +5269,7 @@ bool Main::iteration() {
 		movie_writer->add_frame();
 	}
 
+	StallWatchdog::mark("main loop: frame delay and OS events");
 #ifdef TOOLS_ENABLED
 	bool quit_after_timeout = false;
 #endif
@@ -5323,6 +5340,7 @@ void Main::cleanup(bool p_force) {
 	Thread::make_main_thread();
 
 	GodotProfileZone("cleanup");
+	StallWatchdog::mark("cleanup: start");
 	OS::get_singleton()->benchmark_begin_measure("Shutdown", "Main::Cleanup");
 	if (!p_force) {
 		ERR_FAIL_COND(!_start_success);
@@ -5365,6 +5383,7 @@ void Main::cleanup(bool p_force) {
 	// Flush before uninitializing the scene, but delete the MessageQueue as late as possible.
 	message_queue->flush();
 
+	StallWatchdog::mark("cleanup: main loop");
 	OS::get_singleton()->delete_main_loop();
 
 	OS::get_singleton()->_cmdline.clear();
@@ -5374,10 +5393,12 @@ void Main::cleanup(bool p_force) {
 
 	ResourceLoader::clear_translation_remaps();
 
+	StallWatchdog::mark("cleanup: script languages");
 	WorkerThreadPool::get_singleton()->exit_languages_threads();
 
 	ScriptServer::finish_languages();
 
+	StallWatchdog::mark("cleanup: rendering sync");
 	if (rendering_server) {
 		// Sync pending commands that may have been queued from a different thread during ScriptServer finalization
 		RenderingServer::get_singleton()->sync();
@@ -5394,6 +5415,7 @@ void Main::cleanup(bool p_force) {
 	}
 #endif // XR_DISABLED
 
+	StallWatchdog::mark("cleanup: editor and scene types");
 #ifdef TOOLS_ENABLED
 	GDExtensionManager::get_singleton()->deinitialize_extensions(GDExtension::INITIALIZATION_LEVEL_EDITOR);
 	uninitialize_modules(MODULE_INITIALIZATION_LEVEL_EDITOR);
@@ -5411,6 +5433,7 @@ void Main::cleanup(bool p_force) {
 
 	finalize_theme_db();
 
+	StallWatchdog::mark("cleanup: servers");
 // Before deinitializing server extensions, finalize servers which may be loaded as extensions.
 #ifndef NAVIGATION_2D_DISABLED
 	NavigationServer2DManager::finalize_server();
@@ -5439,6 +5462,7 @@ void Main::cleanup(bool p_force) {
 	xr_server = nullptr;
 #endif // XR_DISABLED
 
+	StallWatchdog::mark("cleanup: audio and camera");
 	if (audio_server) {
 		audio_server->finish();
 	}
@@ -5448,10 +5472,13 @@ void Main::cleanup(bool p_force) {
 	memdelete(camera_server);
 	camera_server = nullptr;
 
+	StallWatchdog::mark("cleanup: OS finalize");
 	OS::get_singleton()->finalize();
 
+	StallWatchdog::mark("cleanup: display");
 	finalize_display();
 
+	StallWatchdog::mark("cleanup: core");
 	if (streamline) {
 		memdelete(streamline);
 	}
@@ -5508,6 +5535,8 @@ void Main::cleanup(bool p_force) {
 
 	OS::get_singleton()->benchmark_end_measure("Shutdown", "Main::Cleanup");
 	OS::get_singleton()->benchmark_dump();
+
+	StallWatchdog::stop();
 
 	OS::get_singleton()->finalize_core();
 
