@@ -3821,9 +3821,13 @@ void WaylandThread::_poll_events_thread(void *p_data) {
 	ERR_FAIL_NULL(data);
 	ERR_FAIL_NULL(data->wl_display);
 
-	struct pollfd poll_fd = {};
-	poll_fd.fd = wl_display_get_fd(data->wl_display);
-	poll_fd.events = POLLIN;
+	struct pollfd poll_fds[2] = {};
+	poll_fds[0].fd = wl_display_get_fd(data->wl_display);
+	poll_fds[0].events = POLLIN;
+	// Fork: see ThreadData::wake_pipe. poll() ignores the entry if the pipe could not be created.
+	poll_fds[1].fd = data->wake_pipe[0];
+	poll_fds[1].events = POLLIN;
+	struct pollfd &poll_fd = poll_fds[0];
 
 	while (true) {
 		// Empty the event queue while it's full.
@@ -3854,7 +3858,7 @@ void WaylandThread::_poll_events_thread(void *p_data) {
 		wl_display_flush(data->wl_display);
 
 		// Wait for the event file descriptor to have new data.
-		poll(&poll_fd, 1, -1);
+		poll(poll_fds, 2, -1);
 
 		if (data->thread_done.is_set()) {
 			wl_display_cancel_read(data->wl_display);
@@ -5758,6 +5762,9 @@ Error WaylandThread::init() {
 	// Update the cursor.
 	cursor_set_shape(DisplayServerEnums::CURSOR_ARROW);
 
+	if (pipe2(thread_data.wake_pipe, O_CLOEXEC | O_NONBLOCK) != 0) {
+		thread_data.wake_pipe[0] = thread_data.wake_pipe[1] = -1; // Fork: fall back to the roundtrip alone.
+	}
 	events_thread.start(_poll_events_thread, &thread_data);
 
 	initialized = true;
@@ -6176,7 +6183,9 @@ int WaylandThread::wait_events(int p_timeout_ms) {
 	// Wait for the event file descriptor to have new data.
 	poll(&poll_fd, 1, p_timeout_ms);
 
-	if (poll_fd.revents | POLLIN) {
+	// Fork: was `revents | POLLIN`, always true: on a timeout read_events() waited for the events
+	// thread's next read, i.e. for the next compositor event (godotengine/godot#121413).
+	if (poll_fd.revents & POLLIN) {
 		// Load the queues with fresh new data.
 		wl_display_read_events(wl_display);
 	} else {
@@ -6357,12 +6366,22 @@ void WaylandThread::destroy() {
 
 	if (wl_display && events_thread.is_started()) {
 		thread_data.thread_done.set();
+		if (thread_data.wake_pipe[1] >= 0) {
+			const char wake = 1;
+			[[maybe_unused]] ssize_t written = write(thread_data.wake_pipe[1], &wake, 1);
+		}
 
 		// By sending a roundtrip message we're unblocking the polling thread so that
 		// it can realize that it's done and also handle every event that's left.
 		wl_display_roundtrip(wl_display);
 
 		events_thread.wait_to_finish();
+	}
+	for (int &fd : thread_data.wake_pipe) {
+		if (fd >= 0) {
+			close(fd);
+			fd = -1;
+		}
 	}
 
 	if (!windows.is_empty()) {

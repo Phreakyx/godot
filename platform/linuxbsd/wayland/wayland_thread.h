@@ -657,6 +657,10 @@ public:
 private:
 	struct ThreadData {
 		SafeFlag thread_done;
+		// Fork: destroy() writes to wake_pipe[1] after setting thread_done, so the events thread always
+		// leaves poll(). The roundtrip reply alone can be read by the main thread first, and with no
+		// outputs the compositor sends nothing else: the join then waits forever (godotengine/godot#123059).
+		int wake_pipe[2] = { -1, -1 };
 		Mutex mutex;
 
 		struct wl_display *wl_display = nullptr;
