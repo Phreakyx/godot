@@ -28,11 +28,10 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-// Fork-owned. Compiles mimalloc (thirdparty/mimalloc) as one translation unit when
-// FORK_BACKEND_ALLOCATOR is 1 (core/templates/fork_backends.h), the default on Windows (MSVC
-// ABI) and Linux. With 0 or 2 this file is empty (2 compiles mimalloc 2.5.5 through
-// core/os/fork_mimalloc2.c instead). With 1 only core/os/memory.cpp calls mimalloc;
-// malloc, free, operator new and delete stay the C runtime's.
+// Fork-owned. Compiles mimalloc 2.5.5 (thirdparty/mimalloc) as one translation unit when
+// FORK_BACKEND_ALLOCATOR is 2 (core/templates/fork_backends.h), the default on Windows (MSVC
+// ABI) and Linux since the Phase 3.3 extension (D016). With 0 this file is empty. With 2 only
+// core/os/memory.cpp calls mimalloc; malloc, free, operator new and delete stay the C runtime's.
 //
 // Why a guarded file instead of a conditional SCsub entry: once linked, mimalloc's Windows
 // TLS callbacks run on every thread attach and detach even if nothing allocates through it,
@@ -41,7 +40,7 @@
 
 #include "core/templates/fork_backends.h"
 
-#if FORK_BACKEND_ALLOCATOR == 1
+#if FORK_BACKEND_ALLOCATOR == 2
 
 #ifdef MI_MALLOC_OVERRIDE
 #error "MI_MALLOC_OVERRIDE must not be defined: only Memory:: calls mimalloc."
@@ -49,7 +48,8 @@
 
 // mimalloc turns on its debug checks, statistics and guarded sampling when NDEBUG is not
 // defined, which is every dev_build. Pin them off so dev and production get the same
-// allocator; a -Defines value (for example MI_DEBUG=1 for an audit) still wins.
+// allocator; a -Defines value (for example MI_DEBUG=1 for an audit) still wins. 2.x names its
+// statistics switch MI_STAT; MI_STATS (the 3.x name) stays pinned too.
 #ifndef MI_DEBUG
 #define MI_DEBUG 0
 #endif
@@ -59,6 +59,9 @@
 #ifndef MI_STATS
 #define MI_STATS 0
 #endif
+#ifndef MI_STAT
+#define MI_STAT 0
+#endif
 #ifndef MI_PROFILE
 #define MI_PROFILE 0
 #endif
@@ -66,6 +69,13 @@
 #define MI_GUARDED 0
 #endif
 
+// Linux: arena eager commit off, the configuration the Linux trial measured (D-17, D016).
+// 2.5.5's default commits arenas eagerly where the OS overcommits, which costs resident memory
+// on Linux. Windows does not overcommit, so 0 there would behave as the default does.
+#if defined(__linux__) && !defined(MI_DEFAULT_ARENA_EAGER_COMMIT)
+#define MI_DEFAULT_ARENA_EAGER_COMMIT 0
+#endif
+
 #include "thirdparty/mimalloc/src/static.c"
 
-#endif // FORK_BACKEND_ALLOCATOR == 1
+#endif // FORK_BACKEND_ALLOCATOR == 2

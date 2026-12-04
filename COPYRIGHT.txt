@@ -446,11 +446,6 @@ Comment: mimalloc
 Copyright: 2018-2025, Microsoft Corporation, Daan Leijen
 License: Expat
 
-Files: thirdparty/mimalloc2/*
-Comment: mimalloc
-Copyright: 2018-2025, Microsoft Corporation, Daan Leijen
-License: Expat
-
 Files: thirdparty/mingw-std-threads/*
 Comment: mingw-std-threads
 Copyright: 2016, Mega Limited
