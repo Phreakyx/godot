@@ -8,14 +8,11 @@ terms of the MIT license. A copy of the license can be found in the file
 // This file is included in `src/prim/prim.c`
 
 #include "mimalloc.h"
-#include "mimalloc/prim/prim.h"
-#include "mimalloc/prim/os.h"
-#include "mimalloc/util/libc.h"
-#include "mimalloc/heap/process.h"
+#include "mimalloc/internal.h"
+#include "mimalloc/prim.h"
 
 #include <stdio.h>   // fputs
 #include <stdlib.h>  // getenv
-#include <unistd.h>  // sbrk, sleep, getentropy
 
 //---------------------------------------------
 // Initialize
@@ -27,7 +24,6 @@ void _mi_prim_mem_init( mi_os_mem_config_t* config ) {
   config->has_overcommit = false;
   config->has_partial_free = false;
   config->has_virtual_reserve = false;
-  config->has_reset = false;
 }
 
 //---------------------------------------------
@@ -36,7 +32,7 @@ void _mi_prim_mem_init( mi_os_mem_config_t* config ) {
 
 int _mi_prim_free(void* addr, size_t size ) {
   MI_UNUSED(addr); MI_UNUSED(size);
-  // wasi theap cannot be shrunk
+  // wasi heap cannot be shrunk
   return 0;
 }
 
@@ -46,6 +42,8 @@ int _mi_prim_free(void* addr, size_t size ) {
 //---------------------------------------------
 
 #if defined(MI_USE_SBRK)
+  #include <unistd.h>  // for sbrk
+
   static void* mi_memory_grow( size_t size ) {
     void* p = sbrk(size);
     if (p == (void*)(-1)) return NULL;
@@ -56,27 +54,27 @@ int _mi_prim_free(void* addr, size_t size ) {
   }
 #elif defined(__wasi__)
   static void* mi_memory_grow( size_t size ) {
-    size_t base = (size > 0 ? __builtin_wasm_memory_grow(0,mi_divide_up(size, _mi_os_page_size()))
+    size_t base = (size > 0 ? __builtin_wasm_memory_grow(0,_mi_divide_up(size, _mi_os_page_size()))
                             : __builtin_wasm_memory_size(0));
     if (base == SIZE_MAX) return NULL;
     return (void*)(base * _mi_os_page_size());
   }
 #endif
 
-#if defined(MI_USE_PTHREADS)
-static pthread_mutex_t mi_theap_grow_mutex = PTHREAD_MUTEX_INITIALIZER;
+#if MI_USE_PTHREADS
+static pthread_mutex_t mi_heap_grow_mutex = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
 static void* mi_prim_mem_grow(size_t size, size_t try_alignment) {
   void* p = NULL;
   if (try_alignment <= 1) {
     // `sbrk` is not thread safe in general so try to protect it (we could skip this on WASM but leave it in for now)
-    #if defined(MI_USE_PTHREADS)
-    pthread_mutex_lock(&mi_theap_grow_mutex);
+    #if MI_USE_PTHREADS
+    pthread_mutex_lock(&mi_heap_grow_mutex);
     #endif
     p = mi_memory_grow(size);
-    #if defined(MI_USE_PTHREADS)
-    pthread_mutex_unlock(&mi_theap_grow_mutex);
+    #if MI_USE_PTHREADS
+    pthread_mutex_unlock(&mi_heap_grow_mutex);
     #endif
   }
   else {
@@ -85,22 +83,22 @@ static void* mi_prim_mem_grow(size_t size, size_t try_alignment) {
     // to allocate aligned use a lock to try to avoid thread interaction
     // between getting the current size and actual allocation
     // (also, `sbrk` is not thread safe in general)
-    #if defined(MI_USE_PTHREADS)
-    pthread_mutex_lock(&mi_theap_grow_mutex);
+    #if MI_USE_PTHREADS
+    pthread_mutex_lock(&mi_heap_grow_mutex);
     #endif
     {
       void* current = mi_memory_grow(0);  // get current size
       if (current != NULL) {
-        void* aligned_current = mi_align_up_ptr(current, try_alignment);  // and align from there to minimize wasted space
-        alloc_size = mi_align_up( ((uint8_t*)aligned_current - (uint8_t*)current) + size, _mi_os_page_size());
+        void* aligned_current = _mi_align_up_ptr(current, try_alignment);  // and align from there to minimize wasted space
+        alloc_size = _mi_align_up( ((uint8_t*)aligned_current - (uint8_t*)current) + size, _mi_os_page_size());
         base = mi_memory_grow(alloc_size);
       }
     }
-    #if defined(MI_USE_PTHREADS)
-    pthread_mutex_unlock(&mi_theap_grow_mutex);
+    #if MI_USE_PTHREADS
+    pthread_mutex_unlock(&mi_heap_grow_mutex);
     #endif
     if (base != NULL) {
-      p = mi_align_up_ptr(base, try_alignment);
+      p = _mi_align_up_ptr(base, try_alignment);
       if ((uint8_t*)p + size > (uint8_t*)base + alloc_size) {
         // another thread used wasm_memory_grow/sbrk in-between and we do not have enough
         // space after alignment. Give up (and waste the space as we cannot shrink :-( )
@@ -116,7 +114,7 @@ static void* mi_prim_mem_grow(size_t size, size_t try_alignment) {
     return NULL;
   }
   */
-  mi_assert_internal( p == NULL || try_alignment == 0 || mi_addr(p) % try_alignment == 0 );
+  mi_assert_internal( p == NULL || try_alignment == 0 || (uintptr_t)p % try_alignment == 0 );
   return p;
 }
 
@@ -146,8 +144,8 @@ int _mi_prim_decommit(void* addr, size_t size, bool* needs_recommit) {
   return 0;
 }
 
-int _mi_prim_reset(void* addr, size_t size) {
-  MI_UNUSED(addr); MI_UNUSED(size);
+int _mi_prim_reset(void* addr, size_t size, bool eager) {
+  MI_UNUSED(addr); MI_UNUSED(size); MI_UNUSED(eager);
   return 0;
 }
 
@@ -156,12 +154,7 @@ int _mi_prim_reuse(void* addr, size_t size) {
   return 0;
 }
 
-int _mi_prim_guard(void* addr, size_t size, bool set_guard, bool is_committed) {
-  MI_UNUSED(addr); MI_UNUSED(size); MI_UNUSED(set_guard); MI_UNUSED(is_committed);
-  return 0;
-}
-
-int _mi_prim_protect(void* addr, size_t size, mi_protect_t protect) {
+int _mi_prim_protect(void* addr, size_t size, bool protect) {
   MI_UNUSED(addr); MI_UNUSED(size); MI_UNUSED(protect);
   return 0;
 }
@@ -196,7 +189,7 @@ size_t _mi_prim_numa_node_count(void) {
 // low resolution timer
 static mi_msecs_t mi_prim_clock_now_lowres(void) {
   const int64_t ticks = (int64_t)clock();
-  #if !defined(CLOCKS_PER_SEC)
+  #if !defined(CLOCKS_PER_SEC) 
     return ticks;
   #else
     if (CLOCKS_PER_SEC <= 0 || CLOCKS_PER_SEC == 1000) {
@@ -218,12 +211,12 @@ mi_msecs_t _mi_prim_clock_now(void) {
     #else
     const clockid_t clockid = CLOCK_REALTIME;
     #endif
-    struct timespec t;
+    struct timespec t;  
     if (clock_gettime(clockid,&t) == 0) {
       return ((mi_msecs_t)t.tv_sec * 1000) + ((mi_msecs_t)t.tv_nsec / 1000000L);
     }
-  #endif
-  return mi_prim_clock_now_lowres();
+  #endif  
+  return mi_prim_clock_now_lowres();  
 }
 
 
@@ -265,14 +258,13 @@ int _mi_prim_getenv(const char* name, char* result, size_t result_size) {
     buf[len] = 0;
     s = getenv(buf);
   }
-  if (s == NULL) return 0; // not found
-  if (!_mi_strlcpy(result, s, result_size)) return -2;  // too long
+  if (s == NULL || _mi_strnlen(s,result_size) >= result_size)  return 0; // not found
+  _mi_strlcpy(result, s, result_size);
   return 1; // found
 }
 
-bool _mi_prim_env_visit(mi_env_visit_fun* visit, void* arg) {
-  MI_UNUSED(visit); MI_UNUSED(arg);
-  return false;  // cannot iterate the environment
+bool _mi_prim_is_elevated(void) {
+  return false;
 }
 
 
@@ -281,7 +273,7 @@ bool _mi_prim_env_visit(mi_env_visit_fun* visit, void* arg) {
 //----------------------------------------------------------------
 
 bool _mi_prim_random_buf(void* buf, size_t buf_len) {
-  return (getentropy(buf, buf_len) == 0);  // uses `random_get` (and buf_len <= 256)
+  return false;
 }
 
 
@@ -297,22 +289,6 @@ void _mi_prim_thread_done_auto_done(void) {
   // nothing
 }
 
-void _mi_prim_thread_associate_default_theap(mi_theap_t* theap) {
-  MI_UNUSED(theap);
-}
-
-void _mi_prim_thread_init(void) {
-  // nothing
-}
-
-bool _mi_prim_thread_is_in_threadpool(void) {
-  return false;
-}
-
-void _mi_prim_thread_yield(void) {
-  sleep(0);
-}
-
-bool _mi_prim_process_is_killed(void) {
-  return false;
+void _mi_prim_thread_associate_default_heap(mi_heap_t* heap) {
+  MI_UNUSED(heap);
 }

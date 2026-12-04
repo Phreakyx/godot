@@ -1,7 +1,7 @@
 ---
 type: Finding
 title: mimalloc under Memory:: (ALLOC-01 candidate)
-description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring). Phase 3.3 MSVC (value 1, revised rule): PASS, script:script template_release -24.88%, largest judged peak +4.51% under the +15% cap; ctl_* rows 8 layout and 1 not reproduced, D-09 not needed; 03.3-07 makes value 1 the default. Decision (Phase 3.3): accepted; FORK_BACKEND_ALLOCATOR defaults to 1 on Windows (MSVC ABI) and Linux, 0 elsewhere; values 2 and 3 deleted (code last at 259e8050e2); D015. Phase 3.3 extension: mimalloc 2.5.5 vendored as value 2 and judged against the C runtime together with 3.7.0 under a rule frozen before measuring (option A tie-break, Bonferroni on the target); Linux decided on CachyOS GCC for this trial only.
+description: mimalloc 3.7.0, vendored and compiled from one guarded C file, called directly by Memory::alloc_static, realloc_static, free_static and the aligned functions when FORK_BACKEND_ALLOCATOR is 1; nothing is overridden, the DEBUG_ENABLED accounting and the allocation counters are unchanged, and the mismatch audit passed before any measurement. On MSVC (ALLOC-02) it is 23% faster on script:script template_release but fails on hash-lookup and peak-memory regressions; GCC and Clang follow. Phase 3 final: rejected; code kept, off by default, revised in Phase 3.1. Phase 3.1 purge-delay sweep: only immediate purge (purge_delay 0) brings the gdbench peak back to the control's (-0.5%, -0.8%) and keeps the 23.7% script:script gain; CHOSEN for value 2, built as FORK_BACKEND_ALLOCATOR=2 (value 1 plus mi_option_set(mi_option_purge_delay, 0) at static initialization) with its rules frozen before measuring. Phase 3.1 MSVC (alloc2, purge delay 0): engine FAIL (30 REGRESSION rows), rejected on MSVC; lookup rows and ctl_* inserts explained. Phase 3.3: value 1 re-judged under the revised rule (stated before measuring). Phase 3.3 MSVC (value 1, revised rule): PASS, script:script template_release -24.88%, largest judged peak +4.51% under the +15% cap; ctl_* rows 8 layout and 1 not reproduced, D-09 not needed; 03.3-07 makes value 1 the default. Decision (Phase 3.3): accepted; FORK_BACKEND_ALLOCATOR defaults to 1 on Windows (MSVC ABI) and Linux, 0 elsewhere; values 2 and 3 deleted (code last at 259e8050e2); D015. Phase 3.3 extension: mimalloc 2.5.5 vendored as value 2 and judged against the C runtime together with 3.7.0 under a rule frozen before measuring (option A tie-break, Bonferroni on the target); Linux decided on CachyOS GCC for this trial only. Decision (Phase 3.3 extension): by user decisions after the results, against the frozen rule (which gave Windows 1 and Linux 0), FORK_BACKEND_ALLOCATOR defaults to 2, mimalloc 2.5.5 (moved into thirdparty/mimalloc), on Windows (MSVC ABI) and Linux, 0 elsewhere, arena eager commit off on Linux; 3.7.0 deleted (code last at a7f1062b6c); D016.
 tags: [core, memory, allocator, mimalloc, phase-3]
 status: stable
 generated: { by: claude_code/claude-opus-5-5, at: 2026-11-21T00:00:00Z }
@@ -17,10 +17,13 @@ sources:
     title: The _fork_sys_* helpers
   - id: switch
     resource: ../../core/templates/fork_backends.h
-    title: FORK_BACKEND_ALLOCATOR (default 1 on Windows, MSVC ABI, and Linux since Phase 3.3)
+    title: FORK_BACKEND_ALLOCATOR (default 2, mimalloc 2.5.5, on Windows, MSVC ABI, and Linux since the Phase 3.3 extension)
   - id: upstream
     resource: https://github.com/microsoft/mimalloc/tree/v3.7.0
-    title: mimalloc v3.7.0 (tag commit 1ed67b5156a763441d2ec3c20221a7b3cd866129)
+    title: mimalloc v3.7.0 (tag commit 1ed67b5156a763441d2ec3c20221a7b3cd866129), the Phase 3.3 default, deleted after the 2.5.5 trial
+  - id: upstream-2
+    resource: https://github.com/microsoft/mimalloc/tree/v2.5.5
+    title: mimalloc v2.5.5 (commit 20b6189728baa066d555ab39982275c861b27994), the default since the Phase 3.3 extension
 ---
 
 # What it is
@@ -890,3 +893,65 @@ verdict; none had GCC floors.
 - **Windows has no 2.5.5 number.** On MSVC 3.7.0 already won churn (-8%,
   -17%) with every judged peak at most +4.5%; Linux spot numbers do not
   predict Windows.
+
+# Decision (Phase 3.3 extension)
+
+**mimalloc 2.5.5 on Windows and Linux, by user decisions against the
+frozen rule** (ALLOC-05, D016 in
+[decisions](../../docs/core-modernization/decisions.md)). The rule above
+gave `windows=1` and `linux=0` (`decision-windows.txt`,
+`decision-linux.txt`, kept as the rule's record). The user saw both
+results and overrode both, for one library on both platforms, in the
+way the 4.8-rc1 merge exception was recorded (`CUSTOM_BUILD.md` "Sync
+policy"): the rule stays as it was frozen, and the override is written
+down with its numbers. The results of both series are in the "Results
+(Phase 3.3 extension, ...)" sections before this one.
+
+- **Windows (D-21).** Both candidates passed (`script:script`
+  template_release `alloc1` -24.7%, `mi2` -25.3%, 11/11 each against a
+  need of 10). Tie-break A kept `alloc1`: condition 2 failed, `mi2`'s
+  largest judged peak (`bullets` +5.50%) is above `alloc1`'s
+  (`scene:churn:10000` +4.57%). The user chose 2.5.5: no judged time row
+  is slower beyond its floor (condition 1 yes), speed is a tie (every gap
+  inside its floor), `mi2` has the lower peak on 6 of the 9 judged peak
+  rows (5 of them beyond their floors), `scene:instance:100000` peak
+  +6.5% against +17.6% (no floor, so the rule did not judge it; 3.7.0 is
+  over the +15% allowance there), gdbench peak +20.1% against +55.5%
+  (information), and one library across platforms costs less to keep
+  (one vendored copy, one wrapper, one SCons env).
+- **Linux (D-22).** The rule gave glibc: `mi2` failed the 15% memory cap
+  (verdict exit 1) on six small scene and script rows, +17.5% to +19.4%
+  (about +21 to +29 MB on 120 to 150 MB), with `script:script` peak
+  +14.0%; its target was -5.0% 11/11 and no judged time row was slower
+  than glibc. `alloc1` failed on time (`scene:churn:10000` +12.0%,
+  `scene:script:10000` +1.7%). The user accepted the extra memory for
+  one library: `level` peak +3.6%, `bullets` +7.3%, gdbench -14.9%
+  (-76.6 MB). CachyOS runs transparent huge pages `always`; a
+  distribution with `madvise` likely sees less extra memory. Series
+  `p33t-gcc-2` (the repeat, which stands), A/A-only floors after the
+  map check failed.
+
+What changed in code:
+
+- **Default.** `FORK_BACKEND_ALLOCATOR` defaults to 2 when
+  `(_WIN32 && _MSC_VER) || (__linux__ && !__ANDROID__)`, one branch for
+  both, and to 0 on every other platform (Android, macOS, iOS, the Web,
+  MinGW) until a build is checked there. Only 0 and 2 are accepted.
+  Value 2 now means mimalloc 2.5.5, not Phase 3.1's purge setting.
+- **Deleted.** Value 1, mimalloc 3.7.0 (`thirdparty/mimalloc` 3.7.0,
+  the value-1 wrapper code, the second wrapper `fork_mimalloc2.c` and
+  its `env_mimalloc2`); code last at `a7f1062b6c`. 2.5.5 moved from
+  `thirdparty/mimalloc2/` into `thirdparty/mimalloc/` unchanged, and
+  `core/os/fork_mimalloc.c` compiles it with the same pins (`MI_STAT`
+  added, the 2.x statistics switch).
+- **Linux pin.** `core/os/fork_mimalloc.c` sets
+  `MI_DEFAULT_ARENA_EAGER_COMMIT` 0 under `__linux__` (a `-Defines`
+  value still wins), the configuration the Linux series measured;
+  2.5.5's default commits arenas eagerly where the OS overcommits.
+  Windows does not overcommit, so it builds as before. The Linux build
+  of this tree is first compiled at Phase 6's Linux check.
+- **Tests.** `[Fork][Backends]` prints `FORK_BACKEND_ALLOCATOR=2` and
+  `MI_MALLOC_VERSION=20505`; the allocator scope test uses
+  `mi_is_in_heap_region()` (2.5.5 has no `mi_any_heap_contains()`).
+- **Exported games** get 2.5.5 only with new export templates; the
+  release notes say "new export templates required".

@@ -466,14 +466,16 @@ PhysX module updates as their own commit
     losing candidate is deleted. Phase 3 accepted none and deleted five;
     Phase 3.1 deleted the table-key hash and small-map candidates, rejected on
     MSVC. Phase 3.3 made the allocator (mimalloc under `Memory::`,
-    `FORK_BACKEND_ALLOCATOR`) default to 1 on Windows (MSVC ABI) and Linux,
-    and to 0 elsewhere until a build is checked there; upstream's C runtime
-    calls stay under 0, and values 2 and 3 were deleted (D015). The Phase 3.3
-    extension adds a new value 2, mimalloc 2.5.5 (`thirdparty/mimalloc2/`),
-    as a candidate under trial; the version no platform uses is deleted
-    after the decision. The release
+    `FORK_BACKEND_ALLOCATOR`) the default on Windows (MSVC ABI) and Linux
+    (D015). Since the Phase 3.3 extension that default is value 2, mimalloc
+    2.5.5 (`thirdparty/mimalloc/`), on both, by user decisions after the
+    trial (D016); every other platform keeps 0 until a build is checked
+    there, and upstream's C runtime calls stay under 0. On Linux the wrapper
+    turns arena eager commit off (`MI_DEFAULT_ARENA_EAGER_COMMIT` 0, the
+    measured configuration). Deleted: value 1, mimalloc 3.7.0 (the Phase 3.3
+    default), and the older values 2 (purge setting) and 3. The release
     notes say "new export templates required": exported games
-    keep the C runtime allocator until they are exported with new templates. The
+    get the platform's allocator only when they are exported with new templates. The
     contract tests pin today's HashMap, AHashMap, HashSet, RBMap, RBSet and
     List behavior; an upstream change that breaks one needs a look before the
     pin is updated. See
@@ -525,7 +527,7 @@ fork's change when upstream lands the same).
 
 | File | Owner | Change | Rule |
 | --- | --- | --- | --- |
-| `core/SCsub` | Fork | The explicit source entry of the mimalloc wrapper `core/os/fork_mimalloc.c` (`env_mimalloc`), and `-fno-builtin-malloc` for it on GCC and Clang (as mimalloc's own build sets it; harmless with 1); the second wrapper entry `core/os/fork_mimalloc2.c` in its own env with its own include path (`env_mimalloc2`, `#thirdparty/mimalloc2/include`), so each mimalloc copy compiles against its own headers; the allocator defaults to 1 on Windows (MSVC ABI) and Linux since Phase 3.3 (D015) | Keep |
+| `core/SCsub` | Fork | The explicit source entry of the mimalloc wrapper `core/os/fork_mimalloc.c` (`env_mimalloc`, include path `#thirdparty/mimalloc/include`), and `-fno-builtin-malloc` for it on GCC and Clang (as mimalloc's own build sets it; harmless with 2); the allocator defaults to 2, mimalloc 2.5.5, on Windows (MSVC ABI) and Linux since the Phase 3.3 extension (D016); the second env of the 2.5.5 trial (`env_mimalloc2`) went with mimalloc 3.7.0 | Keep |
 | `core/config/engine.cpp` | NVIDIA | `is_raytracing_validation_enabled()`, `is_gpu_markers_enabled()` | Keep |
 | `core/config/engine.h` | NVIDIA | `use_raytracing_validation`, `use_gpu_markers` and their getters | Keep |
 | `core/error/error_backtrace.cpp` | NVIDIA and fork | New file: native backtrace dump on errors (`ERROR_BACKTRACE_ENABLED`); `backtrace_capture()`/`backtrace_format()` and the DbgHelp lock from `49a825dc52` (NVIDIA); one DbgHelp session and lock shared with the Windows crash handler in every debug build (fork) | Keep; take NVIDIA's updates by the NVIDIA rule and keep the fork fix (see [kb/project/fork-sync-2026-11.md](kb/project/fork-sync-2026-11.md)) |
@@ -547,9 +549,8 @@ fork's change when upstream lands the same).
 | `core/object/ref_counted.h` | Fork | C++20: cross-type `Ref<T>` == / != (#100749) | Take upstream's when #100749 lands |
 | `core/os/fork_alloc_counters.cpp` | Fork | New file: per-thread allocation and reallocation counter slots and their totals, compiled only with `FORK_ALLOC_COUNTERS=1` | Keep |
 | `core/os/fork_alloc_counters.h` | Fork | New file: `FORK_ALLOC_COUNTERS` (default 0, `static_assert` 0 or 1) and the counter functions | Keep |
-| `core/os/fork_mimalloc.c` | Fork | New file: compiles vendored mimalloc (`thirdparty/mimalloc/src/static.c`) as one C translation unit when `FORK_BACKEND_ALLOCATOR` is 1 (the default on Windows, MSVC ABI, and Linux since Phase 3.3), empty with 0 and 2; refuses `MI_MALLOC_OVERRIDE` (only `Memory::` calls mimalloc); pins mimalloc's debug, secure, stats, profile and guarded switches off | Keep |
-| `core/os/fork_mimalloc2.c` | Fork | New file: compiles vendored mimalloc 2.5.5 (`thirdparty/mimalloc2/src/static.c`) as one C translation unit when `FORK_BACKEND_ALLOCATOR` is 2, the Phase 3.3 extension candidate (D-15), empty otherwise; the same `MI_MALLOC_OVERRIDE` refusal and pins as `fork_mimalloc.c`, plus `MI_STAT` 0 (the 2.x statistics switch) | Keep |
-| `core/os/memory.cpp` | Fork | Allocation and reallocation counts for benchmark builds behind `FORK_ALLOC_COUNTERS` (default 0): one call in `alloc_static`, `alloc_aligned_static` and `realloc_static`; the underlying `malloc`, `calloc`, `realloc` and `free` calls go through `_fork_sys_*` helpers that call mimalloc directly when `FORK_MEMORY_MIMALLOC_DIRECT` (`FORK_BACKEND_ALLOCATOR` 1, the default on Windows, MSVC ABI, and Linux since Phase 3.3, D015, or 2, mimalloc 2.5.5 under trial) is set, with the `mimalloc.h` of the copy the value compiles (1: `thirdparty/mimalloc`, 2: `thirdparty/mimalloc2`), and upstream's C runtime calls with 0; a 0-byte realloc frees and returns nullptr on both values, as the C runtime does; the layout pad `fork_layout_pad()` behind `FORK_LAYOUT_PAD` (default 0, set only by the bench layout twins, never called) | Keep; upstream changes to these functions keep the calls and both allocator branches |
+| `core/os/fork_mimalloc.c` | Fork | New file: compiles vendored mimalloc 2.5.5 (`thirdparty/mimalloc/src/static.c`) as one C translation unit when `FORK_BACKEND_ALLOCATOR` is 2 (the default on Windows, MSVC ABI, and Linux since the Phase 3.3 extension, D016), empty with 0; refuses `MI_MALLOC_OVERRIDE` (only `Memory::` calls mimalloc); pins mimalloc's debug, secure, stats (`MI_STATS` and the 2.x `MI_STAT`), profile and guarded switches off; on Linux sets `MI_DEFAULT_ARENA_EAGER_COMMIT` 0 (the measured configuration) | Keep |
+| `core/os/memory.cpp` | Fork | Allocation and reallocation counts for benchmark builds behind `FORK_ALLOC_COUNTERS` (default 0): one call in `alloc_static`, `alloc_aligned_static` and `realloc_static`; the underlying `malloc`, `calloc`, `realloc` and `free` calls go through `_fork_sys_*` helpers that call mimalloc 2.5.5 (`thirdparty/mimalloc/include/mimalloc.h`) directly when `FORK_MEMORY_MIMALLOC_DIRECT` (`FORK_BACKEND_ALLOCATOR` 2, the default on Windows, MSVC ABI, and Linux since the Phase 3.3 extension, D016) is set, and upstream's C runtime calls with 0; a 0-byte realloc frees and returns nullptr on both values, as the C runtime does; the layout pad `fork_layout_pad()` behind `FORK_LAYOUT_PAD` (default 0, set only by the bench layout twins, never called) | Keep; upstream changes to these functions keep the calls and both allocator branches |
 | `core/os/spin_lock.h` | Fork | C++20: no pre-C++20 `ATOMIC_VAR_INIT` branch (#100749) | Take upstream's when #100749 lands |
 | `core/typedefs.h` | Fork | C++20: `static_assert(__cplusplus >= 202002L)` (#100749) | Take upstream's when #100749 lands |
 | `core/variant/array.cpp` | Fork | `static_assert`s on the `ArrayPrivate` fields C# reads (`InteropStructs.cs`) | Keep; same rule as `cowdata.h` |
@@ -558,7 +559,7 @@ fork's change when upstream lands the same).
 | `core/math/dynamic_bvh.h` | Fork | SSE `Volume` layout and kernels on x86-64 single precision (`DYNAMIC_BVH_SSE`, D014) | Port upstream `Volume` changes into both the SSE and the scalar code |
 | `core/templates/a_hash_map.h` | Fork | String keys hashed with `hash_table_key()` (byte hash) | Port |
 | `core/templates/cowdata.h` | Fork | `static_assert`s pinning the header offsets to the C# formula (`runtime_interop.cpp`) | Keep; when upstream changes the header, update C#, the formula and the asserts together |
-| `core/templates/fork_backends.h` | Fork | New file: compile-time container backend switch (`FORK_BACKEND_*`, 0 = upstream), C-includable (`#if`/`#error` range checks, no `static_assert`); `FORK_BACKEND_ALLOCATOR` (0, 1 or 2) defaults to 1 on Windows (MSVC ABI) and Linux since Phase 3.3 and to 0 elsewhere (D015), `-Defines FORK_BACKEND_ALLOCATOR=0` builds upstream's allocator; its old values 2 and 3 were deleted in Phase 3.3, and the new value 2 is mimalloc 2.5.5, a candidate under trial in the Phase 3.3 extension (the defaults unchanged); every other default is 0; the table-key hash and small-map macros were deleted in Phase 3.1; the final state of every Phase 3, 3.1 and 3.3 macro, deleted ones included, is in [kb/project/container-contracts.md](kb/project/container-contracts.md) | Keep |
+| `core/templates/fork_backends.h` | Fork | New file: compile-time container backend switch (`FORK_BACKEND_*`, 0 = upstream), C-includable (`#if`/`#error` range checks, no `static_assert`); `FORK_BACKEND_ALLOCATOR` (0 or 2) defaults to 2, mimalloc 2.5.5, on Windows (MSVC ABI) and Linux since the Phase 3.3 extension (D016; Phase 3.3 made mimalloc the default there, D015) and to 0 elsewhere, `-Defines FORK_BACKEND_ALLOCATOR=0` builds upstream's allocator; value 1 (mimalloc 3.7.0) was deleted after the 2.5.5 trial, the older values 2 (purge setting) and 3 in Phase 3.3; every other default is 0; the table-key hash and small-map macros were deleted in Phase 3.1; the final state of every Phase 3, 3.1 and 3.3 macro, deleted ones included, is in [kb/project/container-contracts.md](kb/project/container-contracts.md) | Keep |
 | `core/templates/hash_map.h` | Fork | String keys hashed with `hash_table_key()` (byte hash) | Port |
 | `core/templates/hash_set.h` | Fork | One allocation per table (`_allocate_block()`, `_free_block()`, D013); byte hash for String keys | Port upstream allocation, resize and copy changes to the block layout |
 | `core/templates/hashfuncs.cpp` | Fork | `hash_buffer()` byte hash (wyhash/XXH3) for String and CharString keys | Port; `HashMapHasherDefault` and `String::hash()` outputs never change |

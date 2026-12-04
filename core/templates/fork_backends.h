@@ -42,7 +42,7 @@
 // the table-key hash and small-map candidates, rejected on MSVC. Phase 3.3 accepted the allocator
 // below (mimalloc under Memory::) as the default on Windows (MSVC ABI) and Linux, under the revised
 // allocator rule, and deleted its values 2 and 3 (kb/project/container-contracts.md, D015).
-// The Phase 3.3 extension trials mimalloc 2.5.5 as the allocator's value 2.
+// The Phase 3.3 extension made mimalloc 2.5.5 (value 2) that default and deleted 3.7.0 (value 1, D016).
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -55,25 +55,24 @@
 #endif
 
 // General allocator under Memory::alloc_static and friends (ALLOC-01, ALLOC-05,
-// kb/project/mimalloc-allocator.md, D015 in docs/core-modernization/decisions.md).
+// kb/project/mimalloc-allocator.md, D015 and D016 in docs/core-modernization/decisions.md).
 // 0: the C runtime malloc, calloc, realloc and free (upstream).
-// 1: mimalloc (thirdparty/mimalloc), called directly from core/os/memory.cpp. It is
+// 2: mimalloc 2.5.5 (thirdparty/mimalloc), called directly from core/os/memory.cpp. It is
 //    compiled by core/os/fork_mimalloc.c, which is empty with 0. Nothing is overridden:
 //    malloc, free, operator new and delete stay the C runtime's.
-// 1 is the default on Windows with the MSVC ABI and on Linux since Phase 3.3 (the revised
-// allocator rule); every other platform (Android, macOS, iOS, the Web, MinGW) keeps 0 until a
-// build is checked there.
-// 2: mimalloc 2.5.5 (thirdparty/mimalloc2), called the same way and compiled by
-//    core/os/fork_mimalloc2.c; a candidate under trial in the Phase 3.3 extension (D-15), not the
-//    Phase 3.1 purge setting that once had this number. No platform's default uses it.
-// The old values 2 (purge setting) and 3 (Linux process-wide override) were deleted in Phase 3.3.
+// 2 is the default on Windows with the MSVC ABI and on Linux since the Phase 3.3 extension
+// (D016, user decisions after the trial); every other platform (Android, macOS, iOS, the Web,
+// MinGW) keeps 0 until a build is checked there.
+// Deleted: 1, mimalloc 3.7.0, the Phase 3.3 default, after the 2.5.5 trial (code last at
+// a7f1062b6c); and in Phase 3.3 the older values 2 (purge setting) and 3 (Linux process-wide
+// override). Value 2 now means 2.5.5, not the purge setting.
 #ifndef FORK_BACKEND_ALLOCATOR
 #if (defined(_WIN32) && defined(_MSC_VER)) || (defined(__linux__) && !defined(__ANDROID__))
-#define FORK_BACKEND_ALLOCATOR 1
+#define FORK_BACKEND_ALLOCATOR 2
 #else
 #define FORK_BACKEND_ALLOCATOR 0
 #endif
 #endif
-#if !(FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 1 || FORK_BACKEND_ALLOCATOR == 2)
-#error "FORK_BACKEND_ALLOCATOR must be 0, 1 or 2."
+#if !(FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 2)
+#error "FORK_BACKEND_ALLOCATOR must be 0 or 2."
 #endif

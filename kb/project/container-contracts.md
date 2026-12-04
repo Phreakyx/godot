@@ -51,7 +51,7 @@ the Fork cases.
 
 | Macro | State | Values | Container | What changes | Pins that cover it | Entry |
 | --- | --- | --- | --- | --- | --- | --- |
-| `FORK_BACKEND_ALLOCATOR` | Accepted in Phase 3.3: default 1 on Windows (MSVC ABI) and Linux, 0 elsewhere; upstream's C runtime calls under 0; values 2 and 3 deleted, last at `259e8050e2` | 0, 1 | `Memory::` under every container | mimalloc under `alloc_static` and friends (1) | `[Fork][Memory]`, `[Fork][Backends] Allocator scope`, the full suite | [mimalloc](/project/mimalloc-allocator.md) |
+| `FORK_BACKEND_ALLOCATOR` | Accepted in Phase 3.3 (D015); since the Phase 3.3 extension default 2, mimalloc 2.5.5, on Windows (MSVC ABI) and Linux, 0 elsewhere (D016, user decisions after the trial); upstream's C runtime calls under 0; value 1 (mimalloc 3.7.0) deleted, last at `a7f1062b6c`; the older values 2 (purge setting) and 3 deleted, last at `259e8050e2` | 0, 2 | `Memory::` under every container | mimalloc 2.5.5 under `alloc_static` and friends (2) | `[Fork][Memory]`, `[Fork][Backends] Allocator scope`, the full suite | [mimalloc](/project/mimalloc-allocator.md) |
 | `FORK_BACKEND_TABLE_KEY_HASH` | Kept in Phase 3; deleted in Phase 3.1 (below) | 0, 1 | HashMap, AHashMap, HashSet (default hasher) | StringName keys by data pointer, pointer keys by one multiply, in `hash_table_key()` | `[Fork][Hash]` public outputs, key-type pins | [table-key hash](/project/table-key-hash.md) |
 | `FORK_BACKEND_HASHMAP_SMALL` | Kept in Phase 3; deleted in Phase 3.1 (below) | 0, 1 to 16 (the threshold) | HashMap | No index at or below the threshold, list walk; index built from the list past it, kept on erase, dropped by `clear()` | The five threshold pins, node-memory pin, every HashMap pin | [small map](/project/hashmap-small-map.md) |
 | `FORK_BACKEND_HASHMAP_POOL` | Deleted, last at `e2c08be5d2` | | HashMap | Nodes from a per-map pool of pages that never move | HashMap pointer, page-boundary, move and node-memory pins (kept) | [node pool](/project/hashmap-node-pool.md) |
@@ -81,11 +81,13 @@ Linux; values 2 and 3 were deleted, last at `259e8050e2` (D015,
 | --- | --- | --- | --- |
 | HASH-08, `tkh2` | `FORK_BACKEND_TABLE_KEY_HASH=1` (128-bit fold) | Micro gate PASS; engine FAIL in the series and its repeat | Deleted, last at `8129fdd89f`; [table-key hash](/project/table-key-hash.md) |
 | ALLOC-03, `alloc2` | `FORK_BACKEND_ALLOCATOR=2` (purge delay 0) | Micro information only; engine FAIL: value 2 rejected on MSVC | Deleted in Phase 3.3, last at `259e8050e2`; value 1 passed the revised allocator rule (user decision 2026-12-02) and is the default on Windows (MSVC ABI) and Linux; [mimalloc](/project/mimalloc-allocator.md) |
+| ALLOC-05, `mi2` | `FORK_BACKEND_ALLOCATOR=2` (mimalloc 2.5.5; Phase 3.3 extension, against the C runtime with `alloc1`, 3.7.0) | PASS: `script:script` template_release -25.3%, 11/11 (`alloc1` -24.7%, 11/11); the frozen tie-break kept `alloc1` (largest judged peak +5.50% against +4.57%). Linux (GCC, D-17): FAIL on the 15% memory cap, target -5.0% 11/11 | The default on Windows (MSVC ABI) and Linux by user decisions against the rule (D016), moved into `thirdparty/mimalloc`; 3.7.0 deleted; [mimalloc](/project/mimalloc-allocator.md) |
 | HASH-09, `smallr` | `FORK_BACKEND_HASHMAP_SMALL=8`, Variant keys out | Micro gate PASS; engine FAIL, HASH-09 not met | Deleted, last at `8129fdd89f`; [small map](/project/hashmap-small-map.md) |
 
 Remaining macros: `FORK_BACKEND_SELFTEST` (read by no container, default
-0) and `FORK_BACKEND_ALLOCATOR` (0 or 1; since Phase 3.3 default 1 on
-Windows, MSVC ABI, and Linux, 0 elsewhere). The
+0) and `FORK_BACKEND_ALLOCATOR` (0 or 2; since the Phase 3.3 extension
+default 2, mimalloc 2.5.5, on Windows, MSVC ABI, and Linux, 0 elsewhere,
+D016; value 1, mimalloc 3.7.0, deleted, last at `a7f1062b6c`). The
 threshold pins in `tests/fork/test_fork_hash_contracts.cpp` stay, with
 `FORK_SMALL_THRESHOLD_FOR_TESTS` fixed at 8: they pin upstream's growth
 across 8 elements. With variant-out, Dictionary compiled to upstream's

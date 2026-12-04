@@ -769,25 +769,6 @@ Patches:
 ## mimalloc
 
 - Upstream: https://github.com/microsoft/mimalloc
-- Version: 3.7.0 (1ed67b5156a763441d2ec3c20221a7b3cd866129)
-- License: MIT
-
-Files extracted from upstream source:
-
-- `include/mimalloc.h`, `include/mimalloc-stats.h`, `include/mimalloc-profile.h`
-- `include/mimalloc/` (all headers, no readme)
-- `src/` (all files, no readme)
-- `LICENSE`
-
-Compiled when `FORK_BACKEND_ALLOCATOR` is 1 (`core/templates/fork_backends.h`), the
-default on Windows (MSVC ABI) and Linux since Phase 3.3, so it ships in those binaries;
-as `src/static.c` included by `core/os/fork_mimalloc.c`; `core/os/memory.cpp` then
-calls it directly. Nothing overrides `malloc` or `operator new`.
-
-
-## mimalloc2
-
-- Upstream: https://github.com/microsoft/mimalloc
 - Version: 2.5.5 (20b6189728baa066d555ab39982275c861b27994)
 - License: MIT
 
@@ -798,11 +779,12 @@ Files extracted from upstream source:
 - `src/` (all files, no readme)
 - `LICENSE`
 
-Compiled only when `FORK_BACKEND_ALLOCATOR` is 2 (`core/templates/fork_backends.h`), as
-`src/static.c` included by `core/os/fork_mimalloc2.c` with its own include path
-(`env_mimalloc2` in `core/SCsub`); `core/os/memory.cpp` then calls it directly. A candidate
-under trial in the Phase 3.3 extension; no platform's default uses it yet. Nothing overrides
-`malloc` or `operator new`.
+Compiled when `FORK_BACKEND_ALLOCATOR` is 2 (`core/templates/fork_backends.h`), the
+default on Windows (MSVC ABI) and Linux since the Phase 3.3 extension (D016 in
+`docs/core-modernization/decisions.md`), so it ships in those binaries; as `src/static.c`
+included by `core/os/fork_mimalloc.c`; `core/os/memory.cpp` then calls it directly.
+Nothing overrides `malloc` or `operator new`. It replaced mimalloc 3.7.0, the Phase 3.3
+default, after the 2.5.5 trial.
 
 
 ## mingw-std-threads

@@ -1,5 +1,21 @@
 # Update log
 
+## 2026-12-04 (Phase 3.3 extension: mimalloc 2.5.5 the default on Windows and Linux)
+
+* **Updated**: [mimalloc under Memory::](/project/mimalloc-allocator.md):
+  new section "Decision (Phase 3.3 extension)". The frozen rule gave
+  Windows 1 (tie-break A: `mi2`'s largest judged peak `bullets` +5.50%
+  against `alloc1`'s +4.57%) and Linux 0 (`mi2` over the 15% memory cap
+  on six small rows, +17.5% to +19.4%); the user overrode both after
+  seeing the results (D-21, D-22) for one library on both platforms.
+  `FORK_BACKEND_ALLOCATOR` defaults to 2, mimalloc 2.5.5 (moved into
+  `thirdparty/mimalloc`), on Windows (MSVC ABI) and Linux, 0 elsewhere;
+  arena eager commit off on Linux; 3.7.0 (value 1) deleted, code last at
+  `a7f1062b6c`. D016 in the core decisions.
+* **Updated**: [container contracts](/project/container-contracts.md):
+  the allocator macro's final state (0 or 2), the `mi2` candidate row and
+  the remaining macros.
+
 ## 2026-12-03 (Phase 3.3 extension: the mimalloc 2.5.5 trial rule)
 
 * **Updated**: [mimalloc under Memory::](/project/mimalloc-allocator.md):
