@@ -44,8 +44,13 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, Object);
 #include "core/string/string_name.h"
 #include "core/string/translation_server.h"
 #include "core/string/ucaps.h"
+#include "core/templates/fork_backends.h"
 #include "core/variant/variant.h"
 #include "core/version_generated.gen.h"
+
+#if FORK_BACKEND_STRING_FORMAT
+#include "core/variant/variant_internal.h" // Fork: FORK_BACKEND_STRING_FORMAT, %s read in place.
+#endif
 
 #include <thirdparty/grisu2/grisu2.h>
 
@@ -5200,6 +5205,480 @@ String String::sprintf(const Span<Variant> &p_values, bool *r_error) const {
 	static const String MINUS("-");
 	static const String PLUS("+");
 
+#if FORK_BACKEND_STRING_FORMAT
+	// Fork: FORK_BACKEND_STRING_FORMAT (fork_backends.h), FMT-04 in part, D-05 item 1, D-21.
+	// Upstream's state machine, checks and error strings, with cheaper mechanics: the result is
+	// reserved once, literal runs are appended in bulk (checked, so invalid code points keep their
+	// replacement and error print), used_args is a bit mask up to 64 arguments, integers are formatted
+	// into a stack buffer, and %s reads a String argument in place and pads only when needed.
+	// Output is byte-identical to upstream's, pinned by tests/fork/test_fork_string_format.cpp.
+
+	// used_args: a bit mask up to 64 arguments, the heap vector above that.
+	const bool small_args = p_values.size() <= 64;
+	uint64_t used_mask = 0;
+	LocalVector<bool> used_args;
+	if (!small_args) {
+		used_args.resize_initialized(p_values.size());
+	}
+	auto mark_used = [&](uint64_t p_index) {
+		if (small_args) {
+			used_mask |= uint64_t(1) << p_index;
+		} else {
+			used_args[p_index] = true;
+		}
+	};
+
+	String formatted;
+	// Appends p_count copies of p_char (nothing when p_count <= 0).
+	auto append_fill = [&formatted](char32_t p_char, int64_t p_count) {
+		if (p_count <= 0) {
+			return;
+		}
+		const int64_t prev_length = formatted.length();
+		if (formatted.resize_uninitialized(prev_length + p_count + 1) != OK) {
+			return;
+		}
+		char32_t *dst = formatted.ptrw() + prev_length;
+		for (int64_t i = 0; i < p_count; i++) {
+			dst[i] = p_char;
+		}
+		dst[p_count] = 0;
+	};
+	if (!is_empty()) {
+		// The format's length plus 16 per argument (at most 64 counted); a * width never feeds it.
+		const int64_t slack = 16 * int64_t(MIN(p_values.size(), uint64_t(64)));
+		formatted.reserve(MIN(int64_t(length()) + 1 + slack, int64_t(INT32_MAX)));
+	}
+	char32_t *self = (char32_t *)get_data();
+	bool in_format = false;
+	uint64_t value_index = 0;
+	int selected_index = -1;
+	int min_chars = 0;
+	int min_decimals = 0;
+	bool in_decimals = false;
+	bool pad_with_zeros = false;
+	bool left_justified = false;
+	bool show_sign = false;
+	bool as_unsigned = false;
+
+	if (r_error) {
+		*r_error = true;
+	}
+
+	for (; *self; self++) {
+		const char32_t c = *self;
+
+		if (in_format) { // We have % - let's see what else we get.
+			switch (c) {
+				case '%': { // Replace %% with %
+					formatted += c;
+					in_format = false;
+					break;
+				}
+				case 'd': // Integer (signed)
+				case 'o': // Octal
+				case 'x': // Hexadecimal (lowercase)
+				case 'X': { // Hexadecimal (uppercase)
+					uint64_t index = (selected_index >= 0 ? selected_index : value_index);
+					if (index >= p_values.size()) {
+						return "not enough arguments for format string";
+					}
+
+					if (!p_values[index].is_num()) {
+						return "a number is required";
+					}
+
+					int64_t value = p_values[index];
+					int base = 16;
+					bool capitalize = false;
+					switch (c) {
+						case 'd':
+							base = 10;
+							break;
+						case 'o':
+							base = 8;
+							break;
+						case 'x':
+							break;
+						case 'X':
+							capitalize = true;
+							break;
+					}
+					const bool negative = value < 0 && !as_unsigned;
+					// Magnitude; 0 - value also gives INT64_MIN's digits.
+					uint64_t uvalue = negative ? uint64_t(0) - uint64_t(value) : uint64_t(value);
+					// In unsigned hex, if the value fits in 32 bits, trim it down to that.
+					if (as_unsigned && base == 16 && value < 0 && value >= INT32_MIN) {
+						uvalue &= 0xffffffff;
+					}
+					// 64 binary digits fit; only bases 8, 10 and 16 reach here.
+					char32_t digits[66];
+					int digits_start = 66;
+					do {
+						const int mod = int(uvalue % uint64_t(base));
+						digits[--digits_start] = mod >= 10 ? char32_t((capitalize ? 'A' : 'a') + (mod - 10)) : char32_t('0' + mod);
+						uvalue /= uint64_t(base);
+					} while (uvalue);
+					const int number_len = 66 - digits_start;
+
+					// Upstream's order: sign, digits, pad when left-justified; sign, zeros, digits;
+					// spaces, sign, digits.
+					const bool has_sign = show_sign || negative;
+					const char32_t sign_char = negative ? '-' : '+';
+					const int64_t pad_chars_count = has_sign ? int64_t(min_chars) - 1 : int64_t(min_chars);
+					const int64_t padding = pad_chars_count - number_len;
+					const char32_t pad_char = pad_with_zeros ? '0' : ' ';
+					if (!left_justified && !pad_with_zeros) {
+						append_fill(pad_char, padding);
+					}
+					if (has_sign) {
+						append_fill(sign_char, 1);
+					}
+					if (!left_justified && pad_with_zeros) {
+						append_fill(pad_char, padding);
+					}
+					formatted.append_utf32_unchecked(Span<char32_t>(digits + digits_start, number_len));
+					if (left_justified) {
+						append_fill(pad_char, padding);
+					}
+
+					if (selected_index == -1) {
+						++value_index;
+					}
+					mark_used(index);
+					in_format = false;
+
+					break;
+				}
+				case 'f': { // Float
+					uint64_t index = (selected_index >= 0 ? selected_index : value_index);
+					if (index >= p_values.size()) {
+						return "not enough arguments for format string";
+					}
+
+					if (!p_values[index].is_num()) {
+						return "a number is required";
+					}
+
+					double value = p_values[index];
+					bool is_negative = std::signbit(value);
+					String str = String::num(Math::abs(value), min_decimals);
+					const bool is_finite = Math::is_finite(value);
+
+					// Pad decimals out.
+					if (is_finite) {
+						str = str.pad_decimals(min_decimals);
+					}
+
+					int initial_len = str.length();
+
+					// Padding. Leave room for sign later if required.
+					int pad_chars_count = (is_negative || show_sign) ? min_chars - 1 : min_chars;
+					const String &pad_char = (pad_with_zeros && is_finite) ? ZERO : SPACE; // Never pad NaN or inf with zeros
+					if (left_justified) {
+						str = str.rpad(pad_chars_count, pad_char);
+					} else {
+						str = str.lpad(pad_chars_count, pad_char);
+					}
+
+					// Add sign if needed.
+					if (show_sign || is_negative) {
+						const String &sign_char = is_negative ? MINUS : PLUS;
+						if (left_justified) {
+							str = str.insert(0, sign_char);
+						} else {
+							str = str.insert(pad_with_zeros ? 0 : str.length() - initial_len, sign_char);
+						}
+					}
+
+					formatted.append_utf32_unchecked(str.span());
+					if (selected_index == -1) {
+						++value_index;
+					}
+					mark_used(index);
+					in_format = false;
+					break;
+				}
+				case 'v': { // Vector2/3/4/2i/3i/4i
+					uint64_t index = (selected_index >= 0 ? selected_index : value_index);
+					if (index >= p_values.size()) {
+						return "not enough arguments for format string";
+					}
+
+					int count;
+					switch (p_values[index].get_type()) {
+						case Variant::VECTOR2:
+						case Variant::VECTOR2I: {
+							count = 2;
+						} break;
+						case Variant::VECTOR3:
+						case Variant::VECTOR3I: {
+							count = 3;
+						} break;
+						case Variant::VECTOR4:
+						case Variant::VECTOR4I: {
+							count = 4;
+						} break;
+						default: {
+							return "%v requires a vector type (Vector2/3/4/2i/3i/4i)";
+						}
+					}
+
+					Vector4 vec = p_values[index];
+					String str = "(";
+					for (int i = 0; i < count; i++) {
+						double val = vec[i];
+						String number_str = String::num(Math::abs(val), min_decimals);
+						const bool is_finite = Math::is_finite(val);
+
+						// Pad decimals out.
+						if (is_finite) {
+							number_str = number_str.pad_decimals(min_decimals);
+						}
+
+						int initial_len = number_str.length();
+
+						// Padding. Leave room for sign later if required.
+						int pad_chars_count = val < 0 ? min_chars - 1 : min_chars;
+						const String &pad_char = (pad_with_zeros && is_finite) ? ZERO : SPACE; // Never pad NaN or inf with zeros
+						if (left_justified) {
+							number_str = number_str.rpad(pad_chars_count, pad_char);
+						} else {
+							number_str = number_str.lpad(pad_chars_count, pad_char);
+						}
+
+						// Add sign if needed.
+						if (val < 0) {
+							if (left_justified) {
+								number_str = number_str.insert(0, MINUS);
+							} else {
+								number_str = number_str.insert(pad_with_zeros ? 0 : number_str.length() - initial_len, MINUS);
+							}
+						}
+
+						// Add number to combined string
+						str += number_str;
+
+						if (i < count - 1) {
+							str += ", ";
+						}
+					}
+					str += ")";
+
+					formatted.append_utf32_unchecked(str.span());
+					if (selected_index == -1) {
+						++value_index;
+					}
+					mark_used(index);
+					in_format = false;
+					break;
+				}
+				case 's': { // String
+					uint64_t index = (selected_index >= 0 ? selected_index : value_index);
+					if (index >= p_values.size()) {
+						return "not enough arguments for format string";
+					}
+
+					// A String argument is read in place; other types convert as upstream does.
+					String converted;
+					const String *str;
+					if (p_values[index].get_type() == Variant::STRING) {
+						str = VariantInternal::get_string(&p_values[index]);
+					} else {
+						converted = p_values[index];
+						str = &converted;
+					}
+					// Padding, only when the width exceeds the length.
+					const int64_t padding = int64_t(min_chars) - str->length();
+					if (!left_justified) {
+						append_fill(' ', padding);
+					}
+					formatted.append_utf32_unchecked(str->span());
+					if (left_justified) {
+						append_fill(' ', padding);
+					}
+
+					if (selected_index == -1) {
+						++value_index;
+					}
+					mark_used(index);
+					in_format = false;
+					break;
+				}
+				case 'c': {
+					uint64_t index = (selected_index >= 0 ? selected_index : value_index);
+					if (index >= p_values.size()) {
+						return "not enough arguments for format string";
+					}
+
+					// Convert to character.
+					String str;
+					if (p_values[index].is_num()) {
+						int value = p_values[index];
+						if (value < 0) {
+							return "unsigned integer is lower than minimum";
+						} else if (value >= 0xd800 && value <= 0xdfff) {
+							return "unsigned integer is invalid Unicode character";
+						} else if (value > 0x10ffff) {
+							return "unsigned integer is greater than maximum";
+						}
+						str = chr(p_values[index]);
+					} else if (p_values[index].get_type() == Variant::STRING) {
+						str = p_values[index];
+						if (str.length() != 1) {
+							return "%c requires number or single-character string";
+						}
+					} else {
+						return "%c requires number or single-character string";
+					}
+
+					// Padding.
+					if (left_justified) {
+						str = str.rpad(min_chars);
+					} else {
+						str = str.lpad(min_chars);
+					}
+
+					formatted.append_utf32_unchecked(str.span());
+					if (selected_index == -1) {
+						++value_index;
+					}
+					mark_used(index);
+					in_format = false;
+					break;
+				}
+				case '-': { // Left justify
+					left_justified = true;
+					break;
+				}
+				case '+': { // Show + if positive.
+					show_sign = true;
+					break;
+				}
+				case 'u': { // Treat as unsigned (for int/hex).
+					as_unsigned = true;
+					break;
+				}
+				case '0':
+				case '1':
+				case '2':
+				case '3':
+				case '4':
+				case '5':
+				case '6':
+				case '7':
+				case '8':
+				case '9': {
+					int n = c - '0';
+					if (in_decimals) {
+						min_decimals *= 10;
+						min_decimals += n;
+					} else {
+						if (c == '0' && min_chars == 0) {
+							if (left_justified) {
+								WARN_PRINT("'0' flag ignored with '-' flag in string format");
+							} else {
+								pad_with_zeros = true;
+							}
+						} else {
+							min_chars *= 10;
+							min_chars += n;
+						}
+					}
+					break;
+				}
+				case '$': {
+					if (min_chars > 0) {
+						selected_index = min_chars - 1;
+					}
+					min_chars = 0;
+					pad_with_zeros = false;
+					break;
+				}
+				case '.': { // Float/Vector separator.
+					if (in_decimals) {
+						return "too many decimal points in format";
+					}
+					in_decimals = true;
+					min_decimals = 0; // We want to add the value manually.
+					break;
+				}
+
+				case '*': { // Dynamic width, based on value.
+					uint64_t index = (selected_index >= 0 ? selected_index : value_index);
+					if (index >= p_values.size()) {
+						return "not enough arguments for format string";
+					}
+
+					Variant::Type value_type = p_values[index].get_type();
+					if (!p_values[index].is_num() &&
+							value_type != Variant::VECTOR2 && value_type != Variant::VECTOR2I &&
+							value_type != Variant::VECTOR3 && value_type != Variant::VECTOR3I &&
+							value_type != Variant::VECTOR4 && value_type != Variant::VECTOR4I) {
+						return "* wants number or vector";
+					}
+
+					int size = p_values[index];
+
+					if (in_decimals) {
+						min_decimals = size;
+					} else {
+						min_chars = size;
+					}
+					if (selected_index == -1) {
+						++value_index;
+					}
+					mark_used(index);
+					break;
+				}
+
+				default: {
+					return "unsupported format character";
+				}
+			}
+		} else if (c == '%') { // Not in format string.
+			in_format = true;
+			// Back to defaults:
+			min_chars = 0;
+			min_decimals = 6;
+			pad_with_zeros = false;
+			left_justified = false;
+			show_sign = false;
+			in_decimals = false;
+			selected_index = -1;
+		} else {
+			// A literal run up to the next % or the end, checked like upstream's per-char append.
+			const char32_t *run_end = self + 1;
+			while (*run_end && *run_end != '%') {
+				run_end++;
+			}
+			formatted.append_utf32(Span<char32_t>(self, uint64_t(run_end - self)));
+			self += (run_end - self) - 1;
+		}
+	}
+
+	if (in_format) {
+		return "incomplete format";
+	}
+
+	if (small_args) {
+		const uint64_t all_used = p_values.size() == 64 ? ~uint64_t(0) : (uint64_t(1) << p_values.size()) - 1;
+		if (used_mask != all_used) {
+			return "not all arguments converted during string formatting";
+		}
+	} else {
+		for (const bool &b : used_args) {
+			if (!b) {
+				return "not all arguments converted during string formatting";
+			}
+		}
+	}
+
+	if (r_error) {
+		*r_error = false;
+	}
+	return formatted;
+#else
 	LocalVector<bool> used_args;
 	used_args.resize_initialized(p_values.size());
 	String formatted;
@@ -5615,6 +6094,7 @@ String String::sprintf(const Span<Variant> &p_values, bool *r_error) const {
 		*r_error = false;
 	}
 	return formatted;
+#endif
 }
 
 String String::quote(const String &p_quotechar) const {

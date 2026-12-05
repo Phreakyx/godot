@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/math/math_funcs.h"
+#include "core/templates/fork_backends.h"
 #include "core/variant/method_ptrcall.h"
 #include "core/variant/type_info.h"
 #include "core/variant/variant.h"
@@ -771,8 +772,14 @@ template <typename S>
 class OperatorEvaluatorStringFormat<S, void> {
 public:
 	_FORCE_INLINE_ static String do_mod(const String &p_string, bool *r_valid) {
+#if FORK_BACKEND_REFCOUNT_MOVES
+		// Fork: FORK_BACKEND_REFCOUNT_MOVES (fork_backends.h), CALL-07. One value, no Array.
+		const Variant value = Variant();
+		String a = p_string.sprintf(Span<Variant>(&value, 1), r_valid);
+#else
 		Array values = { Variant() };
 		String a = p_string.sprintf(values, r_valid);
+#endif
 		if (r_valid) {
 			*r_valid = !*r_valid;
 		}
@@ -788,7 +795,12 @@ public:
 			VariantInternalAccessor<String>::get(r_ret) = VariantInternalAccessor<S>::get(p_left);
 			ERR_FAIL_MSG(vformat("String formatting error: %s.", result));
 		}
+#if FORK_BACKEND_REFCOUNT_MOVES
+		// Fork: FORK_BACKEND_REFCOUNT_MOVES (fork_backends.h), CALL-07. The error path above has read result.
+		VariantInternalAccessor<String>::get(r_ret) = std::move(result);
+#else
 		VariantInternalAccessor<String>::get(r_ret) = result;
+#endif
 	}
 	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
 		PtrToArg<String>::encode(do_mod(PtrToArg<S>::convert(p_left), nullptr), r_ret);
@@ -816,7 +828,12 @@ public:
 			VariantInternalAccessor<String>::get(r_ret) = VariantInternalAccessor<S>::get(p_left);
 			ERR_FAIL_MSG(vformat("String formatting error: %s.", result));
 		}
+#if FORK_BACKEND_REFCOUNT_MOVES
+		// Fork: FORK_BACKEND_REFCOUNT_MOVES (fork_backends.h), CALL-07. The error path above has read result.
+		VariantInternalAccessor<String>::get(r_ret) = std::move(result);
+#else
 		VariantInternalAccessor<String>::get(r_ret) = result;
+#endif
 	}
 	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
 		PtrToArg<String>::encode(do_mod(PtrToArg<S>::convert(p_left), PtrToArg<Array>::convert(p_right), nullptr), r_ret);
@@ -828,8 +845,14 @@ template <typename S>
 class OperatorEvaluatorStringFormat<S, Object> {
 public:
 	_FORCE_INLINE_ static String do_mod(const String &p_string, const Object *p_object, bool *r_valid) {
+#if FORK_BACKEND_REFCOUNT_MOVES
+		// Fork: FORK_BACKEND_REFCOUNT_MOVES (fork_backends.h), CALL-07. One value, no Array.
+		const Variant value = p_object;
+		String a = p_string.sprintf(Span<Variant>(&value, 1), r_valid);
+#else
 		Array values = { p_object };
 		String a = p_string.sprintf(values, r_valid);
+#endif
 		if (r_valid) {
 			*r_valid = !*r_valid;
 		}
@@ -846,7 +869,12 @@ public:
 			VariantInternalAccessor<String>::get(r_ret) = VariantInternalAccessor<S>::get(p_left);
 			ERR_FAIL_MSG(vformat("String formatting error: %s.", result));
 		}
+#if FORK_BACKEND_REFCOUNT_MOVES
+		// Fork: FORK_BACKEND_REFCOUNT_MOVES (fork_backends.h), CALL-07. The error path above has read result.
+		VariantInternalAccessor<String>::get(r_ret) = std::move(result);
+#else
 		VariantInternalAccessor<String>::get(r_ret) = result;
+#endif
 	}
 	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
 		PtrToArg<String>::encode(do_mod(PtrToArg<S>::convert(p_left), PtrToArg<Object *>::convert(p_right), nullptr), r_ret);
@@ -858,8 +886,14 @@ template <typename S, typename T>
 class OperatorEvaluatorStringFormat {
 public:
 	_FORCE_INLINE_ static String do_mod(const String &p_string, const T &p_value, bool *r_valid) {
+#if FORK_BACKEND_REFCOUNT_MOVES
+		// Fork: FORK_BACKEND_REFCOUNT_MOVES (fork_backends.h), CALL-07. One value, no Array.
+		const Variant value = p_value;
+		String a = p_string.sprintf(Span<Variant>(&value, 1), r_valid);
+#else
 		Array values = { p_value };
 		String a = p_string.sprintf(values, r_valid);
+#endif
 		if (r_valid) {
 			*r_valid = !*r_valid;
 		}
@@ -875,7 +909,12 @@ public:
 			VariantInternalAccessor<String>::get(r_ret) = VariantInternalAccessor<S>::get(p_left);
 			ERR_FAIL_MSG(vformat("String formatting error: %s.", result));
 		}
+#if FORK_BACKEND_REFCOUNT_MOVES
+		// Fork: FORK_BACKEND_REFCOUNT_MOVES (fork_backends.h), CALL-07. The error path above has read result.
+		VariantInternalAccessor<String>::get(r_ret) = std::move(result);
+#else
 		VariantInternalAccessor<String>::get(r_ret) = result;
+#endif
 	}
 	static void ptr_evaluate(const void *p_left, const void *p_right, void *r_ret) {
 		PtrToArg<String>::encode(do_mod(PtrToArg<S>::convert(p_left), PtrToArg<T>::convert(p_right), nullptr), r_ret);

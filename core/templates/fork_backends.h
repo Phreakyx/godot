@@ -43,6 +43,7 @@
 // below (mimalloc under Memory::) as the default on Windows (MSVC ABI) and Linux, under the revised
 // allocator rule, and deleted its values 2 and 3 (kb/project/container-contracts.md, D015).
 // The Phase 3.3 extension made mimalloc 2.5.5 (value 2) that default and deleted 3.7.0 (value 1, D016).
+// Phase 5 added the String % candidates REFCOUNT_MOVES and STRING_FORMAT, default 0.
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -75,4 +76,27 @@
 #endif
 #if !(FORK_BACKEND_ALLOCATOR == 0 || FORK_BACKEND_ALLOCATOR == 2)
 #error "FORK_BACKEND_ALLOCATOR must be 0 or 2."
+#endif
+
+// CALL-07 (Phase 5 candidate, D-21): call sites on script:script's path that copy a String or
+// Variant where a move or a reference does the same. The single-value % operator passes its value
+// as a one-element Span instead of building an Array, and the % evaluators move their result.
+// 0: upstream's copies. 1: the moves. Default 0.
+#ifndef FORK_BACKEND_REFCOUNT_MOVES
+#define FORK_BACKEND_REFCOUNT_MOVES 0
+#endif
+#if !(FORK_BACKEND_REFCOUNT_MOVES == 0 || FORK_BACKEND_REFCOUNT_MOVES == 1)
+#error "FORK_BACKEND_REFCOUNT_MOVES must be 0 or 1."
+#endif
+
+// String::sprintf rework (FMT-04 in part, D-05 item 1, Phase 5 candidate): the result reserved
+// once, literal runs appended in bulk, used_args off the heap, integers formatted into a stack
+// buffer, %s read in place and padded only when needed. Output byte-identical, pinned by
+// tests/fork/test_fork_string_format.cpp.
+// 0: upstream's sprintf. 1: the rework. Default 0.
+#ifndef FORK_BACKEND_STRING_FORMAT
+#define FORK_BACKEND_STRING_FORMAT 0
+#endif
+#if !(FORK_BACKEND_STRING_FORMAT == 0 || FORK_BACKEND_STRING_FORMAT == 1)
+#error "FORK_BACKEND_STRING_FORMAT must be 0 or 1."
 #endif
