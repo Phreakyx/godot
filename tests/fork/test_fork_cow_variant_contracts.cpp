@@ -202,6 +202,51 @@ TEST_CASE("[Fork][Dictionary] String and StringName are one key, the first key t
 	CHECK(name_first.keys()[0].get_type() == Variant::STRING_NAME);
 }
 
+// D-20 edge cases: the empty key and non-ASCII keys stay one key across String and StringName,
+// and keys are compared by code points (no Unicode normalization).
+TEST_CASE("[Fork][Dictionary] Empty and non-ASCII String and StringName keys") {
+	const String precomposed = String::chr(0x00E9); // U+00E9
+	const String decomposed = String("e") + String::chr(0x0301); // e + U+0301
+
+	Dictionary empty_string_first;
+	empty_string_first[String()] = 1;
+	empty_string_first[StringName()] = 2;
+	CHECK(empty_string_first.size() == 1);
+	CHECK(int(empty_string_first[""]) == 2);
+	CHECK(empty_string_first.keys()[0].get_type() == Variant::STRING);
+
+	Dictionary empty_name_first;
+	empty_name_first[StringName()] = 1;
+	empty_name_first[String()] = 2;
+	CHECK(empty_name_first.size() == 1);
+	CHECK(int(empty_name_first[StringName()]) == 2);
+	CHECK(empty_name_first.keys()[0].get_type() == Variant::STRING_NAME);
+
+	Dictionary non_ascii_string_first;
+	non_ascii_string_first[precomposed] = 1;
+	non_ascii_string_first[StringName(precomposed)] = 2;
+	CHECK(non_ascii_string_first.size() == 1);
+	CHECK(int(non_ascii_string_first[precomposed]) == 2);
+	CHECK(non_ascii_string_first.keys()[0].get_type() == Variant::STRING);
+
+	Dictionary non_ascii_name_first;
+	non_ascii_name_first[StringName(precomposed)] = 1;
+	non_ascii_name_first[precomposed] = 2;
+	CHECK(non_ascii_name_first.size() == 1);
+	CHECK(int(non_ascii_name_first[StringName(precomposed)]) == 2);
+	CHECK(non_ascii_name_first.keys()[0].get_type() == Variant::STRING_NAME);
+
+	Dictionary normalization;
+	normalization[precomposed] = 1;
+	normalization[decomposed] = 2;
+	CHECK(normalization.size() == 2);
+	normalization[StringName(decomposed)] = 3;
+	normalization[StringName(precomposed)] = 4;
+	CHECK(normalization.size() == 2);
+	CHECK(int(normalization[precomposed]) == 4);
+	CHECK(int(normalization[decomposed]) == 3);
+}
+
 TEST_CASE("[Fork][Dictionary] int 1 and float 1.0 are different keys") {
 	Dictionary dict;
 	dict[1] = "int";
