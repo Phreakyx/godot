@@ -297,17 +297,17 @@ void WeatherSoundEffect::update(Weather *p_weather, double p_delta) {
 // Thunder.
 
 void WeatherSoundEffect::_on_lightning_struck(const Vector3 &p_position, float p_distance) {
-	float near = 300.0f;
-	float far = 3000.0f;
+	float near_dist = 300.0f;
+	float far_dist = 3000.0f;
 	const Ref<WeatherEffect> lightning = weather ? weather->get_effect(SNAME("WeatherLightningEffect")) : Ref<WeatherEffect>();
 	if (lightning.is_valid()) {
-		near = lightning->get(SNAME("distance_min"));
-		far = lightning->get(SNAME("distance_max"));
+		near_dist = lightning->get(SNAME("distance_min"));
+		far_dist = lightning->get(SNAME("distance_max"));
 	}
 	Thunder thunder;
 	// Light arrives at once; the sound takes its time.
 	thunder.delay = p_distance / SPEED_OF_SOUND;
-	thunder.strength = CLAMP(1.0f - Math::inverse_lerp(near, MAX(far, near + 1.0f), p_distance), 0.0f, 1.0f);
+	thunder.strength = CLAMP(1.0f - Math::inverse_lerp(near_dist, MAX(far_dist, near_dist + 1.0f), p_distance), 0.0f, 1.0f);
 	pending_thunder.push_back(thunder);
 }
 

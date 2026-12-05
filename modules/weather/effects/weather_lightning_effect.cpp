@@ -259,11 +259,11 @@ void WeatherLightningEffect::strike(float p_distance, int p_ground_strike) {
 		Vector3 top = ground + drift + Vector3(0.0f, cloud_base_height, 0.0f);
 		position = ground;
 		// Keep the bolt inside the camera's far plane: pull it in, same angles.
-		const float far = camera ? camera->get_far() * 0.9f : 3500.0f;
+		const float far_dist = camera ? camera->get_far() * 0.9f : 3500.0f;
 		const float reach = MAX(top.distance_to(origin), ground.distance_to(origin));
-		if (reach > far) {
-			top = origin + (top - origin) * (far / reach);
-			ground = origin + (ground - origin) * (far / reach);
+		if (reach > far_dist) {
+			top = origin + (top - origin) * (far_dist / reach);
+			ground = origin + (ground - origin) * (far_dist / reach);
 		}
 		_build_bolt(top, ground);
 		// A faint stepped leader works its way down before the first stroke.

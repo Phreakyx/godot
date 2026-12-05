@@ -1,0 +1,13 @@
+diff --git a/thirdparty/mimalloc/src/alloc.c b/thirdparty/mimalloc/src/alloc.c
+index cc1472cf0d..8f449b69e5 100644
+--- a/thirdparty/mimalloc/src/alloc.c
++++ b/thirdparty/mimalloc/src/alloc.c
+@@ -638,7 +638,7 @@ static bool mi_try_new_handler(bool nothrow) {
+ #else
+ typedef void (*std_new_handler_t)(void);
+ 
+-#if (defined(__GNUC__) || (defined(__clang__) && !defined(_MSC_VER)))  // exclude clang-cl, see issue #631
++#if (defined(__GNUC__) || (defined(__clang__) && !defined(_MSC_VER))) && !defined(__MINGW32__)  // exclude clang-cl, see issue #631; MinGW: no weak definitions in PE/COFF, lld reports a duplicate with libc++
+ std_new_handler_t __attribute__((weak)) _ZSt15get_new_handlerv(void) {
+   return NULL;
+ }

@@ -779,6 +779,12 @@ Files extracted from upstream source:
 - `src/` (all files, no readme)
 - `LICENSE`
 
+Patches:
+
+- `0001-mingw-no-weak-new-handler.patch` (fork: MinGW gets no weak
+  `std::get_new_handler()` fallback; PE/COFF has no real weak symbols, so lld
+  reported a duplicate with libc++'s; `Memory::` never calls `mi_new*`)
+
 Compiled when `FORK_BACKEND_ALLOCATOR` is 2 (`core/templates/fork_backends.h`), the
 default on Windows (MSVC ABI) and Linux since the Phase 3.3 extension (D016 in
 `docs/core-modernization/decisions.md`), so it ships in those binaries; as `src/static.c`
