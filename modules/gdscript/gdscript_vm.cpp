@@ -36,6 +36,7 @@
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
+#include "core/templates/fork_backends.h"
 
 #ifdef DEBUG_ENABLED
 
@@ -1925,7 +1926,13 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 				if (call_ret) {
 					GET_INSTRUCTION_ARG(ret, argc + 1);
 					base->callp(*methodname, (const Variant **)argptrs, argc, temp_ret, err);
+#if FORK_BACKEND_REFCOUNT_MOVES
+					// Fork: FORK_BACKEND_REFCOUNT_MOVES (fork_backends.h), CALL-07. temp_ret is not read
+					// again: the error path below reads *ret, which holds the same value.
+					*ret = std::move(temp_ret);
+#else
 					*ret = temp_ret;
+#endif // FORK_BACKEND_REFCOUNT_MOVES
 #ifdef DEBUG_ENABLED
 					if (ret->get_type() == Variant::NIL) {
 						if (base_type == Variant::OBJECT) {
@@ -2006,11 +2013,22 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 						}
 					}
 
+#if FORK_BACKEND_REFCOUNT_MOVES
+					// Fork: FORK_BACKEND_REFCOUNT_MOVES (fork_backends.h), CALL-07. With call_ret the
+					// returned value was moved into *ret (instruction_args[argc + 1]).
+					const Variant &call_ret_value = call_ret ? *instruction_args[argc + 1] : temp_ret;
+					if (is_callable) {
+						err_text = _get_callable_call_error(vformat("function '%s'", methodstr), *base, (const Variant **)argptrs, argc, call_ret_value, err);
+					} else {
+						err_text = _get_call_error(vformat("function '%s' in base '%s'", methodstr, basestr), (const Variant **)argptrs, argc, call_ret_value, err);
+					}
+#else
 					if (is_callable) {
 						err_text = _get_callable_call_error(vformat("function '%s'", methodstr), *base, (const Variant **)argptrs, argc, temp_ret, err);
 					} else {
 						err_text = _get_call_error(vformat("function '%s' in base '%s'", methodstr, basestr), (const Variant **)argptrs, argc, temp_ret, err);
 					}
+#endif // FORK_BACKEND_REFCOUNT_MOVES
 					OPCODE_BREAK;
 				}
 #endif // DEBUG_ENABLED

@@ -43,7 +43,8 @@
 // below (mimalloc under Memory::) as the default on Windows (MSVC ABI) and Linux, under the revised
 // allocator rule, and deleted its values 2 and 3 (kb/project/container-contracts.md, D015).
 // The Phase 3.3 extension made mimalloc 2.5.5 (value 2) that default and deleted 3.7.0 (value 1, D016).
-// Phase 5 added the String % candidates REFCOUNT_MOVES and STRING_FORMAT, default 0.
+// Phase 5 added the String % candidates REFCOUNT_MOVES and STRING_FORMAT and the Variant key hash
+// VARIANT_KEY_HASH, default 0.
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -99,4 +100,17 @@
 #endif
 #if !(FORK_BACKEND_STRING_FORMAT == 0 || FORK_BACKEND_STRING_FORMAT == 1)
 #error "FORK_BACKEND_STRING_FORMAT must be 0 or 1."
+#endif
+
+// VAR-02 (Phase 5 candidate, D-20): the table-internal hash of Variant String and StringName keys
+// with the default hasher (Dictionary and other HashMap, AHashMap and HashSet of Variant) goes
+// through the byte hash of hash_table_string(). StringName keys hash their text, so "a" and &"a"
+// stay one key; every other type keeps Variant::hash(). Only the slot choice changes: the public
+// hash outputs (Variant::hash(), recursive_hash(), String::hash()) are unchanged.
+// 0: upstream's Variant::hash(). 1: the byte hash. Default 0.
+#ifndef FORK_BACKEND_VARIANT_KEY_HASH
+#define FORK_BACKEND_VARIANT_KEY_HASH 0
+#endif
+#if !(FORK_BACKEND_VARIANT_KEY_HASH == 0 || FORK_BACKEND_VARIANT_KEY_HASH == 1)
+#error "FORK_BACKEND_VARIANT_KEY_HASH must be 0 or 1."
 #endif

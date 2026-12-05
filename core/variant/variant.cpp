@@ -3434,6 +3434,23 @@ bool Variant::identity_compare(const Variant &p_variant) const {
 	}
 }
 
+#if FORK_BACKEND_VARIANT_KEY_HASH
+// Fork: FORK_BACKEND_VARIANT_KEY_HASH (fork_backends.h), VAR-02. The table-internal key hash for
+// HashMapHasherDefault (core/templates/hashfuncs.h). A StringName hashes its text, the same UTF-32
+// units StringLikeVariantComparator compares, so a String and a StringName with one text land in
+// one slot; an empty StringName reads String::EMPTY and hashes like "".
+uint32_t hash_table_variant(const Variant &p_key) {
+	switch (p_key.get_type()) {
+		case Variant::STRING:
+			return hash_table_string(*VariantInternal::get_string(&p_key));
+		case Variant::STRING_NAME:
+			return hash_table_string(VariantInternal::get_string_name(&p_key)->string());
+		default:
+			return p_key.hash();
+	}
+}
+#endif
+
 bool StringLikeVariantComparator::compare(const Variant &p_lhs, const Variant &p_rhs) {
 	if (p_lhs.hash_compare(p_rhs)) {
 		return true;
