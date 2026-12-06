@@ -371,6 +371,11 @@ TEST_CASE("[Fork][StringFormat] % operator per right-hand type") {
 			String ptr_ret;
 			ptr_evaluator(VariantInternal::get_opaque_pointer(&left), VariantInternal::get_opaque_pointer(&row.value), &ptr_ret);
 			CHECK_MESSAGE(ptr_ret == row.expected, vformat("%s: got \"%s\"", name, ptr_ret));
+
+			// A failing format: the ptr path passes r_valid = nullptr and returns the error text.
+			String ptr_fail;
+			ptr_evaluator(VariantInternal::get_opaque_pointer(&failing), VariantInternal::get_opaque_pointer(&row.value), &ptr_fail);
+			CHECK_MESSAGE(ptr_fail == UNSUPPORTED, vformat("%s: got \"%s\"", name, ptr_fail));
 		}
 	}
 }
