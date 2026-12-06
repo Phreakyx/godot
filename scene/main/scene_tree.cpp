@@ -42,6 +42,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
+#include "core/templates/fork_backends.h"
 #include "scene/animation/tween.h"
 #include "scene/audio/audio_stream_player.h"
 #include "scene/debugger/scene_debugger.h"
@@ -1307,6 +1308,15 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
 	// Only addresses are computed; a node freed by an earlier callback is not
 	// read.
 	constexpr uint32_t PREFETCH_AHEAD = 8;
+#if FORK_BACKEND_PROCESS_PREFETCH
+	// Fork: FORK_BACKEND_PROCESS_PREFETCH (fork_backends.h), D-05.3. Also asked for: the script
+	// instance pointer (Object's dispatch reads it), and the line after Node, where the first
+	// subclass's fields start. A few nodes later, once its first lines have arrived, a node still in
+	// the tree (removed nodes are listed while the lock is held) has its script instance read and
+	// asked for too, with its instance ID (a script's `self` reads it) and a Node3D's local
+	// transform (scripts move nodes).
+	constexpr uint32_t SCRIPT_PREFETCH_AHEAD = 4;
+#endif // FORK_BACKEND_PROCESS_PREFETCH
 
 	for (uint32_t i = 0; i < node_count; i++) {
 		if (i + PREFETCH_AHEAD < node_count) {
@@ -1315,7 +1325,29 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
 			_prefetch(&ahead->data.tree);
 			_prefetch(&ahead->data.process_owner);
 			_prefetch(&ahead->data.process_priority); // Next to the process mode and flags (bit-fields).
+#if FORK_BACKEND_PROCESS_PREFETCH
+			_prefetch(ahead->_get_script_instance_address());
+			_prefetch(reinterpret_cast<const char *>(ahead) + sizeof(Node));
+#endif // FORK_BACKEND_PROCESS_PREFETCH
 		}
+#if FORK_BACKEND_PROCESS_PREFETCH
+		if (i + SCRIPT_PREFETCH_AHEAD < node_count) {
+			Node *soon = nodes_ptr[i + SCRIPT_PREFETCH_AHEAD];
+			if (nodes_removed_on_group_call.is_empty() || !nodes_removed_on_group_call.has(soon)) {
+				const ScriptInstance *soon_script = soon->get_script_instance();
+				if (soon_script) {
+					_prefetch(soon_script);
+					_prefetch(soon->_get_instance_id_address());
+#ifndef _3D_DISABLED
+					const Node3D *soon_3d = Object::cast_to<Node3D>(soon);
+					if (soon_3d) {
+						_prefetch(soon_3d->_get_local_transform_address());
+					}
+#endif // _3D_DISABLED
+				}
+			}
+		}
+#endif // FORK_BACKEND_PROCESS_PREFETCH
 		Node *n = nodes_ptr[i];
 		if (nodes_removed_on_group_call.has(n)) {
 			// Node may have been removed during process, skip it.

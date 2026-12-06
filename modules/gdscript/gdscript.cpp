@@ -42,6 +42,7 @@
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/templates/fork_backends.h"
 #include "core/templates/rb_set.h"
 
 #ifdef TOOLS_ENABLED
@@ -1982,9 +1983,28 @@ void GDScriptInstance::notification(int p_notification, bool p_reversed) {
 	}
 
 	//notification is not virtual, it gets called at ALL levels just like in C.
+#if FORK_BACKEND_GDSCRIPT_NOTIFY
+	// Fork: FORK_BACKEND_GDSCRIPT_NOTIFY (fork_backends.h), D-05.1. Most scripts define no
+	// _notification(): find out before building the chain, which costs an allocation for every
+	// notification of every scripted node (each process frame, for one).
+	const StringName &notification_str = GDScriptLanguage::get_singleton()->strings._notification;
+	bool has_notification = false;
+	for (GDScript *sptr = script.ptr(); sptr; sptr = sptr->base.ptr()) {
+		if (sptr->valid && sptr->member_functions.has(notification_str)) {
+			has_notification = true;
+			break;
+		}
+	}
+	if (!has_notification) {
+		return;
+	}
+	Variant value = p_notification;
+	const Variant *args[1] = { &value };
+#else
 	Variant value = p_notification;
 	const Variant *args[1] = { &value };
 	const StringName &notification_str = GDScriptLanguage::get_singleton()->strings._notification;
+#endif // FORK_BACKEND_GDSCRIPT_NOTIFY
 
 	LocalVector<GDScript *> script_stack;
 	uint32_t script_count = 0;

@@ -37,6 +37,7 @@
 #include "core/object/property_info.h"
 #include "core/os/mutex.h"
 #include "core/os/spin_lock.h"
+#include "core/templates/fork_backends.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/list.h"
@@ -768,6 +769,13 @@ public:
 
 	void set_script_instance(ScriptInstance *p_instance);
 	_FORCE_INLINE_ ScriptInstance *get_script_instance() const { return script_instance; }
+#if FORK_BACKEND_PROCESS_PREFETCH
+	// Fork: FORK_BACKEND_PROCESS_PREFETCH (fork_backends.h), D-05.3. Where the instance ID (read
+	// when a Variant holds the object) and the script instance pointer are, far from the object's
+	// start: for prefetching (SceneTree::_process_group()). Reads nothing; no field or layout change.
+	_FORCE_INLINE_ const void *_get_instance_id_address() const { return &_instance_id; }
+	_FORCE_INLINE_ const void *_get_script_instance_address() const { return &script_instance; }
+#endif // FORK_BACKEND_PROCESS_PREFETCH
 
 	void add_user_signal(const MethodInfo &p_signal);
 

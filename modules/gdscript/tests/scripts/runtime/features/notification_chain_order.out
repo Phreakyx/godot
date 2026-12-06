@@ -1,0 +1,17 @@
+GDTEST_OK
+--- Base reversed=false
+base 4242
+--- Base reversed=true
+base 4242
+--- Derived reversed=false
+base 4242
+derived 4242
+--- Derived reversed=true
+derived 4242
+base 4242
+--- DerivedOnly reversed=false
+derived only 4242
+--- DerivedOnly reversed=true
+derived only 4242
+--- Plain reversed=false
+--- Plain reversed=true
