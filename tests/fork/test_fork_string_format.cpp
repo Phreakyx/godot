@@ -195,6 +195,8 @@ TEST_CASE("[Fork][StringFormat] sprintf golden table") {
 		{ "%s", one(surrogate_arg), surrogate_arg, false },
 		{ "%5s|", { "ab" }, "   ab|", false },
 		{ "%-5s|", { "ab" }, "ab   |", false },
+		{ "%5s|", { 42 }, "   42|", false },
+		{ "%-6s|", { StringName("ab") }, "ab    |", false },
 		{ "%05s", { "ab" }, "   ab", false },
 		{ "%.2s", { "abcdef" }, "abcdef", false },
 		{ "%3s", { "abcdef" }, "abcdef", false },

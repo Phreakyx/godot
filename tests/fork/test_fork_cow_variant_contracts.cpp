@@ -202,8 +202,9 @@ TEST_CASE("[Fork][Dictionary] String and StringName are one key, the first key t
 	CHECK(name_first.keys()[0].get_type() == Variant::STRING_NAME);
 }
 
-// D-20 edge cases: the empty key and non-ASCII keys stay one key across String and StringName,
-// and keys are compared by code points (no Unicode normalization).
+// Pins upstream's String and StringName Dictionary key equality, which any key-hash change must keep:
+// the empty key and non-ASCII keys stay one key across String and StringName, and keys are compared
+// by code points (no Unicode normalization). Added for D-20.
 TEST_CASE("[Fork][Dictionary] Empty and non-ASCII String and StringName keys") {
 	const String precomposed = String::chr(0x00E9); // U+00E9
 	const String decomposed = String("e") + String::chr(0x0301); // e + U+0301
