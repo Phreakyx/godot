@@ -46,6 +46,7 @@
 // Phase 5 accepted the String % stack: string format and refcount moves, default 1 on every
 // platform (D017). Phase 5 deleted the Variant key hash (VAR-02) by user decision after its
 // StringName key cost; D017 (code last at 32cb4cb4e2).
+// Phase 5.3 added the script boundary stack (the umbrella and its four parts), default 0 until the verdict.
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -101,4 +102,47 @@
 #endif
 #if !(FORK_BACKEND_STRING_FORMAT == 0 || FORK_BACKEND_STRING_FORMAT == 1)
 #error "FORK_BACKEND_STRING_FORMAT must be 0 or 1."
+#endif
+
+// Phase 5.3 script boundary stack (D-05 to D-08): the umbrella for its four parts below. Each part
+// defaults to the umbrella and can be set on its own with -Defines, for the information sides.
+// 0: upstream's code. 1: the stack. Default 0 until the verdict.
+#ifndef FORK_BACKEND_SCRIPT_BOUNDARY
+#define FORK_BACKEND_SCRIPT_BOUNDARY 0
+#endif
+#if !(FORK_BACKEND_SCRIPT_BOUNDARY == 0 || FORK_BACKEND_SCRIPT_BOUNDARY == 1)
+#error "FORK_BACKEND_SCRIPT_BOUNDARY must be 0 or 1."
+#endif
+
+// GDScript notification early-out (D-05.1): no per-call script chain when no script has _notification().
+#ifndef FORK_BACKEND_GDSCRIPT_NOTIFY
+#define FORK_BACKEND_GDSCRIPT_NOTIFY FORK_BACKEND_SCRIPT_BOUNDARY
+#endif
+#if !(FORK_BACKEND_GDSCRIPT_NOTIFY == 0 || FORK_BACKEND_GDSCRIPT_NOTIFY == 1)
+#error "FORK_BACKEND_GDSCRIPT_NOTIFY must be 0 or 1."
+#endif
+
+// Native property get/set through validated_call() for engine and GDExtension binds (D-05.2), with
+// the GDExtension bind's release argument types (D-07, CR-01) and Variant-typed arguments (D-08, CR-02).
+#ifndef FORK_BACKEND_NATIVE_VALIDATED
+#define FORK_BACKEND_NATIVE_VALIDATED FORK_BACKEND_SCRIPT_BOUNDARY
+#endif
+#if !(FORK_BACKEND_NATIVE_VALIDATED == 0 || FORK_BACKEND_NATIVE_VALIDATED == 1)
+#error "FORK_BACKEND_NATIVE_VALIDATED must be 0 or 1."
+#endif
+
+// SceneTree::_process_group() prefetch of the nodes ahead (D-05.3).
+#ifndef FORK_BACKEND_PROCESS_PREFETCH
+#define FORK_BACKEND_PROCESS_PREFETCH FORK_BACKEND_SCRIPT_BOUNDARY
+#endif
+#if !(FORK_BACKEND_PROCESS_PREFETCH == 0 || FORK_BACKEND_PROCESS_PREFETCH == 1)
+#error "FORK_BACKEND_PROCESS_PREFETCH must be 0 or 1."
+#endif
+
+// Node3D::get_global_transform() updates a dirty ancestor chain in a loop (D-06; dropped if it brings nothing).
+#ifndef FORK_BACKEND_GLOBAL_XFORM_LOOP
+#define FORK_BACKEND_GLOBAL_XFORM_LOOP FORK_BACKEND_SCRIPT_BOUNDARY
+#endif
+#if !(FORK_BACKEND_GLOBAL_XFORM_LOOP == 0 || FORK_BACKEND_GLOBAL_XFORM_LOOP == 1)
+#error "FORK_BACKEND_GLOBAL_XFORM_LOOP must be 0 or 1."
 #endif

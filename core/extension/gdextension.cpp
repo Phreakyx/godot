@@ -36,6 +36,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/method_bind.h"
+#include "core/templates/fork_backends.h"
 
 extern void gdextension_setup_interface();
 extern GDExtensionInterfaceFunctionPtr gdextension_get_proc_address(const char *p_name);
@@ -126,7 +127,13 @@ public:
 			// If not provided, go via ptrcall, which is faster than resorting to regular call.
 			const void **argptrs = (const void **)alloca(argument_count * sizeof(void *));
 			for (uint32_t i = 0; i < argument_count; i++) {
+#if FORK_BACKEND_NATIVE_VALIDATED
+				// Fork: CR-02 (D-08). A Variant-typed (NIL) parameter is read as a Variant by the
+				// extension (godot-cpp: `const Variant *`), so it gets the Variant itself, as the return does.
+				argptrs[i] = argument_types[i + 1] == Variant::NIL ? (const void *)p_args[i] : VariantInternal::get_opaque_pointer(p_args[i]);
+#else
 				argptrs[i] = VariantInternal::get_opaque_pointer(p_args[i]);
+#endif
 			}
 
 			void *ret_opaque = nullptr;
@@ -219,9 +226,18 @@ public:
 		_set_returns(p_method_info->has_return_value);
 		_set_const(p_method_info->method_flags & GDEXTENSION_METHOD_FLAG_CONST);
 		_set_static(p_method_info->method_flags & GDEXTENSION_METHOD_FLAG_STATIC);
-#ifdef DEBUG_ENABLED
+#if FORK_BACKEND_NATIVE_VALIDATED
+		// Fork: CR-01 (D-07). Object::get_native()/set_native() read the argument types to pick
+		// validated_call(), and validated_call() reads them for NIL arguments, so they exist in every
+		// build. update() runs again on hot reload: free the previous array first.
+		if (argument_types) {
+			memdelete_arr(argument_types);
+			argument_types = nullptr;
+		}
 		_generate_argument_types(p_method_info->argument_count);
-#endif // DEBUG_ENABLED
+#elif defined(DEBUG_ENABLED)
+		_generate_argument_types(p_method_info->argument_count);
+#endif // FORK_BACKEND_NATIVE_VALIDATED
 		set_argument_count(p_method_info->argument_count);
 
 		Vector<Variant> defargs;
