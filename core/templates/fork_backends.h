@@ -43,8 +43,9 @@
 // below (mimalloc under Memory::) as the default on Windows (MSVC ABI) and Linux, under the revised
 // allocator rule, and deleted its values 2 and 3 (kb/project/container-contracts.md, D015).
 // The Phase 3.3 extension made mimalloc 2.5.5 (value 2) that default and deleted 3.7.0 (value 1, D016).
-// Phase 5 added the String % candidates REFCOUNT_MOVES and STRING_FORMAT and the Variant key hash
-// VARIANT_KEY_HASH, default 0.
+// Phase 5 accepted the String % stack: string format and refcount moves, default 1 on every
+// platform (D017). Phase 5 deleted the Variant key hash (VAR-02) by user decision after its
+// StringName key cost; D017 (code last at 32cb4cb4e2).
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -79,38 +80,25 @@
 #error "FORK_BACKEND_ALLOCATOR must be 0 or 2."
 #endif
 
-// CALL-07 (Phase 5 candidate, D-21): call sites on script:script's path that copy a String or
+// CALL-07 (Phase 5, D-21, accepted in D017): call sites on script:script's path that copy a String or
 // Variant where a move or a reference does the same. The single-value % operator passes its value
 // as a one-element Span instead of building an Array, and the % evaluators move their result.
-// 0: upstream's copies. 1: the moves. Default 0.
+// 0: upstream's copies. 1: the moves. Default 1 on every platform since Phase 5 (D017).
 #ifndef FORK_BACKEND_REFCOUNT_MOVES
-#define FORK_BACKEND_REFCOUNT_MOVES 0
+#define FORK_BACKEND_REFCOUNT_MOVES 1
 #endif
 #if !(FORK_BACKEND_REFCOUNT_MOVES == 0 || FORK_BACKEND_REFCOUNT_MOVES == 1)
 #error "FORK_BACKEND_REFCOUNT_MOVES must be 0 or 1."
 #endif
 
-// String::sprintf rework (FMT-04 in part, D-05 item 1, Phase 5 candidate): the result reserved
+// String::sprintf rework (FMT-04 in part, D-05 item 1, Phase 5, accepted in D017): the result reserved
 // once, literal runs appended in bulk, used_args off the heap, integers formatted into a stack
 // buffer, %s read in place and padded only when needed. Output byte-identical, pinned by
 // tests/fork/test_fork_string_format.cpp.
-// 0: upstream's sprintf. 1: the rework. Default 0.
+// 0: upstream's sprintf. 1: the rework. Default 1 on every platform since Phase 5 (D017).
 #ifndef FORK_BACKEND_STRING_FORMAT
-#define FORK_BACKEND_STRING_FORMAT 0
+#define FORK_BACKEND_STRING_FORMAT 1
 #endif
 #if !(FORK_BACKEND_STRING_FORMAT == 0 || FORK_BACKEND_STRING_FORMAT == 1)
 #error "FORK_BACKEND_STRING_FORMAT must be 0 or 1."
-#endif
-
-// VAR-02 (Phase 5 candidate, D-20): the table-internal hash of Variant String and StringName keys
-// with the default hasher (Dictionary and other HashMap, AHashMap and HashSet of Variant) goes
-// through the byte hash of hash_table_string(). StringName keys hash their text, so "a" and &"a"
-// stay one key; every other type keeps Variant::hash(). Only the slot choice changes: the public
-// hash outputs (Variant::hash(), recursive_hash(), String::hash()) are unchanged.
-// 0: upstream's Variant::hash(). 1: the byte hash. Default 0.
-#ifndef FORK_BACKEND_VARIANT_KEY_HASH
-#define FORK_BACKEND_VARIANT_KEY_HASH 0
-#endif
-#if !(FORK_BACKEND_VARIANT_KEY_HASH == 0 || FORK_BACKEND_VARIANT_KEY_HASH == 1)
-#error "FORK_BACKEND_VARIANT_KEY_HASH must be 0 or 1."
 #endif

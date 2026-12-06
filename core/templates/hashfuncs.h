@@ -32,7 +32,6 @@
 
 #include "core/math/math_defs.h"
 #include "core/math/math_funcs.h"
-#include "core/templates/fork_backends.h"
 #include "core/typedefs.h"
 
 #ifdef _MSC_VER
@@ -307,22 +306,10 @@ struct is_char_string<CharStringT<T>> : std::true_type {};
 
 uint32_t hash_table_string(const String &p_string);
 
-#if FORK_BACKEND_VARIANT_KEY_HASH
-// Fork: FORK_BACKEND_VARIANT_KEY_HASH (fork_backends.h), VAR-02. Defined in core/variant/variant.cpp:
-// String and StringName keys hash their text like hash_table_string(), so "a" and &"a" stay one
-// Dictionary key; every other type hashes with Variant::hash().
-class Variant;
-uint32_t hash_table_variant(const Variant &p_key);
-#endif
-
 template <typename Hasher, typename T>
 _FORCE_INLINE_ uint32_t hash_table_key(const T &p_value) {
 	if constexpr (std::is_same_v<Hasher, HashMapHasherDefault> && std::is_same_v<T, String>) {
 		return hash_table_string(p_value);
-#if FORK_BACKEND_VARIANT_KEY_HASH
-	} else if constexpr (std::is_same_v<Hasher, HashMapHasherDefault> && std::is_same_v<T, Variant>) {
-		return hash_table_variant(p_value);
-#endif
 	} else if constexpr (std::is_same_v<Hasher, HashMapHasherDefault> && is_char_string<T>::value) {
 		return hash_buffer(p_value.ptr(), size_t(p_value.length()) * sizeof(*p_value.ptr()));
 	} else {
