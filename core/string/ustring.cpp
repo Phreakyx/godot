@@ -5677,6 +5677,10 @@ String String::sprintf(const Span<Variant> &p_values, bool *r_error) const {
 	if (r_error) {
 		*r_error = false;
 	}
+	if (formatted.is_empty()) {
+		// The reserved buffer has no NUL; return upstream's empty String (no buffer), so GDExtension's ptr() stays nullptr.
+		return String();
+	}
 	return formatted;
 #else
 	LocalVector<bool> used_args;

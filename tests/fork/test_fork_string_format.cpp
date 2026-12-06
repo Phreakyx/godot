@@ -40,6 +40,7 @@ TEST_FORCE_LINK(test_fork_string_format)
 #include "core/variant/array.h"
 #include "core/variant/dictionary.h"
 #include "core/variant/variant.h"
+#include "core/variant/variant_internal.h"
 
 // Golden `%` output (D-05 item 1). Every expected value was recorded on the unchanged engine at
 // 0e7c859bd4, before any Phase 5 formatting candidate existed. A mismatch means a candidate changed
@@ -277,6 +278,23 @@ TEST_CASE("[Fork][StringFormat] sprintf golden table") {
 	rows.push_back({ format_65, args_65, expected_65, false });
 	rows.push_back({ format_65.substr(0, format_65.length() - 3), args_65, NOT_ALL, true });
 
+	// The 64-argument edge of the used_args bit mask: 64 arguments all used, 63 of 64 (only bit 63
+	// unused), 63 arguments all used, and bit 63 left alone or set alone through positional `$`.
+	const String format_64 = format_65.substr(0, format_65.length() - 3);
+	const String expected_64 = expected_65.substr(0, expected_65.length() - 3);
+	const Array args_64 = args_65.slice(0, 64);
+	const String format_63 = format_64.substr(0, format_64.length() - 3);
+	const String expected_63 = expected_64.substr(0, expected_64.length() - 3);
+	rows.push_back({ format_64, args_64, expected_64, false });
+	rows.push_back({ format_63, args_64, NOT_ALL, true });
+	rows.push_back({ format_63, args_65.slice(0, 63), expected_63, false });
+	String positional_63;
+	for (int i = 63; i >= 1; i--) {
+		positional_63 += "%" + itos(i) + "$d";
+	}
+	rows.push_back({ positional_63, args_64, NOT_ALL, true });
+	rows.push_back({ "%64$d " + format_63, args_64, "63 " + expected_63, false });
+
 	ERR_PRINT_OFF;
 	check_rows(rows);
 	ERR_PRINT_ON;
@@ -344,7 +362,53 @@ TEST_CASE("[Fork][StringFormat] % operator per right-hand type") {
 			ERR_PRINT_ON;
 			CHECK_MESSAGE(validated_fail.get_type() == Variant::STRING, name);
 			CHECK_MESSAGE(String(validated_fail) == "%z", vformat("%s: got \"%s\"", name, validated_fail));
+
+			// The GDExtension ptrcall path: operands as raw values (nullptr for nil, Object ** for an Object).
+			const Variant::PTROperatorEvaluator ptr_evaluator = Variant::get_ptr_operator_evaluator(Variant::OP_MODULE, left_type, row.value.get_type());
+			REQUIRE_MESSAGE(ptr_evaluator != nullptr, name);
+			String ptr_ret;
+			ptr_evaluator(VariantInternal::get_opaque_pointer(&left), VariantInternal::get_opaque_pointer(&row.value), &ptr_ret);
+			CHECK_MESSAGE(ptr_ret == row.expected, vformat("%s: got \"%s\"", name, ptr_ret));
 		}
+	}
+}
+
+TEST_CASE("[Fork][StringFormat] An empty result has no buffer") {
+	// Upstream's empty `%` result has no buffer, so GDExtension's const index 0 (godot-cpp's ptr()) is nullptr.
+	const Array one_empty = one("");
+	const Array two_empty = { "", "" };
+	const String sprintf_one = String("%s").sprintf(one_empty, nullptr);
+	const String sprintf_two = String("%s%s").sprintf(two_empty, nullptr);
+	CHECK(sprintf_one.is_empty());
+	CHECK(sprintf_one.ptr() == nullptr);
+	CHECK(sprintf_two.is_empty());
+	CHECK(sprintf_two.ptr() == nullptr);
+
+	struct EmptyRow {
+		const char *format;
+		Variant value;
+	};
+	const EmptyRow rows[] = { { "%s", String() }, { "%s%s", two_empty } };
+	for (const EmptyRow &row : rows) {
+		const Variant left = String(row.format);
+		Variant ret;
+		bool valid = false;
+		Variant::evaluate(Variant::OP_MODULE, left, row.value, ret, valid);
+		CHECK(valid);
+		REQUIRE(ret.get_type() == Variant::STRING);
+		CHECK(VariantInternal::get_string(&ret)->ptr() == nullptr);
+
+		const Variant::ValidatedOperatorEvaluator evaluator = Variant::get_validated_operator_evaluator(Variant::OP_MODULE, Variant::STRING, row.value.get_type());
+		REQUIRE(evaluator != nullptr);
+		Variant validated_ret = String();
+		evaluator(&left, &row.value, &validated_ret);
+		CHECK(VariantInternal::get_string(&validated_ret)->ptr() == nullptr);
+
+		const Variant::PTROperatorEvaluator ptr_evaluator = Variant::get_ptr_operator_evaluator(Variant::OP_MODULE, Variant::STRING, row.value.get_type());
+		REQUIRE(ptr_evaluator != nullptr);
+		String ptr_ret;
+		ptr_evaluator(VariantInternal::get_opaque_pointer(&left), VariantInternal::get_opaque_pointer(&row.value), &ptr_ret);
+		CHECK(ptr_ret.ptr() == nullptr);
 	}
 }
 
