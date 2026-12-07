@@ -51,6 +51,7 @@
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
 #include "core/object/script_language.h"
+#include "core/os/cpu_features.h" // Fork: --cpu-baseline and the CPU feature query.
 #include "core/os/os.h"
 #include "core/os/process_id.h"
 #include "core/os/time.h"
@@ -222,6 +223,7 @@ static String log_file;
 static bool show_help = false;
 static uint64_t quit_after = 0;
 static uint32_t stall_watchdog_seconds = 0; // Fork: --stall-watchdog.
+static bool cpu_force_baseline = false; // Fork: --cpu-baseline.
 #ifdef TOOLS_ENABLED
 static ProcessID editor_pid = 0;
 static bool found_project = false;
@@ -642,6 +644,8 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--delta-smoothing <enable>", "Enable or disable frame delta smoothing [\"enable\", \"disable\"].\n");
 	print_help_option("--print-fps", "Print the frames per second to the stdout.\n");
 	print_help_option("--stall-watchdog <seconds>", "Print \"STALL\" and the stage to stderr when the main loop or the shutdown makes no progress for <seconds> (with the main thread's native backtrace in builds with error_backtrace=yes).\n");
+	// Fork: see core/os/cpu_features.h.
+	print_help_option("--cpu-baseline", "Use only the instruction set the build requires (SSE4.2 on x86-64): CPU-specific kernels such as AVX2 take their fallback. For CPU-specific bug hunts.\n");
 #ifdef TOOLS_ENABLED
 	print_help_option("--single-threaded-scene", "Force scene tree to run in single-threaded mode. Sub-thread groups are disabled and run on the main thread.\n", CLI_OPTION_AVAILABILITY_EDITOR);
 	print_help_option("--editor-pseudolocalization", "Enable pseudolocalization for the editor and the project manager.\n", CLI_OPTION_AVAILABILITY_EDITOR);
@@ -950,6 +954,17 @@ int Main::test_entrypoint(int argc, char *argv[], bool &tests_need_run) {
 		if ((strncmp(argv[x], "--test", 6) == 0) && (strlen(argv[x]) == 6)) {
 			tests_need_run = true;
 #ifdef TESTS_ENABLED
+			// Fork: --test never enters Main::setup(), so the CPU feature query and --cpu-baseline are read here.
+			bool force_baseline = false;
+			for (int i = 1; i < argc; i++) {
+				if (strcmp(argv[i], "--") == 0 || strcmp(argv[i], "++") == 0) {
+					break;
+				}
+				if (strcmp(argv[i], "--cpu-baseline") == 0) {
+					force_baseline = true;
+				}
+			}
+			CPUFeatures::init(force_baseline);
 			// TODO: need to come up with different test contexts.
 			// Not every test requires high-level functionality like `ClassDB`.
 			test_setup();
@@ -1796,6 +1811,8 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				OS::get_singleton()->print("Missing number of seconds, aborting.\n");
 				goto error;
 			}
+		} else if (arg == "--cpu-baseline") { // Fork: see core/os/cpu_features.h.
+			cpu_force_baseline = true;
 		} else if (arg.ends_with("project.godot")) {
 #if defined(OVERRIDE_PATH_ENABLED)
 			String path;
@@ -2085,6 +2102,10 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 
 		I = N;
 	}
+
+	// Fork: the CPU feature query runs once, after the arguments (--cpu-baseline, --verbose) are read.
+	CPUFeatures::init(cpu_force_baseline);
+	print_verbose(CPUFeatures::get_summary());
 
 #ifdef TOOLS_ENABLED
 	if (editor && project_manager) {
