@@ -291,4 +291,33 @@ TEST_CASE("[Fork][BVH] Cull matches brute force") {
 	MESSAGE("BVH cull sequence 3D=", String::num_uint64(hash_3d, 16), " 2D=", String::num_uint64(hash_2d, 16));
 }
 
+#if FORK_BACKEND_BVH_SIGN
+template <typename F>
+static void check_sign_helper() {
+	const F values[] = {
+		F(0),
+		std::numeric_limits<F>::infinity(),
+		std::numeric_limits<F>::quiet_NaN(),
+		std::numeric_limits<F>::denorm_min(),
+		std::numeric_limits<F>::max(),
+		F(1),
+	};
+	for (const F value : values) {
+		const F positive = std::copysign(value, F(1));
+		const F negative = std::copysign(value, F(-1));
+		CHECK(BVH_ABB<>::_sign_bit(positive) == std::signbit(positive));
+		CHECK(BVH_ABB<>::_sign_bit(negative) == std::signbit(negative));
+		CHECK(!BVH_ABB<>::_sign_bit(positive));
+		CHECK(BVH_ABB<>::_sign_bit(negative));
+	}
+}
+
+// The inline sign test (FORK_BACKEND_BVH_SIGN) must answer as std::signbit for every value, -0 and NaN
+// included. The double instance covers precision=double builds without building one.
+TEST_CASE("[Fork][BVH] Sign helper matches std::signbit") {
+	check_sign_helper<float>();
+	check_sign_helper<double>();
+}
+#endif // FORK_BACKEND_BVH_SIGN
+
 } // namespace TestForkBVHCull

@@ -140,3 +140,13 @@
 #if !(FORK_BACKEND_PROCESS_PREFETCH == 0 || FORK_BACKEND_PROCESS_PREFETCH == 1)
 #error "FORK_BACKEND_PROCESS_PREFETCH must be 0 or 1."
 #endif
+
+// Inline sign test in BVH_ABB (Phase 5.2 step 1, D-01): the IEEE sign bit read with std::bit_cast
+// instead of std::signbit, which MSVC calls out of line. Results bit for bit equal.
+// 0: upstream. 1: the inline test. Default 0 until its series.
+#ifndef FORK_BACKEND_BVH_SIGN
+#define FORK_BACKEND_BVH_SIGN 0
+#endif
+#if !(FORK_BACKEND_BVH_SIGN == 0 || FORK_BACKEND_BVH_SIGN == 1)
+#error "FORK_BACKEND_BVH_SIGN must be 0 or 1."
+#endif

@@ -31,8 +31,13 @@
 #pragma once
 
 #include "core/math/aabb.h"
+#include "core/templates/fork_backends.h"
 
 #include <cfloat> // FLT_MAX
+
+#if FORK_BACKEND_BVH_SIGN
+#include <bit>
+#endif
 
 // special optimized version of axis aligned bounding box
 template <typename BOUNDS = AABB, typename POINT = Vector3>
@@ -59,6 +64,19 @@ struct BVH_ABB {
 	// we store mins with a negative value in order to test them with SIMD
 	POINT min;
 	POINT neg_max;
+
+#if FORK_BACKEND_BVH_SIGN
+	// Fork: FORK_BACKEND_BVH_SIGN (Phase 5.2 step 1, D-01). The IEEE sign bit, equal to std::signbit
+	// for every value, -0 and NaN included, without the C runtime call MSVC makes for std::signbit.
+	template <typename F>
+	static _FORCE_INLINE_ bool _sign_bit(F p_x) {
+		if constexpr (sizeof(F) == 8) {
+			return std::bit_cast<uint64_t>(p_x) >> 63;
+		} else {
+			return std::bit_cast<uint32_t>(p_x) >> 31;
+		}
+	}
+#endif
 
 	bool operator==(const BVH_ABB &p_other) const { return (min == p_other.min) && (neg_max == p_other.neg_max); }
 	bool operator!=(const BVH_ABB &p_other) const { return (*this == p_other) == false; }
@@ -210,8 +228,13 @@ struct BVH_ABB {
 		POINT diff_min = p_pt - min;
 		bool result = true;
 		for (int axis = 0; axis < POINT::AXIS_COUNT; ++axis) {
+#if FORK_BACKEND_BVH_SIGN
+			result &= !_sign_bit(diff_max[axis]);
+			result &= !_sign_bit(diff_min[axis]);
+#else
 			result &= !std::signbit(diff_max[axis]);
 			result &= !std::signbit(diff_min[axis]);
+#endif
 		}
 		return result;
 	}
@@ -222,8 +245,13 @@ struct BVH_ABB {
 		POINT diff_min = -p_o.neg_max - min;
 		bool result = true;
 		for (int axis = 0; axis < POINT::AXIS_COUNT; ++axis) {
+#if FORK_BACKEND_BVH_SIGN
+			result &= !_sign_bit(diff_max[axis]);
+			result &= !_sign_bit(diff_min[axis]);
+#else
 			result &= !std::signbit(diff_max[axis]);
 			result &= !std::signbit(diff_min[axis]);
+#endif
 		}
 		return result;
 	}
@@ -234,8 +262,13 @@ struct BVH_ABB {
 		POINT diff_max = neg_max - p_o.neg_max;
 		bool result = true;
 		for (int axis = 0; axis < POINT::AXIS_COUNT; ++axis) {
+#if FORK_BACKEND_BVH_SIGN
+			result &= !_sign_bit(diff_min[axis]);
+			result &= !_sign_bit(diff_max[axis]);
+#else
 			result &= !std::signbit(diff_min[axis]);
 			result &= !std::signbit(diff_max[axis]);
+#endif
 		}
 		return result;
 	}
@@ -245,8 +278,13 @@ struct BVH_ABB {
 		POINT diff_min = p_o.min - min;
 		bool result = true;
 		for (int axis = 0; axis < POINT::AXIS_COUNT; ++axis) {
+#if FORK_BACKEND_BVH_SIGN
+			result &= !_sign_bit(diff_max[axis]);
+			result &= !_sign_bit(diff_min[axis]);
+#else
 			result &= !std::signbit(diff_max[axis]);
 			result &= !std::signbit(diff_min[axis]);
+#endif
 		}
 		return result;
 	}
