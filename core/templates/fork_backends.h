@@ -46,7 +46,9 @@
 // Phase 5 accepted the String % stack: string format and refcount moves, default 1 on every
 // platform (D017). Phase 5 deleted the Variant key hash (VAR-02) by user decision after its
 // StringName key cost; D017 (code last at 32cb4cb4e2).
-// Phase 5.3 added the script boundary stack (the umbrella and its four parts), default 0 until the verdict.
+// Phase 5.3 accepted the script boundary stack: notify, validated, prefetch, default 1 on every
+// platform (D018). Phase 5.3 deleted: xform, the global-transform loop, which gained nothing
+// (D018, code last at 52a6a29d25).
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -104,11 +106,11 @@
 #error "FORK_BACKEND_STRING_FORMAT must be 0 or 1."
 #endif
 
-// Phase 5.3 script boundary stack (D-05 to D-08): the umbrella for its four parts below. Each part
-// defaults to the umbrella and can be set on its own with -Defines, for the information sides.
-// 0: upstream's code. 1: the stack. Default 0 until the verdict.
+// Phase 5.3 script boundary stack (D-05 to D-08, accepted in D018): the umbrella for its three parts
+// below. Each part defaults to the umbrella and can be set on its own with -Defines.
+// 0: upstream's code. 1: the stack. Default 1 on every platform since Phase 5.3 (D018).
 #ifndef FORK_BACKEND_SCRIPT_BOUNDARY
-#define FORK_BACKEND_SCRIPT_BOUNDARY 0
+#define FORK_BACKEND_SCRIPT_BOUNDARY 1
 #endif
 #if !(FORK_BACKEND_SCRIPT_BOUNDARY == 0 || FORK_BACKEND_SCRIPT_BOUNDARY == 1)
 #error "FORK_BACKEND_SCRIPT_BOUNDARY must be 0 or 1."
@@ -137,12 +139,4 @@
 #endif
 #if !(FORK_BACKEND_PROCESS_PREFETCH == 0 || FORK_BACKEND_PROCESS_PREFETCH == 1)
 #error "FORK_BACKEND_PROCESS_PREFETCH must be 0 or 1."
-#endif
-
-// Node3D::get_global_transform() updates a dirty ancestor chain in a loop (D-06; dropped if it brings nothing).
-#ifndef FORK_BACKEND_GLOBAL_XFORM_LOOP
-#define FORK_BACKEND_GLOBAL_XFORM_LOOP FORK_BACKEND_SCRIPT_BOUNDARY
-#endif
-#if !(FORK_BACKEND_GLOBAL_XFORM_LOOP == 0 || FORK_BACKEND_GLOBAL_XFORM_LOOP == 1)
-#error "FORK_BACKEND_GLOBAL_XFORM_LOOP must be 0 or 1."
 #endif

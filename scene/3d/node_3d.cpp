@@ -677,13 +677,6 @@ Transform3D Node3D::get_global_transform() const {
 	 * the dirty/update process is thread safe by utilizing atomic copies.
 	 */
 
-#if FORK_BACKEND_GLOBAL_XFORM_LOOP
-	// Fork: FORK_BACKEND_GLOBAL_XFORM_LOOP (fork_backends.h), D-06. Dirty ancestors are updated in
-	// a loop instead of a recursion.
-	if (_read_dirty_mask() & DIRTY_GLOBAL_TRANSFORM) {
-		_update_global_transform_chain();
-	}
-#else
 	uint32_t dirty = _read_dirty_mask();
 	if (dirty & DIRTY_GLOBAL_TRANSFORM) {
 		if (dirty & DIRTY_LOCAL_TRANSFORM) {
@@ -704,55 +697,9 @@ Transform3D Node3D::get_global_transform() const {
 		data.global_transform = new_global;
 		_clear_dirty_bits(DIRTY_GLOBAL_TRANSFORM);
 	}
-#endif // FORK_BACKEND_GLOBAL_XFORM_LOOP
 
 	return data.global_transform;
 }
-
-#if FORK_BACKEND_GLOBAL_XFORM_LOOP
-// Fork: FORK_BACKEND_GLOBAL_XFORM_LOOP (fork_backends.h), D-06. Updates the global transform of
-// this node and of its dirty ancestors, root first, in a loop: a recursive get_global_transform()
-// per level cost a call, a 48-byte return copy and a dirty check each (deep chains). Each value is
-// built in a local and stored once, as upstream does, so a reader on another thread never sees a
-// half-written transform (WR-02).
-void Node3D::_update_global_transform_chain() const {
-	constexpr uint32_t MAX_CHAIN = 64;
-	const Node3D *chain[MAX_CHAIN];
-	uint32_t count = 0;
-	const Node3D *n = this;
-	// This node, then its ancestors up to the first one that is clean, the root, or top-level.
-	while (true) {
-		chain[count++] = n;
-		const Node3D *parent = n->data.parent;
-		if (!parent || n->data.top_level || !(parent->_read_dirty_mask() & DIRTY_GLOBAL_TRANSFORM)) {
-			break;
-		}
-		if (count == MAX_CHAIN) {
-			parent->_update_global_transform_chain(); // Longer chains: the rest first (WR-01).
-			break;
-		}
-		n = parent;
-	}
-
-	for (uint32_t i = count; i-- > 0;) {
-		const Node3D *node = chain[i];
-		if (node->_read_dirty_mask() & DIRTY_LOCAL_TRANSFORM) {
-			node->_update_local_transform(); // Update local transform atomically.
-		}
-		Transform3D new_global;
-		if (node->data.parent && !node->data.top_level) {
-			new_global = node->data.parent->data.global_transform * node->data.local_transform;
-		} else {
-			new_global = node->data.local_transform;
-		}
-		if (node->data.disable_scale) {
-			new_global.basis.orthonormalize();
-		}
-		node->data.global_transform = new_global;
-		node->_clear_dirty_bits(DIRTY_GLOBAL_TRANSFORM);
-	}
-}
-#endif // FORK_BACKEND_GLOBAL_XFORM_LOOP
 
 #ifdef TOOLS_ENABLED
 Transform3D Node3D::get_global_gizmo_transform() const {

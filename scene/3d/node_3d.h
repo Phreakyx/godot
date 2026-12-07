@@ -200,10 +200,6 @@ protected:
 	void set_ignore_transform_notification(bool p_ignore);
 
 	_FORCE_INLINE_ void _update_local_transform() const;
-#if FORK_BACKEND_GLOBAL_XFORM_LOOP
-	// Fork: FORK_BACKEND_GLOBAL_XFORM_LOOP (fork_backends.h), D-06.
-	void _update_global_transform_chain() const;
-#endif // FORK_BACKEND_GLOBAL_XFORM_LOOP
 	_FORCE_INLINE_ void _update_rotation_and_scale() const;
 
 	void _set_vi_visible(bool p_visible) { data.vi_visible = p_visible; }

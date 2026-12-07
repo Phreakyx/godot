@@ -261,10 +261,9 @@ TEST_CASE("[SceneTree][Node3D] A dirty child that starts to want notifications i
 	memdelete(parent);
 }
 
-TEST_CASE("[SceneTree][Node3D] Global transforms of chains longer than the update loop's buffer") {
-	// With FORK_BACKEND_GLOBAL_XFORM_LOOP, _update_global_transform_chain() updates up to 64 dirty
-	// levels per pass and longer chains resolve the rest first; upstream recurses. Scaled,
-	// top-level and disable_scale links check each level's own rule.
+TEST_CASE("[SceneTree][Node3D] Global transforms of long dirty chains") {
+	// 150 dirty levels read from the middle; a change to how get_global_transform() walks the
+	// chain must keep each level's rule. Scaled, top-level and disable_scale links check it.
 	SceneTree *tree = SceneTree::get_singleton();
 	Node3D *root = memnew(Node3D);
 	tree->get_root()->add_child(root);
