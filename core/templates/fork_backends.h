@@ -49,6 +49,7 @@
 // Phase 5.3 accepted the script boundary stack: notify, validated, prefetch, default 1 on every
 // platform (D018). Phase 5.3 deleted: xform, the global-transform loop, which gained nothing
 // (D018, code last at 52a6a29d25).
+// Phase 5.2 accepted the inline BVH sign test, default 1 on every platform (D019).
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -143,9 +144,9 @@
 
 // Inline sign test in BVH_ABB (Phase 5.2 step 1, D-01): the IEEE sign bit read with std::bit_cast
 // instead of std::signbit, which MSVC calls out of line. Results bit for bit equal.
-// 0: upstream. 1: the inline test. Default 0 until its series.
+// 0: upstream. 1: the inline test. Default 1 on every platform since Phase 5.2 (D019).
 #ifndef FORK_BACKEND_BVH_SIGN
-#define FORK_BACKEND_BVH_SIGN 0
+#define FORK_BACKEND_BVH_SIGN 1
 #endif
 #if !(FORK_BACKEND_BVH_SIGN == 0 || FORK_BACKEND_BVH_SIGN == 1)
 #error "FORK_BACKEND_BVH_SIGN must be 0 or 1."
