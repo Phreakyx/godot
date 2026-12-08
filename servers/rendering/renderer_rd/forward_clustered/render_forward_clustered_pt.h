@@ -79,6 +79,7 @@ public:
 	virtual Dictionary ddgi_get_probe_data(const Ref<RenderSceneBuffers> &p_render_buffers) override;
 	virtual uint64_t ddgi_get_capture_generation() const override { return ddgi ? ddgi->get_capture_generation() : 0; }
 	virtual bool pathtracing_is_used(RID p_env, RID p_viewport) const override;
+	virtual bool pathtracing_uses_raster_list() const override;
 	virtual BitField<RSE::RenderingNotReadyReason> get_not_ready_reasons() override;
 
 	RenderForwardClusteredPT();

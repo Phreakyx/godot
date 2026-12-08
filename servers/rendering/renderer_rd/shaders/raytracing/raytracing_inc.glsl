@@ -2,8 +2,6 @@
 // Must be included before scene_data_inc.glsl since it defines MAX_VIEWS.
 #include "../oct_inc.glsl"
 
-#include "../oct_inc.glsl"
-
 #define MAX_VIEWS 2
 
 // Per-geometry entry (geometries, materials, motion) of a hit. A TLAS instance's custom index is its
@@ -43,9 +41,10 @@
 #define RT_PARAM_MAX_TRANSPARENCY_LAYERS_INDIRECT 20 // rt_params[5].x - peel budget on other indirect segments
 #define RT_PARAM_SELF_SHADOW_MASK 21 // rt_params[5].y - TLAS shadow group bit of SELF_SHADOWING casters (0 = none)
 #define RT_PARAM_VOLUMETRIC_FOG_SAMPLING 22 // rt_params[5].z - VOLUMETRIC_FOG_SAMPLING_* froxel lookup filter
-// Fork: DDGI (DDGI.md) and emissive mesh lights (PATHTRACER_TESTING.md step 6), after NVIDIA's indices (were 9 and 13).
-#define RT_PARAM_DDGI_TRACE 23 // rt_params[5].w - DDGI dispatch: 0 path tracing, 1/2 probe rays, 3/4 near-field rays (2, 4: emitters as lights)
-#define RT_PARAM_EMISSIVE_MESH_COUNT 24 // rt_params[6].x - Number of emissive meshes sampled as lights
+#define RT_PARAM_TEXTURE_MIPMAP_BIAS 23 // rt_params[5].w - mipmap bias of the material samplers (ray cones only)
+// Fork: DDGI (DDGI.md) and emissive mesh lights (PATHTRACER_TESTING.md step 6), after NVIDIA's indices (were 9 and 13, then 23 and 24).
+#define RT_PARAM_DDGI_TRACE 24 // rt_params[6].x - DDGI dispatch: 0 path tracing, 1/2 probe rays, 3/4 near-field rays (2, 4: emitters as lights)
+#define RT_PARAM_EMISSIVE_MESH_COUNT 25 // rt_params[6].y - Number of emissive meshes sampled as lights
 // RT_PARAM_VIS_MODE values. Must match Environment::PathtracingDebugMode.
 #define RT_VIS_TRANSPARENCY_LAYERS 23
 #define RT_VIS_DYNAMIC_GEOMETRY 29

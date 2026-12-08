@@ -120,8 +120,8 @@ struct EmissiveMeshData {
 	float _pad2;
 };
 
-// Fork: binding 42 (was 33, NVIDIA's screen sky now).
-layout(set = 0, binding = 42, std430) readonly buffer EmissiveMeshBuffer {
+// Fork: binding 50, after the fork's DDGI (was 33, then 42; NVIDIA's screen sky and texture streaming feedback took those).
+layout(set = 0, binding = 50, std430) readonly buffer EmissiveMeshBuffer {
 	EmissiveMeshData rt_emissive_meshes[];
 };
 
