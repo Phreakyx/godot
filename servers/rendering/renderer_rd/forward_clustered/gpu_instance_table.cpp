@@ -84,8 +84,21 @@ GPUInstanceTable::UploadStats GPUInstanceTable::upload(bool p_skip_one) {
 		// Grow (or shrink, after the slots in use shrank) and start from the
 		// whole mirror: one upload replaces every pending range. RD keeps the
 		// old buffer alive until the frames that read it have finished.
+		const bool shrink = buffer.is_valid() && gpu_buffer_capacity(records.size(), MIN_CAPACITY) < buffer_capacity;
 		free_buffer();
 		buffer_capacity = gpu_buffer_capacity(records.size(), MIN_CAPACITY);
+		if (shrink) {
+			// A large scene's instances are gone (past 16,384 records the table
+			// shrinks only below a quarter in use): the staging buffers its upload
+			// sized may be freed once idle (OD9; FORK_BACKEND_TRANSFER_TRIM_UNLOAD,
+			// Phase 5.1 gap plan 05.1-10).
+			// ponytail: only unloads of scenes over 16,384 instances on the Forward+
+			// GPU instance path retire staging; other renderers and smaller scenes
+			// keep their transfer staging buffers until exit, and a buffer the next
+			// load reuses is still freed once, 300 idle frames after that load. A
+			// wider trigger would be a later plan.
+			rd->retire_transfer_staging_buffers();
+		}
 		Vector<uint8_t> initial;
 		initial.resize(buffer_capacity * sizeof(Record));
 		memset(initial.ptrw(), 0, initial.size());

@@ -1778,6 +1778,8 @@ private:
 		// how many checks in a row saw no new operation.
 		uint64_t trim_operations = 0;
 		uint32_t trim_idle_checks = 0;
+		// transfer_staging_epoch when staging_buffer was created.
+		uint32_t staging_epoch = 0;
 	};
 
 	TightLocalVector<TransferWorker *> transfer_worker_pool;
@@ -1808,6 +1810,17 @@ private:
 	void _wait_for_transfer_workers();
 	void _free_transfer_workers();
 
+	// Raised by retire_transfer_staging_buffers(); read where a worker creates a
+	// staging buffer, from any thread.
+	SafeNumeric<uint32_t> transfer_staging_epoch;
+
+public:
+	// The scene content that sized the transfer workers' staging buffers is gone
+	// (a large scene unloaded), so buffers created before this call may be freed
+	// once idle. Read only with FORK_BACKEND_TRANSFER_TRIM_UNLOAD 1.
+	void retire_transfer_staging_buffers();
+
+private:
 	/***********************/
 	/**** COMMAND GRAPH ****/
 	/***********************/

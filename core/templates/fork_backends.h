@@ -166,3 +166,15 @@
 #if !(FORK_BACKEND_CANVAS_CULL_SPLIT == 0 || FORK_BACKEND_CANVAS_CULL_SPLIT == 1)
 #error "FORK_BACKEND_CANVAS_CULL_SPLIT must be 0 or 1."
 #endif
+
+// Transfer-worker staging trim after a real unload (Phase 5.1 gap plan 05.1-10, D-10). Unlike the
+// macros above, 0 is not upstream (upstream never trims): 0 is the fork's OD9 trim, which frees any
+// idle worker's staging buffer over 64 KB. 1 frees it only when it was created before the last
+// RenderingDevice::retire_transfer_staging_buffers() call (a GPU instance table shrink: a large scene
+// unloaded). The size threshold candidate of 05.1-02 (FORK_BACKEND_TRANSFER_TRIM) was never built.
+#ifndef FORK_BACKEND_TRANSFER_TRIM_UNLOAD
+#define FORK_BACKEND_TRANSFER_TRIM_UNLOAD 0
+#endif
+#if !(FORK_BACKEND_TRANSFER_TRIM_UNLOAD == 0 || FORK_BACKEND_TRANSFER_TRIM_UNLOAD == 1)
+#error "FORK_BACKEND_TRANSFER_TRIM_UNLOAD must be 0 or 1."
+#endif

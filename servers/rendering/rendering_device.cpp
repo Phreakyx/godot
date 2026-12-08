@@ -39,6 +39,7 @@
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
 #include "core/templates/fixed_vector.h"
+#include "core/templates/fork_backends.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_device_binds.h"
 #include "servers/rendering/rendering_shader_container.h"
@@ -7615,6 +7616,7 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 			uint32_t new_staging_buffer_size = Math::next_power_of_2(expected_buffer_size);
 			transfer_worker->staging_buffer_size_allocated = new_staging_buffer_size;
 			transfer_worker->staging_buffer = driver->buffer_create(new_staging_buffer_size, RDD::BUFFER_USAGE_TRANSFER_FROM_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+			transfer_worker->staging_epoch = transfer_staging_epoch.get();
 		}
 	}
 
@@ -7780,6 +7782,9 @@ void RenderingDevice::_wait_for_transfer_workers() {
 // kept that much CPU-visible memory for good. Every 60 frames: a worker with
 // no new operation for 5 checks (300 frames) and a staging buffer over 64 KB
 // frees it. The next transfer creates one of the size it needs.
+// With FORK_BACKEND_TRANSFER_TRIM_UNLOAD 1 the buffer must also predate the last
+// retire_transfer_staging_buffers() (a large scene unloaded), so a level that
+// streams nothing out keeps it and pays no free and recreate in play.
 void RenderingDevice::_trim_transfer_workers() {
 	if (frames_drawn % 60 != 30) {
 		return;
@@ -7793,7 +7798,12 @@ void RenderingDevice::_trim_transfer_workers() {
 		if (worker->operations_counter != worker->trim_operations || worker->recording) {
 			worker->trim_operations = worker->operations_counter;
 			worker->trim_idle_checks = 0;
-		} else if (++worker->trim_idle_checks >= 5 && worker->staging_buffer_size_allocated > 64 * 1024) {
+		} else if (++worker->trim_idle_checks >= 5 && worker->staging_buffer_size_allocated > 64 * 1024
+#if FORK_BACKEND_TRANSFER_TRIM_UNLOAD == 1
+				// Fork: FORK_BACKEND_TRANSFER_TRIM_UNLOAD (fork_backends.h), Phase 5.1 gap plan 05.1-10.
+				&& worker->staging_epoch != transfer_staging_epoch.get()
+#endif // FORK_BACKEND_TRANSFER_TRIM_UNLOAD
+		) {
 			if (worker->submitted) {
 				// Submitted 300 frames ago, so this does not block.
 				_wait_for_transfer_worker(worker);
@@ -7806,6 +7816,10 @@ void RenderingDevice::_trim_transfer_workers() {
 		}
 		worker->thread_mutex.unlock();
 	}
+}
+
+void RenderingDevice::retire_transfer_staging_buffers() {
+	transfer_staging_epoch.increment();
 }
 
 void RenderingDevice::_free_transfer_workers() {
