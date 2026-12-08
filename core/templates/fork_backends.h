@@ -160,9 +160,17 @@
 // Canvas cull split (Phase 5.1 gap plan 05.1-08): the children of a large canvas item (no y-sort, no
 // canvas group) culled on the WorkerThreadPool in contiguous chunks, each with its own z lists, merged
 // in chunk order. Draw list order, transforms and the visibility notifier order are unchanged.
-// 0: upstream's serial walk. 1: the split. Default 1 on every platform since Phase 5.1 (D020).
+// 0: upstream's serial walk. 1: the split. Default 1 on Windows and Linux since Phase 5.1 (D020).
+// A chunk runs the recursive walk, y-sort alloca included, on a worker thread's stack instead of the
+// drawing thread's: 8 MB on Windows (the PE reserve, /STACK and --stack in platform/windows/detect.py)
+// and on glibc Linux (the stack rlimit). Every other platform (macOS, iOS and visionOS with 512 KB
+// secondary threads, Android, the Web) keeps 0 until its worker stack is checked (WR-01).
 #ifndef FORK_BACKEND_CANVAS_CULL_SPLIT
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 #define FORK_BACKEND_CANVAS_CULL_SPLIT 1
+#else
+#define FORK_BACKEND_CANVAS_CULL_SPLIT 0
+#endif
 #endif
 #if !(FORK_BACKEND_CANVAS_CULL_SPLIT == 0 || FORK_BACKEND_CANVAS_CULL_SPLIT == 1)
 #error "FORK_BACKEND_CANVAS_CULL_SPLIT must be 0 or 1."
