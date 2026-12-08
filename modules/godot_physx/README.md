@@ -520,6 +520,19 @@ multiple bounces.
   point weighs that many and traces one, so light beside a strip doesn't crawl
   in a scene with many of them. More is steadier and costs a little more of the
   trace pass; a scene with no emissives pays nothing.
+- The light is averaged over frames: about 20 with the camera still (a room
+  lit only through a small window stays steady), down to 6 while it moves
+  (walking into a dark tunnel, the light from where it was fades faster); the
+  frame's cost is the same either way. Light from off screen fades through
+  the radiance cache over a second or two. At a camera cut or a teleport,
+  `reset_history()` starts over from the new view (`reset_history(true)`
+  empties the cache too).
+- `debug_view` draws what PXTGI traces over the view: the rays of the
+  surface point at `debug_point`, colored by how each ended (on screen, a
+  collision shape, the sky, out of reach), or the radiance cache's cells;
+  Stats draws nothing and `get_debug_stats()` returns the frame's counters
+  (how many rays hit, the hit fraction this frame and accumulated). They
+  read the GPU's results back every frame: a debugging aid.
 - Demos: `demo/editor/rendering/gi_courtyard.tscn`, `gi_courtyard_night.tscn`,
   `gi_cornell_box.tscn`, `demo/cpu/physx_playground_gi.tscn` (key `G`),
   `gi_mirror_character.tscn` (a traced character in a mirror, first person).
@@ -820,7 +833,9 @@ emitter feeds the flow its `flow` path names, or with it empty, the scene's
 only flow — so emitters can live inside other scenes (a vehicle's wheels, a
 weapon's nozzle). With `collision` on, an emitter is a solid instead. Physics
 bodies within `collision_range` of the emitters are solids already (box,
-sphere, capsule and cylinder shapes), and moving bodies push the gas.
+sphere, capsule and cylinder shapes), and moving bodies push the gas: a fast
+one (a fan's blades) carries the smoke and heat it sweeps through rather than
+erasing them.
 
 `PhysXFlowPointEmitter3D` feeds gas from a cloud of points instead of one
 shape (NVIDIA Flow's point emitter): hand it positions each step with
@@ -844,7 +859,29 @@ rendering-server level only — its effects array is never modified — and all
 of it is undone when the last flow leaves. A screen-space `PhysXParticleFluid3D`
 installs the same way (the two never displace each other) and writes its
 surface into the depth before transparent geometry, so the gas is marched only
-up to a liquid surface in front of the scene. The look is per flow:
+up to a liquid surface in front of the scene. `transparent_sorting` (off by
+default) sorts a flow with transparent geometry instead:
+
+- **Gas Depth** draws the gas before transparent geometry and writes its depth
+  where it turns mostly opaque: a transparent object in front of the gas (a
+  window, a force field) draws over it, one behind dense gas is hidden by it.
+  An object inside the gas is cut off sharply at that depth, and one behind
+  thin gas draws over it. About 0.15 ms at 1080p on an RTX 5070.
+- **Split** splits the gas at the nearest transparent surface, the gas in front
+  drawn over it and the gas behind under it, so fire wrapping round a force
+  field or glass inside smoke fades smoothly. The transparent materials must
+  write depth (`depth_draw_always`; a double-sided shell can do it from a
+  depth-only `next_pass` with `cull_back` and a higher `render_priority`, so it
+  draws after the shell). Behind gas that's all but opaque they're
+  hidden; elsewhere it sorts one layer (overlapping transparent surfaces are
+  all taken to be at the nearest one). Added light should use
+  `blend_premul_alpha` with `ALPHA = 0.0` rather than `blend_add` (Split reads
+  the transparent geometry's coverage from the frame's alpha). About 1.35 ms
+  at 1080p.
+
+A screen-space liquid is also drawn in the transparent pass and covers sorting
+gas in front of it: leave sorting off where gas is over a liquid. The look is
+per flow:
 `smoke_density`, `smoke_color` / `smoke_ramp`, `heat_ramp`,
 `temperature_range`, `emission_strength`, `shadow_steps`, and
 `ray_march_step_scale` (coarser steps are cheaper, for big or distant gas).
@@ -896,7 +933,12 @@ Things worth knowing:
   keeps it above `floor_height`. Cold gas (`temperature` below 0, with
   `buoyancy`) slumps and spreads along a floor like dry-ice fog.
 - A solid moves the gas with its own velocity where it is, spin included, so
-  a rotor, a door or a walker on a turntable stirs it. A body's collision
+  a fan, a rotor, a door or a sweeping arm stirs and pushes it. The velocity
+  is the body's, or, for a body that reports none (a `StaticBody3D` or
+  `AnimatableBody3D` moved by setting its transform from an animation or a
+  script), worked out from how it moved. A box or cylinder on a spinning body
+  (a fan's blade) is cut into a few slices, each with the velocity where it
+  is; a shape that isn't spinning stays one solid. A body's collision
   shapes must be its direct children (a `CollisionShape3D` under a plain
   `Node3D` isn't part of the body).
 - Burning fuel adds a lot of heat, so a fuel jet rises fast at the default
@@ -959,6 +1001,14 @@ scene isn't changed.
 - `drive_sun_direction` places the sun from `time_of_day`, `day_of_year`,
   `latitude` and `north_heading`. `day_length` (real minutes per day) runs the
   clock in game.
+- The sun's disk takes the sun light's `light_angular_distance` (the angle
+  that also softens its shadows) when it's above 0, else `sun_disk_size`; it
+  stays brighter than the sky down to the horizon. A halo around it is
+  painted into the sky (`sun_halo_size`, `sun_halo_intensity`,
+  `sun_halo_curve`, as `ProceduralSkyMaterial`'s `sun_angle_max` and
+  `sun_curve`), so the glow stays at the screen's edge once the disk has left
+  it, where the `Environment`'s glow, made from what's on screen, goes with
+  the disk. It takes the sunlight's color and fades as the sun sets.
 - An optional `moon` light, with a `moon_phase`, gives moonlight at night. The
   moon's disk shows its phase. Stars come out at dusk and turn with the sky.
   For a night with no day, set only `moon`: the sky follows that light, with
@@ -974,7 +1024,14 @@ scene isn't changed.
 - `volumetric_clouds` ray marches real clouds instead (Unreal's VolumetricCloud
   method): weather map, 3D noise, shadow rays toward the sun, multiple
   scattering. They're traced at half resolution and blended over frames, then
-  drawn by the sky shader, so they sit behind all geometry. `cloud_shadows`
+  drawn by the sky shader, so they sit behind all geometry. `cloud_depth_aware`
+  also draws them in front of geometry, for flying through them or mountains
+  reaching into them: a surface inside the cloud layer's reach is marched from
+  the camera to it, one beyond the layer takes the sky's clouds for its
+  direction, so the clouds match across silhouettes and the horizon. Only
+  surfaces inside the layer are marched, so it adds no measurable time (under
+  0.02 ms in `sky_flight.tscn`).
+  `cloud_shadows`
   adds their shadows, from the sun by day and the moon by night: the cloud
   over the camera dims that light itself (its shadows fade under a cloud),
   and distant ground more shadowed than that is darkened from a shadow map.
@@ -985,6 +1042,17 @@ scene isn't changed.
 - `cirrus_coverage` adds high cirrus as a cheap layer above everything, as
   streaks, small puffs or a thin veil with a halo (`cirrus_type`): 0.05 to
   0.09 ms.
+- Aerial perspective, as Unreal's sky atmosphere: geometry sinks into the same
+  air the sky is drawn from, by its distance, so distant mountains turn blue
+  and pale and the far ground meets the horizon in the sky's color. The
+  volumetric clouds use the same air, so a cloud and the ground behind it fade
+  alike. It's on by default, with or without clouds:
+  `aerial_perspective_distance_scale` thickens or thins it (0 turns it off),
+  `aerial_perspective_start_depth` (0.1 km) keeps nearby geometry exact. A
+  pass before the transparent pass applies it (too cheap to measure), so
+  transparent objects don't get it. Godot's fog and volumetric fog still work
+  on top for ground fog and local fog; turn the `Environment`'s distance fog
+  off to avoid hazing the distance twice.
 - The atmosphere's coefficients (Rayleigh, Mie, ozone, planet size) default to
   Earth's, in kilometers, and can be changed for other skies. `sky_intensity`
   sets the sky's brightness against the sunlight. Physically the sky is a few
@@ -996,10 +1064,14 @@ scene isn't changed.
 - Limitations: with several 3D views open in the editor, the volumetric clouds
   are traced for the last one used (the others show them misplaced); cloud
   shadows fade out while the sun or moon is low; the volumetric clouds and
-  their shadows haven't been checked in XR.
+  their shadows haven't been checked in XR; the passes over geometry (aerial
+  perspective, cloud shadows, `cloud_depth_aware`) run before the transparent
+  pass, so transparent objects get none of them; the Mobile renderer with MSAA
+  gives compositor effects no depth, so those passes draw nothing there.
 - Demos in `demo/editor/sky/`: `sky_cheap.tscn` (the cheap cloud layer),
   `sky_courtyard_day.tscn`, `sky_courtyard_night.tscn` (moon only) and
-  `sky_courtyard_cycle.tscn` (a full day and night).
+  `sky_courtyard_cycle.tscn` (a full day and night), `sky_flight.tscn` (fly
+  through the clouds past mountains reaching into them).
 
 ## Cloth — `PhysXCloth3D`
 
@@ -1115,7 +1187,8 @@ Two ways to draw it (`render_mode`):
   hair with no anti-aliasing at all, and hair that stays whole when
   `width_scale` makes it very fine. 1.8-3.0 ms in the same view close up,
   about the same as Mesh at a distance. The mesh still casts the hair's
-  shadows.
+  shadows. Under an XR camera each eye gets its own hair (one pass over both
+  eyes; the strands drawn once per eye).
 
 Which to use:
 
@@ -1707,8 +1780,11 @@ For deterministic lockstep multiplayer, use the Jolt backend.
     headless);
   - each flow is its own grid, drawn back to front by distance: flows that
     share the same space can still sort wrongly;
-  - it draws after transparent geometry, so an additive mesh inside the gas
-    is painted over — use an opaque glowing mesh for a flame core;
+  - it draws after transparent geometry by default, so an additive mesh
+    inside the gas is painted over — use an opaque glowing mesh for a flame
+    core, or set `transparent_sorting` (Gas Depth cuts at one depth, Split
+    sorts one transparent layer that writes depth; with either, a screen-space
+    liquid covers the gas in front of it);
   - NanoVDB (volume) emitters aren't supported;
   - creating a grid (a flow entering the scene) holds up the main thread for
     one frame, 65–91 ms measured ([#33](https://github.com/uno1982/godot/issues/33));
@@ -1716,12 +1792,25 @@ For deterministic lockstep multiplayer, use the Jolt backend.
     falls behind game time (at 8 fps on a low-end tablet, about a third as
     fast);
   - Flow doesn't build on macOS.
-- **XR (stereo):** these are worked out once with the combined camera, not per
-  eye, so they're wrong in a headset: `PXTGI3D`
-  ([#30](https://github.com/uno1982/godot/issues/30)) and Screen Space hair
-  ([#28](https://github.com/uno1982/godot/issues/28); use Mesh mode in VR).
-  The light shafts, lens effects, Flow gas and screen-space fluid surface are
-  per eye.
+- **XR (stereo):** `PXTGI3D` is worked out once with the combined camera, not
+  per eye, so it's wrong in a headset
+  ([#30](https://github.com/uno1982/godot/issues/30)). The light shafts, lens
+  effects, Flow gas, screen-space fluid surface and Screen Space hair are per
+  eye.
+- **Not yet implemented:** articulations (`PxArticulation`), per-actor solver
+  iteration counts and PhysX collision groups
+  ([#8](https://github.com/uno1982/godot/issues/8)).
+- **Concave (trimesh) collision is cooked on the main thread** when the shape
+  is created: a large mesh holds up that frame
+  ([#22](https://github.com/uno1982/godot/issues/22)).
+- **Re-adding bodies or areas to a space** (moving them between worlds,
+  toggling them in and out of the tree) puts them back one actor at a time,
+  which adds up with thousands of them
+  ([#35](https://github.com/uno1982/godot/issues/35)).
+- **`PhysXSkyAtmosphere3D`:** on the Mobile renderer with MSAA, compositor
+  effects get no depth, so the aerial perspective and the depth-aware clouds
+  (`cloud_depth_aware`) draw nothing there. In the editor, split 3D views share
+  one volumetric cloud trace (the last-used view's camera).
 - Windows and Linux x86-64 are the platforms built and tested. Android arm64
   builds CPU-only (see [Android](#android-arm64-cpu-only)) and has been run on an
   emulator and one low-end tablet so far.

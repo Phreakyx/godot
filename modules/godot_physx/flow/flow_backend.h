@@ -109,6 +109,9 @@ struct PointEmitter {
 
 struct Settings {
 	float cell_size = 0.05f; // meters
+	// A solid moving slower than this (m/s) clears the gas inside it: a cell per physics tick, as bodies move once a
+	// tick whatever the frame rate. Faster ones only push.
+	float solid_clear_speed = 3.0f;
 	float gravity[3] = { 0, -9.81f, 0 }; // m/s^2, sets "up" for buoyancy
 	float buoyancy = 2.0f; // per unit temperature
 	float cooling_rate = 1.5f;
@@ -177,6 +180,9 @@ struct ScatterSource {
 uint64_t grid_render_rd(Grid *p_grid, const float p_view[16], const float p_projection[16], uint32_t p_width, uint32_t p_height, uint64_t p_depth_rid, uint32_t p_depth_width, uint32_t p_depth_height, uint64_t p_color_rid, ScatterSource *r_scatter = nullptr, bool p_offscreen = true);
 // Ends the render's Flow frame; call after the result has been copied (after
 // the last view's).
+// Flow's per-frame work before drawing (what the first grid_render_rd of a frame does with p_offscreen) without drawing:
+// the volume, for a march of our own. The grid_render_rd calls after it in the frame pass p_offscreen false.
+bool grid_prepare_rd(Grid *p_grid, ScatterSource *r_scatter);
 void grid_render_rd_finish(Grid *p_grid);
 
 // Diagnostics.

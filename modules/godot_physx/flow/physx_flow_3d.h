@@ -33,6 +33,7 @@
 #include "flow_scatter_rd.h"
 
 #include "core/os/mutex.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/paged_array.h"
 #include "scene/3d/node_3d.h"
@@ -103,6 +104,19 @@ private:
 	bool floor_enabled = false;
 	float floor_height = 0.0f;
 	RID query_shape;
+	// How each solid's body moved, for a body that reports no velocity (moved by setting its transform: an animated
+	// StaticBody3D, a script): its transform when it last changed, when that was (physics frame, and time for one moved
+	// every rendered frame), and the velocity worked out from it. Kept while the body is near the gas.
+	struct SolidMotion {
+		Transform3D xform;
+		uint64_t physics_frame = 0;
+		uint64_t usec = 0;
+		Vector3 linear;
+		Vector3 angular;
+		uint32_t seen = 0;
+	};
+	HashMap<RID, SolidMotion> solid_motion;
+	uint32_t gather_serial = 0;
 
 	// Look.
 	float smoke_density = 4.0f; // per meter, per unit of smoke
@@ -187,8 +201,19 @@ public:
 		SCATTERING_RESOLUTION_QUARTER,
 	};
 
+	// How the gas sorts with transparent geometry (see the class reference).
+	enum TransparentSorting {
+		TRANSPARENT_SORTING_NONE, // drawn after it, over all of it
+		TRANSPARENT_SORTING_GAS_DEPTH, // drawn before it, writing its depth where it turns mostly opaque
+		TRANSPARENT_SORTING_SPLIT, // split at the transparent surfaces that write depth: under them behind, over them in front
+	};
+
 private:
 	ScatteringResolution scattering_resolution = SCATTERING_RESOLUTION_QUARTER;
+	TransparentSorting transparent_sorting = TRANSPARENT_SORTING_NONE;
+	// Split: this frame's Flow work was started by write_split_depth (before transparent geometry), and its volume.
+	bool split_prepared = false;
+	FlowBackend::ScatterSource split_source;
 	uint32_t scattering_receive_shadows = SCATTERING_SHADOW_OMNI | SCATTERING_SHADOW_SPOT;
 	// Every OmniLight3D / SpotLight3D in the scene, looked up every so often;
 	// the ones lighting the gas this step, for the render thread.
@@ -205,6 +230,7 @@ private:
 	void _step(double p_delta);
 	void _gather_emitters(LocalVector<FlowBackend::Emitter> &r_emitters, AABB &r_emitter_bounds);
 	void _gather_colliders(const AABB &p_region, LocalVector<FlowBackend::Emitter> &r_emitters);
+	void _body_motion(const RID &p_body, const Transform3D &p_xform, Vector3 &r_linear, Vector3 &r_angular);
 	void _gather_light(Vector3 &r_direction, Color &r_color, Color &r_ambient);
 	void _fill_render_settings(FlowBackend::Settings &r_settings);
 	void _read_back();
@@ -276,6 +302,8 @@ public:
 	void set_ray_march_step_scale(float p_v) { ray_march_step_scale = CLAMP(p_v, 0.1f, 8.0f); }
 	float get_ray_march_step_scale() const { return ray_march_step_scale; }
 
+	void set_transparent_sorting(TransparentSorting p_v) { transparent_sorting = p_v; }
+	TransparentSorting get_transparent_sorting() const { return transparent_sorting; }
 	void set_light_scattering(bool p_v) { light_scattering = p_v; }
 	bool is_light_scattering() const { return light_scattering; }
 	void set_scattering_max_lights(int p_v) { scattering_max_lights = CLAMP(p_v, 1, FlowScatterRD::MAX_LIGHTS); }
@@ -314,7 +342,12 @@ public:
 	// p_lights / p_shadow_atlas: the frame's light instances and shadow atlas
 	// (RenderDataRD), for the scattering pass's shadows. An XR camera's eyes are
 	// drawn one after another in one Flow frame: p_first_view / p_last_view.
-	void render_rd(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_rd, const float p_view[16], const float p_projection[16], const Size2i &p_size, const RID &p_depth, const RID &p_color, const Projection &p_inv_view_projection, const Vector3 &p_camera, const PagedArray<RID> *p_lights, const RID &p_shadow_atlas, bool p_first_view = true, bool p_last_view = true);
+	// Transparent Sorting Split: the gas drawn twice in this view, up to the opaque scene (p_opaque_depth) onto
+	// p_full and up to the nearest transparent surface (p_depth) onto p_front (both RGBA16F storage), and how much the
+	// gas in front of that surface lets through. Returns that transmittance (r32f; RID() where there's no gas).
+	void write_split_depth(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_rd, const Size2i &p_size, const RID &p_depth, const RID &p_depth_target, const Projection &p_inv_view_projection, const Projection &p_view_projection, const Vector3 &p_camera, bool p_first_view);
+	RID render_rd_split(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_rd, const float p_view[16], const float p_projection[16], const Size2i &p_size, const RID &p_opaque_depth, const RID &p_depth, const RID &p_full, const RID &p_front, const Projection &p_inv_view_projection, const Projection &p_view_projection, const Vector3 &p_camera, const PagedArray<RID> *p_lights, const RID &p_shadow_atlas, bool p_first_view, bool p_last_view);
+	void render_rd(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_rd, const float p_view[16], const float p_projection[16], const Size2i &p_size, const RID &p_depth, const RID &p_color, const Projection &p_inv_view_projection, const Vector3 &p_camera, const PagedArray<RID> *p_lights, const RID &p_shadow_atlas, bool p_first_view = true, bool p_last_view = true, const RID &p_depth_target = RID(), const Projection &p_view_projection = Projection());
 
 	PackedStringArray get_configuration_warnings() const override;
 
@@ -323,4 +356,5 @@ public:
 };
 
 VARIANT_ENUM_CAST(PhysXFlow3D::ScatteringResolution);
+VARIANT_ENUM_CAST(PhysXFlow3D::TransparentSorting);
 VARIANT_BITFIELD_CAST(PhysXFlow3D::ScatteringShadowFlags);

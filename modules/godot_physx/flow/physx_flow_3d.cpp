@@ -72,6 +72,12 @@ void fill_transform(const Transform3D &p_xform, FlowBackend::Emitter &r_emitter)
 	}
 }
 
+// How much faster than its center a solid's ends must move from its body's spin before it goes in slices, each with
+// the velocity where it is (m/s). Below that, one solid with its center's velocity.
+constexpr real_t SPIN_SPLIT_SPEED = 0.3f;
+// A body that "moved" faster than this between two looks was put somewhere (a teleport), not moving: no velocity.
+constexpr real_t TELEPORT_SPEED = 50.0f;
+
 FlowBackend::Emitter make_solid(const Transform3D &p_xform, const Vector3 &p_velocity) {
 	FlowBackend::Emitter e;
 	fill_transform(p_xform, e);
@@ -304,7 +310,7 @@ void PhysXFlow3D::_fill_scatter_shadows(LocalVector<FlowScatterRD::Light> &r_lig
 	}
 }
 
-void PhysXFlow3D::render_rd(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_rd, const float p_view[16], const float p_projection[16], const Size2i &p_size, const RID &p_depth, const RID &p_color, const Projection &p_inv_view_projection, const Vector3 &p_camera, const PagedArray<RID> *p_lights, const RID &p_shadow_atlas, bool p_first_view, bool p_last_view) {
+void PhysXFlow3D::render_rd(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_rd, const float p_view[16], const float p_projection[16], const Size2i &p_size, const RID &p_depth, const RID &p_color, const Projection &p_inv_view_projection, const Vector3 &p_camera, const PagedArray<RID> *p_lights, const RID &p_shadow_atlas, bool p_first_view, bool p_last_view, const RID &p_depth_target, const Projection &p_view_projection) {
 	if (grid == nullptr || p_rd != rd) {
 		return;
 	}
@@ -317,12 +323,24 @@ void PhysXFlow3D::render_rd(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_
 	if (receive != 0 && !lights.is_empty()) {
 		_fill_scatter_shadows(lights, p_lights, p_shadow_atlas, receive);
 	}
+	// The gas's depth (transparent_sorting Gas Depth, drawn before transparent geometry) marches the same volume as the
+	// light scattering.
+	const bool write_depth = p_depth_target.is_valid();
 	FlowBackend::ScatterSource source;
-	const uint64_t out = FlowBackend::grid_render_rd(grid, p_view, p_projection, p_size.x, p_size.y, p_depth.get_id(), p_size.x, p_size.y, p_color.get_id(), lights.is_empty() ? nullptr : &source, p_first_view);
+	const uint64_t out = FlowBackend::grid_render_rd(grid, p_view, p_projection, p_size.x, p_size.y, p_depth.get_id(), p_size.x, p_size.y, p_color.get_id(), (lights.is_empty() && !write_depth) ? nullptr : &source, p_first_view);
 	stat_render_calls++;
 	stat_render_outputs += out != 0 ? 1 : 0;
 	if (out != 0 && out != p_color.get_id()) {
 		p_effect->copy_texture(p_rd, RID::from_uint64(out), p_color, p_size);
+	}
+	if (out != 0 && source.valid && write_depth) {
+		FlowScatterRD::Params params;
+		params.inv_view_projection = p_inv_view_projection;
+		params.view_projection = p_view_projection;
+		params.camera_position = p_camera;
+		params.sigma = smoke_density;
+		params.step_scale = ray_march_step_scale * 2.0f;
+		p_effect->get_scatter().write_depth(p_rd, source, params, p_depth, p_depth_target, p_size);
 	}
 	if (!lights.is_empty() && !source.valid) {
 		stat_scatter_no_source++;
@@ -353,6 +371,98 @@ void PhysXFlow3D::render_rd(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_
 	if (p_last_view) {
 		FlowBackend::grid_render_rd_finish(grid);
 	}
+}
+
+void PhysXFlow3D::write_split_depth(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_rd, const Size2i &p_size, const RID &p_depth, const RID &p_depth_target, const Projection &p_inv_view_projection, const Projection &p_view_projection, const Vector3 &p_camera, bool p_first_view) {
+	if (grid == nullptr || p_rd != rd) {
+		return;
+	}
+	// Split sorts one transparent layer: transparent geometry behind where the gas is all but opaque would be taken to
+	// be at the nearest layer's depth, in front of the gas. The gas's depth there hides it instead; what little of it
+	// would show through the gas goes (a cut nobody sees, unlike Gas Depth's at half).
+	if (p_first_view) {
+		split_prepared = FlowBackend::grid_prepare_rd(grid, &split_source);
+		if (!split_prepared) {
+			split_source = FlowBackend::ScatterSource();
+		}
+	}
+	if (!split_source.valid) {
+		return;
+	}
+	FlowScatterRD::Params params;
+	params.inv_view_projection = p_inv_view_projection;
+	params.view_projection = p_view_projection;
+	params.camera_position = p_camera;
+	params.sigma = smoke_density;
+	params.step_scale = ray_march_step_scale * 2.0f;
+	params.opaque_transmittance = 0.05f;
+	p_effect->get_scatter().write_depth(p_rd, split_source, params, p_depth, p_depth_target, p_size);
+}
+
+RID PhysXFlow3D::render_rd_split(PhysXFlowRenderEffect *p_effect, RenderingDevice *p_rd, const float p_view[16], const float p_projection[16], const Size2i &p_size, const RID &p_opaque_depth, const RID &p_depth, const RID &p_full, const RID &p_front, const Projection &p_inv_view_projection, const Projection &p_view_projection, const Vector3 &p_camera, const PagedArray<RID> *p_lights, const RID &p_shadow_atlas, bool p_first_view, bool p_last_view) {
+	if (grid == nullptr || p_rd != rd) {
+		return RID();
+	}
+	LocalVector<FlowScatterRD::Light> lights;
+	if (light_scattering) {
+		MutexLock lock(scatter_mutex);
+		lights = scatter_lights;
+	}
+	const uint32_t receive = scattering_receive_shadows;
+	if (receive != 0 && !lights.is_empty()) {
+		_fill_scatter_shadows(lights, p_lights, p_shadow_atlas, receive);
+	}
+	// All of the gas, as if nothing transparent were there (its light scattering too).
+	FlowBackend::ScatterSource source;
+	const uint64_t full = FlowBackend::grid_render_rd(grid, p_view, p_projection, p_size.x, p_size.y, p_opaque_depth.get_id(), p_size.x, p_size.y, p_full.get_id(), &source, p_first_view && !split_prepared);
+	stat_render_calls++;
+	stat_render_outputs += full != 0 ? 1 : 0;
+	if (full != 0 && full != p_full.get_id()) {
+		p_effect->copy_texture(p_rd, RID::from_uint64(full), p_full, p_size);
+	}
+	if (full != 0 && source.valid && !lights.is_empty()) {
+		stat_scatter_passes++;
+		FlowScatterRD::Params params;
+		params.inv_view_projection = p_inv_view_projection;
+		params.camera_position = p_camera;
+		params.sigma = smoke_density;
+		const Color albedo = smoke_color.srgb_to_linear();
+		params.color[0] = albedo.r;
+		params.color[1] = albedo.g;
+		params.color[2] = albedo.b;
+		params.strength = scattering_strength;
+		params.anisotropy = scattering_anisotropy;
+		params.shadow_steps = scattering_shadow_steps;
+		params.shadow_reach = scattering_shadow_reach;
+		params.shadows = receive != 0;
+		params.resolution_divisor = scattering_resolution == SCATTERING_RESOLUTION_FULL ? 1 : (scattering_resolution == SCATTERING_RESOLUTION_HALF ? 2 : 4);
+		RID atlas;
+		if (receive != 0 && p_shadow_atlas.is_valid() && RendererRD::LightStorage::get_singleton()->owns_shadow_atlas(p_shadow_atlas)) {
+			atlas = RendererRD::LightStorage::get_singleton()->shadow_atlas_get_texture(p_shadow_atlas);
+		}
+		p_effect->get_scatter().run(p_rd, source, params, lights.ptr(), (int)lights.size(), p_opaque_depth, p_full, atlas, p_size);
+	}
+	// The gas in front of the nearest transparent surface.
+	const uint64_t front = FlowBackend::grid_render_rd(grid, p_view, p_projection, p_size.x, p_size.y, p_depth.get_id(), p_size.x, p_size.y, p_front.get_id(), nullptr, false);
+	stat_render_calls++;
+	if (front != 0 && front != p_front.get_id()) {
+		p_effect->copy_texture(p_rd, RID::from_uint64(front), p_front, p_size);
+	}
+	RID transmittance;
+	if (full != 0 && source.valid) {
+		FlowScatterRD::Params params;
+		params.inv_view_projection = p_inv_view_projection;
+		params.view_projection = p_view_projection;
+		params.camera_position = p_camera;
+		params.sigma = smoke_density;
+		params.step_scale = ray_march_step_scale;
+		transmittance = p_effect->get_scatter().transmittance(p_rd, source, params, p_depth, p_size);
+	}
+	if (p_last_view) {
+		FlowBackend::grid_render_rd_finish(grid);
+		split_prepared = false;
+	}
+	return transmittance;
 }
 
 void PhysXFlow3D::_gather_emitters(LocalVector<FlowBackend::Emitter> &r_emitters, AABB &r_emitter_bounds) {
@@ -464,10 +574,58 @@ static void gather_point_emitters(PhysXFlow3D *p_flow, std::vector<FlowBackend::
 	}
 }
 
-void PhysXFlow3D::_gather_colliders(const AABB &p_region, LocalVector<FlowBackend::Emitter> &r_emitters) {
-	if (!collide_with_bodies || get_world_3d().is_null() || !p_region.has_volume()) {
+// A body that reports no velocity: how it moved, from its transform when it last changed. Bodies move on physics
+// ticks, the gas looks every rendered frame: between ticks the transform is the same and the last velocity holds, the
+// time between changes counted in physics ticks (in real time for one moved every rendered frame). Still for more than
+// a couple of ticks: still. Worked out once per body per look (its shapes share it).
+void PhysXFlow3D::_body_motion(const RID &p_body, const Transform3D &p_xform, Vector3 &r_linear, Vector3 &r_angular) {
+	const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
+	const uint64_t physics_frame = Engine::get_singleton()->get_physics_frames();
+	SolidMotion *m = solid_motion.getptr(p_body);
+	if (m == nullptr) {
+		SolidMotion fresh;
+		fresh.xform = p_xform;
+		fresh.physics_frame = physics_frame;
+		fresh.usec = now_usec;
+		fresh.seen = gather_serial;
+		solid_motion.insert(p_body, fresh);
 		return;
 	}
+	if (m->seen != gather_serial) {
+		m->seen = gather_serial;
+		if (!p_xform.is_equal_approx(m->xform)) {
+			const double tick = 1.0 / MAX(1, Engine::get_singleton()->get_physics_ticks_per_second());
+			double dt = physics_frame > m->physics_frame ? (physics_frame - m->physics_frame) * tick : (now_usec - m->usec) / 1000000.0;
+			dt = MAX(dt, 0.0001);
+			m->linear = (p_xform.origin - m->xform.origin) / dt;
+			Quaternion turn = (p_xform.basis.orthonormalized() * m->xform.basis.orthonormalized().inverse()).get_rotation_quaternion();
+			if (turn.w < 0.0f) {
+				turn = -turn; // the short way round
+			}
+			const real_t angle = turn.get_angle();
+			m->angular = angle > 1e-6f ? turn.get_axis() * (angle / dt) : Vector3();
+			if (m->linear.length() > TELEPORT_SPEED) {
+				m->linear = Vector3();
+				m->angular = Vector3();
+			}
+			m->xform = p_xform;
+			m->physics_frame = physics_frame;
+			m->usec = now_usec;
+		} else if (physics_frame > m->physics_frame + 2 && now_usec > m->usec + 50000) {
+			m->linear = Vector3();
+			m->angular = Vector3();
+		}
+	}
+	r_linear = m->linear;
+	r_angular = m->angular;
+}
+
+void PhysXFlow3D::_gather_colliders(const AABB &p_region, LocalVector<FlowBackend::Emitter> &r_emitters) {
+	if (!collide_with_bodies || get_world_3d().is_null() || !p_region.has_volume()) {
+		solid_motion.clear();
+		return;
+	}
+	gather_serial++;
 	PhysicsDirectSpaceState3D *space = get_world_3d()->get_direct_space_state();
 	if (space == nullptr) {
 		return;
@@ -495,39 +653,72 @@ void PhysXFlow3D::_gather_colliders(const AABB &p_region, LocalVector<FlowBacken
 		}
 		const Transform3D body_xform = ps->body_get_state(body, PS3DE::BODY_STATE_TRANSFORM);
 		const Transform3D xform = body_xform * ps->body_get_shape_transform(body, index);
-		// The body's velocity where this shape is, spin included: a shape on a
-		// spinning or swinging body (a rotor, a door, a walker on a turntable)
-		// moves although the body's center may not.
-		Vector3 velocity = ps->body_get_state(body, PS3DE::BODY_STATE_LINEAR_VELOCITY);
-		if (PhysicsDirectBodyState3D *state = ps->body_get_direct_state(body)) {
-			velocity = state->get_velocity_at_local_position(xform.origin - body_xform.origin);
+		// The body's motion: as it reports it, or else as it moved. A body moved by setting its transform (an animated
+		// StaticBody3D, one a script turns) reports none, and the gas took it for still: it cut through the smoke without
+		// pushing it.
+		Vector3 linear = ps->body_get_state(body, PS3DE::BODY_STATE_LINEAR_VELOCITY);
+		Vector3 angular = ps->body_get_state(body, PS3DE::BODY_STATE_ANGULAR_VELOCITY);
+		PhysicsDirectBodyState3D *state = ps->body_get_direct_state(body);
+		const bool reported = linear.length_squared() > 1e-8f || angular.length_squared() > 1e-8f;
+		if (!reported) {
+			_body_motion(body, body_xform, linear, angular);
 		}
+		// The velocity at a world point of the body, spin included: a point on a spinning or swinging body (a rotor, a
+		// door, a fan's blade) moves although the body's center may not.
+		auto velocity_at = [&](const Vector3 &p_point) -> Vector3 {
+			if (reported && state) {
+				return state->get_velocity_at_local_position(p_point - body_xform.origin);
+			}
+			return linear + angular.cross(p_point - body_xform.origin);
+		};
+		// A box (or a cylinder taken as one): on a body spinning fast enough to move its ends (by SPIN_SPLIT_SPEED) it
+		// goes in slices along its longest side, each with the velocity where it is; one velocity for the whole shape
+		// is its center's, which a shape spinning about its own center (a fan's blade) has none of. Anything else stays
+		// one solid, as before.
+		auto add_box = [&](const Transform3D &p_xform, const Vector3 &p_half) {
+			const int axis = p_half.max_axis_index();
+			const real_t longest = p_half[axis];
+			int slices = 1;
+			if (angular.length() * longest * p_xform.basis.get_column(axis).length() > SPIN_SPLIT_SPEED) {
+				Vector3 rest = p_half;
+				rest[axis] = 0.0f;
+				slices = CLAMP((int)Math::ceil(longest / MAX(rest[rest.max_axis_index()], 0.05f)), 2, 8);
+			}
+			Vector3 slice_half = p_half;
+			slice_half[axis] = longest / slices;
+			for (int k = 0; k < slices; k++) {
+				Vector3 offset;
+				offset[axis] = -longest + slice_half[axis] * (2 * k + 1);
+				const Transform3D slice = p_xform * Transform3D(Basis(), offset);
+				FlowBackend::Emitter e = make_solid(slice, velocity_at(slice.origin));
+				e.shape = FlowBackend::Emitter::SHAPE_BOX;
+				for (int c = 0; c < 3; c++) {
+					e.half_size[c] = slice_half[c];
+				}
+				r_emitters.push_back(e);
+			}
+		};
 		const Variant shape_data = ps->shape_get_data(shape);
 		switch (ps->shape_get_type(shape)) {
 			case PS3DE::SHAPE_BOX: {
-				FlowBackend::Emitter e = make_solid(xform, velocity);
-				e.shape = FlowBackend::Emitter::SHAPE_BOX;
-				const Vector3 half = shape_data;
-				for (int c = 0; c < 3; c++) {
-					e.half_size[c] = half[c];
-				}
-				r_emitters.push_back(e);
+				add_box(xform, shape_data);
 			} break;
 			case PS3DE::SHAPE_SPHERE: {
-				FlowBackend::Emitter e = make_solid(xform, velocity);
+				FlowBackend::Emitter e = make_solid(xform, velocity_at(xform.origin));
 				e.shape = FlowBackend::Emitter::SHAPE_SPHERE;
 				e.radius = shape_data;
 				r_emitters.push_back(e);
 			} break;
 			case PS3DE::SHAPE_CAPSULE: {
-				// A row of spheres along the capsule's axis (local Y).
+				// A row of spheres along the capsule's axis (local Y), each with the velocity where it is.
 				const Dictionary d = shape_data;
 				const float radius = d["radius"];
 				const float half_line = MAX(float(d["height"]) * 0.5f - radius, 0.0f);
 				const int spheres = MAX(2, (int)Math::ceil(2.0f * half_line / MAX(radius, 0.01f)) + 1);
 				for (int k = 0; k < spheres; k++) {
 					const float y = -half_line + 2.0f * half_line * k / (spheres - 1);
-					FlowBackend::Emitter e = make_solid(xform * Transform3D(Basis(), Vector3(0, y, 0)), velocity);
+					const Transform3D at = xform * Transform3D(Basis(), Vector3(0, y, 0));
+					FlowBackend::Emitter e = make_solid(at, velocity_at(at.origin));
 					e.shape = FlowBackend::Emitter::SHAPE_SPHERE;
 					e.radius = radius;
 					r_emitters.push_back(e);
@@ -536,18 +727,23 @@ void PhysXFlow3D::_gather_colliders(const AABB &p_region, LocalVector<FlowBacken
 			case PS3DE::SHAPE_CYLINDER: {
 				const Dictionary d = shape_data;
 				const float radius = d["radius"];
-				FlowBackend::Emitter e = make_solid(xform, velocity);
-				e.shape = FlowBackend::Emitter::SHAPE_BOX;
-				e.half_size[0] = radius;
-				e.half_size[1] = float(d["height"]) * 0.5f;
-				e.half_size[2] = radius;
-				r_emitters.push_back(e);
+				add_box(xform, Vector3(radius, float(d["height"]) * 0.5f, radius));
 			} break;
 			default: {
 				// Convex / trimesh / heightmap: not yet (needs Flow's mesh
 				// collider).
 			} break;
 		}
+	}
+	// Bodies that have left the gas's region for a while are forgotten.
+	LocalVector<RID> gone;
+	for (const KeyValue<RID, SolidMotion> &kv : solid_motion) {
+		if (gather_serial - kv.value.seen > 120) {
+			gone.push_back(kv.key);
+		}
+	}
+	for (const RID &r : gone) {
+		solid_motion.erase(r);
 	}
 }
 
@@ -833,6 +1029,7 @@ void PhysXFlow3D::_step(double p_delta) {
 
 	FlowBackend::Settings settings;
 	settings.cell_size = cell_size;
+	settings.solid_clear_speed = cell_size * (float)Engine::get_singleton()->get_physics_ticks_per_second();
 	settings.buoyancy = buoyancy;
 	settings.cooling_rate = cooling_rate;
 	settings.smoke_fade = smoke_fade;
@@ -1098,6 +1295,8 @@ void PhysXFlow3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_shadow_steps"), &PhysXFlow3D::get_shadow_steps);
 	ClassDB::bind_method(D_METHOD("set_ray_march_step_scale", "scale"), &PhysXFlow3D::set_ray_march_step_scale);
 	ClassDB::bind_method(D_METHOD("get_ray_march_step_scale"), &PhysXFlow3D::get_ray_march_step_scale);
+	ClassDB::bind_method(D_METHOD("set_transparent_sorting", "sorting"), &PhysXFlow3D::set_transparent_sorting);
+	ClassDB::bind_method(D_METHOD("get_transparent_sorting"), &PhysXFlow3D::get_transparent_sorting);
 	ClassDB::bind_method(D_METHOD("set_light_scattering", "enabled"), &PhysXFlow3D::set_light_scattering);
 	ClassDB::bind_method(D_METHOD("is_light_scattering"), &PhysXFlow3D::is_light_scattering);
 	ClassDB::bind_method(D_METHOD("set_scattering_max_lights", "count"), &PhysXFlow3D::set_scattering_max_lights);
@@ -1156,6 +1355,7 @@ void PhysXFlow3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "emission_strength", PROPERTY_HINT_RANGE, "0,50,0.01,or_greater"), "set_emission_strength", "get_emission_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shadow_steps", PROPERTY_HINT_RANGE, "0,128,1"), "set_shadow_steps", "get_shadow_steps");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ray_march_step_scale", PROPERTY_HINT_RANGE, "0.1,8,0.01"), "set_ray_march_step_scale", "get_ray_march_step_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "transparent_sorting", PROPERTY_HINT_ENUM, "None,Gas Depth,Split"), "set_transparent_sorting", "get_transparent_sorting");
 	ADD_GROUP("Light Scattering", "");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "light_scattering"), "set_light_scattering", "is_light_scattering");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "scattering_max_lights", PROPERTY_HINT_RANGE, vformat("1,%d,1", FlowScatterRD::MAX_LIGHTS)), "set_scattering_max_lights", "get_scattering_max_lights");
@@ -1169,6 +1369,9 @@ void PhysXFlow3D::_bind_methods() {
 	BIND_ENUM_CONSTANT(SCATTERING_RESOLUTION_FULL);
 	BIND_ENUM_CONSTANT(SCATTERING_RESOLUTION_HALF);
 	BIND_ENUM_CONSTANT(SCATTERING_RESOLUTION_QUARTER);
+	BIND_ENUM_CONSTANT(TRANSPARENT_SORTING_NONE);
+	BIND_ENUM_CONSTANT(TRANSPARENT_SORTING_GAS_DEPTH);
+	BIND_ENUM_CONSTANT(TRANSPARENT_SORTING_SPLIT);
 	BIND_BITFIELD_FLAG(SCATTERING_SHADOW_OMNI);
 	BIND_BITFIELD_FLAG(SCATTERING_SHADOW_SPOT);
 	ADD_GROUP("Queries", "");

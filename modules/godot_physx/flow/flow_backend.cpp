@@ -79,7 +79,7 @@ NvFlowFloat4x4 to_flow_matrix(const float p_basis[3][3], const float p_origin[3]
 }
 
 template <typename T>
-void set_channels(T &r_params, const Emitter &p_emitter) {
+void set_channels(T &r_params, const Emitter &p_emitter, float p_clear_speed) {
 	const float s = UNITS_PER_METER;
 	r_params.localToWorld = to_flow_matrix(p_emitter.basis, p_emitter.origin, true);
 	if (p_emitter.collision) {
@@ -93,10 +93,17 @@ void set_channels(T &r_params, const Emitter &p_emitter) {
 		r_params.divergence = 0.0f;
 		r_params.coupleRateVelocity = 100.0f;
 		r_params.coupleRateDivergence = 100.0f;
-		r_params.coupleRateTemperature = 100.0f;
-		r_params.coupleRateFuel = 100.0f;
-		r_params.coupleRateBurn = 100.0f;
-		r_params.coupleRateSmoke = 100.0f;
+		// A solid that moves under a cell a physics tick pushes the gas out ahead of it (the pressure solve has time to), so
+		// clearing it only takes what it overlaps. A faster one (a fan's blade: its tips jump several cells a tick) lands
+		// on gas that was never pushed: cleared, it erased whatever it swept and the heat with it, so a plume above a
+		// fan vanished and lost its lift. That one only pushes: the gas inside keeps its smoke and heat and moves with
+		// it. A still one holds nothing, so no smoke seeps into a wall.
+		const float speed_sq = p_emitter.body_velocity[0] * p_emitter.body_velocity[0] + p_emitter.body_velocity[1] * p_emitter.body_velocity[1] + p_emitter.body_velocity[2] * p_emitter.body_velocity[2];
+		const float clear = speed_sq < p_clear_speed * p_clear_speed ? 100.0f : 0.0f;
+		r_params.coupleRateTemperature = clear;
+		r_params.coupleRateFuel = clear;
+		r_params.coupleRateBurn = clear;
+		r_params.coupleRateSmoke = clear;
 		r_params.applyPostPressure = NV_FLOW_TRUE;
 		// Acts only where gas already is: a floor or wall allocates nothing.
 		r_params.allocationScale = 0.0f;
@@ -231,6 +238,33 @@ Grid *grid_create_rd(RenderingDevice *p_rd, uint32_t p_max_blocks) {
 	return g;
 }
 
+// The volume the ray march reads (after offscreen(): Flow's shadow output, its sun light in z), and the table to find
+// blocks in it.
+static void _fill_scatter_source(Grid *p_grid, ScatterSource *r_scatter) {
+	*r_scatter = ScatterSource();
+	NvFlowGridRenderData data = {};
+	p_grid->loader->gridInterface.getRenderData(p_grid->context, p_grid->grid, &data);
+	const NvFlowSparseParams &sp = data.sparseParams;
+	if (data.densityTexture != nullptr && data.sparseBuffer != nullptr && sp.levelCount > 0 && sp.layerCount > 0) {
+		static_assert(sizeof(NvFlowSparseLevelParams) == sizeof(r_scatter->level), "NvFlowSparseLevelParams changed size");
+		memcpy(r_scatter->level, &sp.levels[0], sizeof(r_scatter->level)); // density is level 0
+		const NvFlowSparseLayerParams &layer = sp.layers[0];
+		r_scatter->block_size_world[0] = layer.blockSizeWorld.x;
+		r_scatter->block_size_world[1] = layer.blockSizeWorld.y;
+		r_scatter->block_size_world[2] = layer.blockSizeWorld.z;
+		r_scatter->layer_and_level = layer.layerAndLevel;
+		r_scatter->world_min[0] = layer.worldMin.x;
+		r_scatter->world_min[1] = layer.worldMin.y;
+		r_scatter->world_min[2] = layer.worldMin.z;
+		r_scatter->world_max[0] = layer.worldMax.x;
+		r_scatter->world_max[1] = layer.worldMax.y;
+		r_scatter->world_max[2] = layer.worldMax.z;
+		r_scatter->density_rid = FlowContextRD::transient_texture_rid(data.densityTexture);
+		r_scatter->table_rid = FlowContextRD::transient_buffer_rid(data.sparseBuffer);
+		r_scatter->valid = r_scatter->density_rid != 0 && r_scatter->table_rid != 0 && layer.numLocations > 0;
+	}
+}
+
 uint64_t grid_render_rd(Grid *p_grid, const float p_view[16], const float p_projection[16], uint32_t p_width, uint32_t p_height, uint64_t p_depth_rid, uint32_t p_depth_width, uint32_t p_depth_height, uint64_t p_color_rid, ScatterSource *r_scatter, bool p_offscreen) {
 	std::unique_lock<std::mutex> lock(device_mutex, std::try_to_lock);
 	if (!lock.owns_lock() || p_grid == nullptr || p_grid->rd_context == nullptr || p_width == 0 || p_height == 0) {
@@ -256,32 +290,26 @@ uint64_t grid_render_rd(Grid *p_grid, const float p_view[16], const float p_proj
 	p_grid->loader->gridInterface.render(p_grid->context, p_grid->grid, &desc, &view, &projection, &projection, p_width, p_height, p_depth_width, p_depth_height, 1.0f, depth, eNvFlowFormat_r16g16b16a16_float, color, &out);
 	params_if.unmapParamsDesc(p_grid->params, params_snapshot);
 	if (r_scatter != nullptr) {
-		// The volume the ray march just read (after offscreen(): Flow's shadow
-		// output, its sun light in z), and the table to find blocks in it.
-		*r_scatter = ScatterSource();
-		NvFlowGridRenderData data = {};
-		p_grid->loader->gridInterface.getRenderData(p_grid->context, p_grid->grid, &data);
-		const NvFlowSparseParams &sp = data.sparseParams;
-		if (data.densityTexture != nullptr && data.sparseBuffer != nullptr && sp.levelCount > 0 && sp.layerCount > 0) {
-			static_assert(sizeof(NvFlowSparseLevelParams) == sizeof(r_scatter->level), "NvFlowSparseLevelParams changed size");
-			memcpy(r_scatter->level, &sp.levels[0], sizeof(r_scatter->level)); // density is level 0
-			const NvFlowSparseLayerParams &layer = sp.layers[0];
-			r_scatter->block_size_world[0] = layer.blockSizeWorld.x;
-			r_scatter->block_size_world[1] = layer.blockSizeWorld.y;
-			r_scatter->block_size_world[2] = layer.blockSizeWorld.z;
-			r_scatter->layer_and_level = layer.layerAndLevel;
-			r_scatter->world_min[0] = layer.worldMin.x;
-			r_scatter->world_min[1] = layer.worldMin.y;
-			r_scatter->world_min[2] = layer.worldMin.z;
-			r_scatter->world_max[0] = layer.worldMax.x;
-			r_scatter->world_max[1] = layer.worldMax.y;
-			r_scatter->world_max[2] = layer.worldMax.z;
-			r_scatter->density_rid = FlowContextRD::transient_texture_rid(data.densityTexture);
-			r_scatter->table_rid = FlowContextRD::transient_buffer_rid(data.sparseBuffer);
-			r_scatter->valid = r_scatter->density_rid != 0 && r_scatter->table_rid != 0 && layer.numLocations > 0;
-		}
+		_fill_scatter_source(p_grid, r_scatter);
 	}
 	return out != nullptr ? FlowContextRD::transient_texture_rid(out) : 0;
+}
+
+bool grid_prepare_rd(Grid *p_grid, ScatterSource *r_scatter) {
+	std::unique_lock<std::mutex> lock(device_mutex, std::try_to_lock);
+	if (!lock.owns_lock() || p_grid == nullptr || p_grid->rd_context == nullptr) {
+		return false;
+	}
+	NvFlowGridParamsInterface &params_if = p_grid->loader->gridParamsInterface;
+	NvFlowGridParamsSnapshot *params_snapshot = params_if.getParamsSnapshot(p_grid->params, p_grid->last_time, 0llu);
+	NvFlowGridParamsDesc desc = {};
+	if (!params_if.mapParamsDesc(p_grid->params, params_snapshot, &desc)) {
+		return false;
+	}
+	p_grid->loader->gridInterface.offscreen(p_grid->context, p_grid->grid, &desc);
+	params_if.unmapParamsDesc(p_grid->params, params_snapshot);
+	_fill_scatter_source(p_grid, r_scatter);
+	return r_scatter->valid;
 }
 
 void grid_render_rd_finish(Grid *p_grid) {
@@ -380,13 +408,14 @@ bool grid_step(Grid *p_grid, double p_time, float p_delta, const Settings &p_set
 
 	p_grid->spheres.clear();
 	p_grid->boxes.clear();
+	const float clear_speed = p_settings.solid_clear_speed;
 	for (int i = 0; i < p_emitter_count; i++) {
 		const Emitter &e = p_emitters[i];
 		if (e.shape == Emitter::SHAPE_BOX) {
 			NvFlowEmitterBoxParams b = NvFlowEmitterBoxParams_default;
 			b.position = { 0.0f, 0.0f, 0.0f };
 			b.halfSize = { e.half_size[0], e.half_size[1], e.half_size[2] };
-			set_channels(b, e);
+			set_channels(b, e, clear_speed);
 			b.isPhysicsCollision = e.collision ? NV_FLOW_TRUE : NV_FLOW_FALSE;
 			p_grid->boxes.push_back(b);
 		} else {
@@ -394,7 +423,7 @@ bool grid_step(Grid *p_grid, double p_time, float p_delta, const Settings &p_set
 			sp.position = { 0.0f, 0.0f, 0.0f };
 			sp.radius = e.radius;
 			sp.radiusIsWorldSpace = NV_FLOW_FALSE;
-			set_channels(sp, e);
+			set_channels(sp, e, clear_speed);
 			p_grid->spheres.push_back(sp);
 		}
 	}
