@@ -262,8 +262,8 @@ void StreamlineContext::reflex_set_options(const sl::ReflexOptions &opts) {
 	STREAMLINE_GAME_ONLY; // Disable reflex for editor or project settings.
 
 	reflex_options = opts;
-	reflex_options_dirty = false;
 	sl::Result result = this->slReflexSetOptions ? this->slReflexSetOptions(opts) : sl::Result::eOk;
+	reflex_running.set_to(result == sl::Result::eOk && reflex_is_active());
 	ERR_FAIL_COND_MSG(result != sl::Result::eOk, StreamlineContext::result_to_string(result));
 }
 
@@ -276,32 +276,43 @@ static sl::ReflexMode _effective_reflex_mode(sl::ReflexMode p_requested, bool p_
 	return p_requested;
 }
 
+// Fork: WR-04. The request functions only write the atomic mailbox; the options are applied on
+// the main thread in STREAMLINE_MARKER_BEFORE_MESSAGE_LOOP, since they can be called from the
+// rendering thread. A value is stored before the changed flag is raised, and the main thread
+// clears the flag before it reads the values, so no request is lost.
 void StreamlineContext::reflex_request_mode(sl::ReflexMode p_mode) {
-	reflex_requested_mode = p_mode;
+	reflex_requested_mode.set((uint32_t)p_mode);
+	reflex_requests_changed.set();
+}
 
-	sl::ReflexMode effective = _effective_reflex_mode(reflex_requested_mode, reflex_required_by_dlssg);
-	if (reflex_options.mode != effective) {
-		reflex_options.mode = effective;
-		reflex_options_dirty = true;
-	}
+void StreamlineContext::reflex_request_frame_limit_us(uint32_t p_frame_limit_us) {
+	reflex_requested_frame_limit_us.set(p_frame_limit_us);
+	reflex_requests_changed.set();
 }
 
 void StreamlineContext::reflex_set_required_by_dlssg(bool p_required) {
-	if (reflex_required_by_dlssg == p_required) {
+	if (reflex_required_by_dlssg.is_set() == p_required) {
 		return;
 	}
-	reflex_required_by_dlssg = p_required;
+	reflex_required_by_dlssg.set_to(p_required);
+	reflex_requests_changed.set();
+}
 
-	sl::ReflexMode effective = _effective_reflex_mode(reflex_requested_mode, reflex_required_by_dlssg);
-	if (reflex_options.mode != effective) {
-		if (p_required) {
-			print_verbose("Streamline: enabling Reflex low latency mode, required by DLSS Frame Generation.");
-		}
-		reflex_options.mode = effective;
-		// The options are applied on the main thread in STREAMLINE_MARKER_BEFORE_MESSAGE_LOOP,
-		// since this can be called from the rendering thread.
-		reflex_options_dirty = true;
+void StreamlineContext::reflex_apply_requests() {
+	if (!reflex_requests_changed.clear_if_set()) {
+		return;
 	}
+	const sl::ReflexMode requested = (sl::ReflexMode)reflex_requested_mode.get();
+	sl::ReflexOptions options = reflex_options;
+	options.mode = _effective_reflex_mode(requested, reflex_required_by_dlssg.is_set());
+	options.frameLimitUs = reflex_requested_frame_limit_us.get();
+	if (options.mode == reflex_options.mode && options.frameLimitUs == reflex_options.frameLimitUs) {
+		return;
+	}
+	if (options.mode != requested && options.mode != reflex_options.mode) {
+		print_verbose("Streamline: enabling Reflex low latency mode, required by DLSS Frame Generation.");
+	}
+	reflex_set_options(options);
 }
 
 void StreamlineContext::dlssg_report_status(const sl::ViewportHandle &p_viewport) {

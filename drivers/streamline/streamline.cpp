@@ -151,9 +151,7 @@ void Streamline::emit_marker(StreamlineMarkerType marker) {
 			if (sl_context.pcl_options_dirty) {
 				sl_context.pcl_set_options(sl_context.pcl_options);
 			}
-			if (sl_context.reflex_options_dirty) {
-				sl_context.reflex_set_options(sl_context.reflex_options);
-			}
+			sl_context.reflex_apply_requests();
 
 			sl_context.get_new_frame_token();
 			// DLSS-G requires slReflexSleep to be called every frame while it is active.
@@ -211,11 +209,8 @@ void Streamline::set_parameter(StreamlineParameterType p_parameter_type, const V
 		}
 		case StreamlineParameterType::STREAMLINE_PARAM_REFLEX_FRAME_LIMIT_US: {
 			double val = p_value;
-			bool updated = StreamlineContext::get().reflex_options.frameLimitUs != (unsigned int)val;
-			StreamlineContext::get().reflex_options.frameLimitUs = (unsigned int)val;
-			if (updated) {
-				StreamlineContext::get().reflex_options_dirty = true;
-			}
+			// Fork: WR-04. Through the mailbox; the main thread applies it.
+			StreamlineContext::get().reflex_request_frame_limit_us((uint32_t)val);
 			break;
 		}
 		case StreamlineParameterType::STREAMLINE_PARAM_DLSS_PRESET: {

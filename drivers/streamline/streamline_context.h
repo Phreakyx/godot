@@ -31,6 +31,7 @@
 #pragma once
 
 #ifdef STREAMLINE_ENABLED
+#include "core/templates/safe_refcount.h"
 #include "drivers/streamline/streamline_data.h"
 #include "drivers/streamline/streamline_headers.h"
 class StreamlineContext {
@@ -51,10 +52,17 @@ public:
 	PFun_slSetD3DDevice *slSetD3DDevice = nullptr;
 
 	// Reflex
+	// Fork: WR-04. reflex_options is main-thread only. Requests come from other threads too (the
+	// DLSS-G requirement from the render thread, set_parameter() from any thread), so they go
+	// through this atomic mailbox, which the main thread applies at
+	// STREAMLINE_MARKER_BEFORE_MESSAGE_LOOP (reflex_apply_requests()).
 	sl::ReflexOptions reflex_options;
-	bool reflex_options_dirty = true;
-	sl::ReflexMode reflex_requested_mode = sl::ReflexMode::eOff;
-	bool reflex_required_by_dlssg = false;
+	SafeNumeric<uint32_t> reflex_requested_mode{ (uint32_t)sl::ReflexMode::eOff };
+	SafeNumeric<uint32_t> reflex_requested_frame_limit_us;
+	SafeFlag reflex_required_by_dlssg;
+	SafeFlag reflex_requests_changed;
+	// Set by the main thread once options with Reflex on are submitted; read on the render thread.
+	SafeFlag reflex_running;
 	PFun_slReflexGetState *slReflexGetState = nullptr;
 	PFun_slReflexSetOptions *slReflexSetOptions = nullptr;
 	PFun_slReflexSleep *slReflexSleep = nullptr;
@@ -104,15 +112,21 @@ public:
 	void load_functions_post_init();
 	static const char *result_to_string(sl::Result result);
 
+	// Main thread only.
 	void reflex_set_options(const sl::ReflexOptions &opts);
+	// Main thread only: submits the mailbox's requests if any changed.
+	void reflex_apply_requests();
+	// Any thread.
 	void reflex_request_mode(sl::ReflexMode p_mode);
+	void reflex_request_frame_limit_us(uint32_t p_frame_limit_us);
 	// DLSS-G renders magenta frames when Reflex is not running (DLSSGStatus::eFailReflexNotDetectedAtRuntime),
-	// so Reflex is forced on for as long as frame generation is active.
+	// so Reflex is forced on for as long as frame generation is active. Any thread.
 	void reflex_set_required_by_dlssg(bool p_required);
+	// Main thread only.
 	bool reflex_is_active() const { return reflex_options.mode != sl::ReflexMode::eOff; }
-	// True once the active Reflex options have actually been submitted to Streamline, which
-	// happens on the main thread. DLSS-G must not be enabled before that.
-	bool reflex_is_running() const { return reflex_is_active() && !reflex_options_dirty; }
+	// True once Reflex options with Reflex on have actually been submitted to Streamline, which
+	// happens on the main thread. DLSS-G must not be enabled before that. Any thread.
+	bool reflex_is_running() const { return reflex_running.is_set(); }
 	void reflex_sleep(sl::FrameToken *frameToken);
 	void reflex_get_state(sl::ReflexState &reflexState);
 	void pcl_set_options(const sl::PCLOptions &opts);

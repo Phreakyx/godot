@@ -44,6 +44,7 @@
 #endif
 
 #ifdef STREAMLINE_ENABLED
+#include "core/config/engine.h"
 #include "drivers/streamline/streamline_context.h"
 #endif
 
@@ -479,6 +480,15 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	// Captured here: the main thread swaps the token before the render thread reaches this draw.
 	void *frame_token = nullptr;
 #ifdef STREAMLINE_ENABLED
+	// Fork: WR-03. The token for the first draw of a main-loop iteration comes from
+	// STREAMLINE_MARKER_BEFORE_MESSAGE_LOOP. A further draw in the same iteration (DDGI bake,
+	// editor previews) gets its own token here, on the main thread; with the first draw's token
+	// DLSS would evaluate it with that draw's constants after one warning.
+	const uint64_t process_frame = Engine::get_singleton()->get_process_frames();
+	if (process_frame == streamline_last_draw_frame) {
+		StreamlineContext::get().get_new_frame_token();
+	}
+	streamline_last_draw_frame = process_frame;
 	frame_token = StreamlineContext::get().last_token;
 #endif
 	if (create_thread) {

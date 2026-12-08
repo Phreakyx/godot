@@ -64,6 +64,11 @@ class RenderingServerDefault : public RenderingServer {
 
 	List<Callable> frame_drawn_callbacks;
 
+#ifdef STREAMLINE_ENABLED
+	// Fork: WR-03. Process frame of the last draw(), main thread only; a repeat means an extra draw.
+	uint64_t streamline_last_draw_frame = UINT64_MAX;
+#endif
+
 	static void _changes_changed() {}
 
 	uint64_t frame_profile_frame = 0;
