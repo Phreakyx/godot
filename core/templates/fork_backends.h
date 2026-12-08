@@ -151,3 +151,14 @@
 #if !(FORK_BACKEND_BVH_SIGN == 0 || FORK_BACKEND_BVH_SIGN == 1)
 #error "FORK_BACKEND_BVH_SIGN must be 0 or 1."
 #endif
+
+// Canvas cull split (Phase 5.1 gap plan 05.1-08): the children of a large canvas item (no y-sort, no
+// canvas group) culled on the WorkerThreadPool in contiguous chunks, each with its own z lists, merged
+// in chunk order. Draw list order, transforms and the visibility notifier order are unchanged.
+// 0: upstream's serial walk. 1: the split. Default 0 until judged.
+#ifndef FORK_BACKEND_CANVAS_CULL_SPLIT
+#define FORK_BACKEND_CANVAS_CULL_SPLIT 0
+#endif
+#if !(FORK_BACKEND_CANVAS_CULL_SPLIT == 0 || FORK_BACKEND_CANVAS_CULL_SPLIT == 1)
+#error "FORK_BACKEND_CANVAS_CULL_SPLIT must be 0 or 1."
+#endif

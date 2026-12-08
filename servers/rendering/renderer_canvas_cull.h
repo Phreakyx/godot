@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/templates/fork_backends.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/instance_uniforms.h"
 #include "servers/rendering/renderer_canvas_render.h"
@@ -219,6 +221,51 @@ private:
 	RendererCanvasRender::Item **z_last_list;
 
 	Transform2D _current_camera_transform;
+
+#if FORK_BACKEND_CANVAS_CULL_SPLIT
+	// Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08. The children of a
+	// large item culled on the WorkerThreadPool, in contiguous chunks with their own z lists; the lists, the
+	// visibility notifiers and the redraw requests are merged in chunk order after the join.
+	// ponytail: fixed sizes (split from 1,024 children, chunks of at least 512, at most 16); a per-frame cost
+	// model if small trees or 4 cores lose.
+	static constexpr int CULL_SPLIT_MIN_CHILDREN = 1024;
+	static constexpr int CULL_SPLIT_CHUNK_MIN = 512;
+	static constexpr int CULL_SPLIT_MAX_CHUNKS = 16;
+
+	struct CullChunk {
+		Item **child_items = nullptr;
+		int from = 0;
+		int to = 0;
+		bool behind = false; // Which of the two child loops: the children drawn behind the parent, or the others.
+		Transform2D xform;
+		Rect2 clip_rect;
+		Color modulate;
+		int z = 0;
+		Item *canvas_clip = nullptr;
+		Item *material_owner = nullptr;
+		uint32_t canvas_cull_mask = 0;
+		Point2 repeat_size;
+		int repeat_times = 1;
+		RendererCanvasRender::Item *repeat_source_item = nullptr;
+		// z_range entries each, allocated once; every entry is null between uses (only touched ones are reset).
+		RendererCanvasRender::Item **z_list = nullptr;
+		RendererCanvasRender::Item **z_last_list = nullptr;
+		LocalVector<int> touched_z;
+		LocalVector<SelfList<Item::VisibilityNotifierData> *> notifiers;
+		uint32_t redraws = 0;
+		// Set when the chunk meets an item it must not cull off the drawing thread (a storage query for its
+		// rect, or a canvas group); the chunk stops and its range is culled again serially at the merge.
+		bool serial = false;
+	};
+
+	LocalVector<CullChunk> cull_chunks;
+	bool cull_split_active = false;
+	static thread_local CullChunk *cull_chunk_current;
+
+	static bool _cull_chunk_needs_serial(const Item *p_item);
+	void _cull_children_split(Item **p_child_items, int p_child_item_count, bool p_behind, const Transform2D &p_xform, const Rect2 &p_clip_rect, const Color &p_modulate, int p_z, RendererCanvasRender::Item **r_z_list, RendererCanvasRender::Item **r_z_last_list, Item *p_canvas_clip, Item *p_material_owner, uint32_t p_canvas_cull_mask, const Point2 &p_repeat_size, int p_repeat_times, RendererCanvasRender::Item *p_repeat_source_item);
+	void _cull_chunk_task(uint32_t p_index, CullChunk *p_chunks);
+#endif // FORK_BACKEND_CANVAS_CULL_SPLIT
 
 public:
 	void render_canvas(RID p_render_target, Canvas *p_canvas, const Transform2D &p_transform, RendererCanvasRender::Light *p_lights, RendererCanvasRender::Light *p_directional_lights, const Rect2 &p_clip_rect, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_transforms_to_pixel, bool p_snap_2d_vertices_to_pixel, uint32_t p_canvas_cull_mask, RenderingServerTypes::RenderInfo *r_render_info = nullptr);

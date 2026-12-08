@@ -34,6 +34,7 @@
 #include "core/config/project_settings.h"
 #include "core/math/geometry_2d.h"
 #include "core/math/transform_interpolator.h"
+#include "core/object/worker_thread_pool.h"
 #include "servers/rendering/renderer_viewport.h"
 #include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -46,6 +47,11 @@
 const static float FEATHER_SIZE = 1.25f;
 
 static RendererCanvasCull *_canvas_cull_singleton = nullptr;
+
+#if FORK_BACKEND_CANVAS_CULL_SPLIT
+// Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08.
+thread_local RendererCanvasCull::CullChunk *RendererCanvasCull::cull_chunk_current = nullptr;
+#endif // FORK_BACKEND_CANVAS_CULL_SPLIT
 
 void RendererCanvasCull::_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker) {
 	Item *item = (Item *)p_tracker->userdata;
@@ -261,7 +267,17 @@ void RendererCanvasCull::_attach_canvas_item_for_draw(RendererCanvasCull::Item *
 		// Something to draw?
 
 		if (ci->update_when_visible) {
+#if FORK_BACKEND_CANVAS_CULL_SPLIT
+			// Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08.
+			// On a chunk the request is counted and made after the join.
+			if (cull_chunk_current) {
+				cull_chunk_current->redraws++;
+			} else {
+				RenderingServerDefault::redraw_request();
+			}
+#else
 			RenderingServerDefault::redraw_request();
+#endif // FORK_BACKEND_CANVAS_CULL_SPLIT
 		}
 
 		if (ci->commands != nullptr || ci->copy_back_buffer) {
@@ -278,6 +294,13 @@ void RendererCanvasCull::_attach_canvas_item_for_draw(RendererCanvasCull::Item *
 				r_z_last_list[zidx] = ci;
 
 			} else {
+#if FORK_BACKEND_CANVAS_CULL_SPLIT
+				// Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08.
+				// A chunk remembers the z entries it filled, so the merge never scans its whole z range.
+				if (cull_chunk_current) {
+					cull_chunk_current->touched_z.push_back(zidx);
+				}
+#endif // FORK_BACKEND_CANVAS_CULL_SPLIT
 				r_z_list[zidx] = ci;
 				r_z_last_list[zidx] = ci;
 			}
@@ -289,7 +312,17 @@ void RendererCanvasCull::_attach_canvas_item_for_draw(RendererCanvasCull::Item *
 
 		if (ci->visibility_notifier) {
 			if (!ci->visibility_notifier->visible_element.in_list()) {
+#if FORK_BACKEND_CANVAS_CULL_SPLIT
+				// Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08.
+				// On a chunk the notifier is added to the list after the join, in chunk order.
+				if (cull_chunk_current) {
+					cull_chunk_current->notifiers.push_back(&ci->visibility_notifier->visible_element);
+				} else {
+					visibility_notifier_list.add(&ci->visibility_notifier->visible_element);
+				}
+#else
 				visibility_notifier_list.add(&ci->visibility_notifier->visible_element);
+#endif // FORK_BACKEND_CANVAS_CULL_SPLIT
 				ci->visibility_notifier->just_visible = true;
 			}
 
@@ -329,6 +362,14 @@ void RendererCanvasCull::_cull_canvas_item(Item *p_canvas_item, const Transform2
 	if (modulate.a < 0.007) {
 		return;
 	}
+
+#if FORK_BACKEND_CANVAS_CULL_SPLIT
+	// Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08.
+	if (cull_chunk_current && _cull_chunk_needs_serial(ci)) {
+		cull_chunk_current->serial = true;
+		return;
+	}
+#endif // FORK_BACKEND_CANVAS_CULL_SPLIT
 
 	Rect2 rect = ci->get_rect();
 
@@ -476,6 +517,18 @@ void RendererCanvasCull::_cull_canvas_item(Item *p_canvas_item, const Transform2
 			canvas_group_from = r_z_last_list[zidx];
 		}
 
+#if FORK_BACKEND_CANVAS_CULL_SPLIT
+		// Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08.
+		// The same two child loops around the item itself, each split over the workers; nested large items
+		// inside a chunk take the serial walk below. Upstream's lines are the code after the block.
+		if (!use_canvas_group && !cull_split_active && child_item_count >= CULL_SPLIT_MIN_CHILDREN) {
+			_cull_children_split(child_items, child_item_count, true, final_xform, p_clip_rect, modulate, p_z, r_z_list, r_z_last_list, (Item *)ci->final_clip_owner, p_material_owner, p_canvas_cull_mask, repeat_size, repeat_times, repeat_source_item);
+			_attach_canvas_item_for_draw(ci, p_canvas_clip, r_z_list, r_z_last_list, final_xform, p_clip_rect, global_rect, modulate, p_z, p_material_owner, use_canvas_group, canvas_group_from);
+			_cull_children_split(child_items, child_item_count, false, final_xform, p_clip_rect, modulate, p_z, r_z_list, r_z_last_list, (Item *)ci->final_clip_owner, p_material_owner, p_canvas_cull_mask, repeat_size, repeat_times, repeat_source_item);
+			return;
+		}
+#endif // FORK_BACKEND_CANVAS_CULL_SPLIT
+
 		for (int i = 0; i < child_item_count; i++) {
 			if (!child_items[i]->behind && !use_canvas_group) {
 				continue;
@@ -491,6 +544,126 @@ void RendererCanvasCull::_cull_canvas_item(Item *p_canvas_item, const Transform2
 		}
 	}
 }
+
+#if FORK_BACKEND_CANVAS_CULL_SPLIT
+// Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08.
+
+// Items a chunk leaves to the drawing thread: a rect that needs a storage query (mesh, multimesh and
+// particles rects update shared caches, and a dirty multimesh updates GPU buffers), and canvas groups.
+// The fast return of Item::get_rect() needs no query.
+bool RendererCanvasCull::_cull_chunk_needs_serial(const Item *p_item) {
+	if (p_item->canvas_group) {
+		return true;
+	}
+	if (p_item->custom_rect || (!p_item->rect_dirty && !p_item->update_when_visible && p_item->skeleton == RID())) {
+		return false;
+	}
+	for (const Item::Command *c = p_item->commands; c; c = c->next) {
+		if (c->type == Item::Command::TYPE_MESH || c->type == Item::Command::TYPE_MULTIMESH || c->type == Item::Command::TYPE_PARTICLES) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void RendererCanvasCull::_cull_chunk_task(uint32_t p_index, CullChunk *p_chunks) {
+	CullChunk &chunk = p_chunks[p_index];
+	cull_chunk_current = &chunk;
+	for (int i = chunk.from; i < chunk.to && !chunk.serial; i++) {
+		Item *child = chunk.child_items[i];
+		if (bool(child->behind) != chunk.behind) {
+			continue;
+		}
+		_cull_canvas_item(child, chunk.xform, chunk.clip_rect, chunk.modulate, chunk.z, chunk.z_list, chunk.z_last_list, chunk.canvas_clip, chunk.material_owner, false, chunk.canvas_cull_mask, chunk.repeat_size, chunk.repeat_times, chunk.repeat_source_item);
+	}
+	cull_chunk_current = nullptr;
+}
+
+void RendererCanvasCull::_cull_children_split(Item **p_child_items, int p_child_item_count, bool p_behind, const Transform2D &p_xform, const Rect2 &p_clip_rect, const Color &p_modulate, int p_z, RendererCanvasRender::Item **r_z_list, RendererCanvasRender::Item **r_z_last_list, Item *p_canvas_clip, Item *p_material_owner, uint32_t p_canvas_cull_mask, const Point2 &p_repeat_size, int p_repeat_times, RendererCanvasRender::Item *p_repeat_source_item) {
+	const uint32_t chunk_count = MIN(uint32_t(p_child_item_count / CULL_SPLIT_CHUNK_MIN), uint32_t(CULL_SPLIT_MAX_CHUNKS));
+	if (cull_chunks.size() < chunk_count) {
+		cull_chunks.reserve(CULL_SPLIT_MAX_CHUNKS); // Never moved once in use.
+		while (cull_chunks.size() < chunk_count) {
+			cull_chunks.push_back(CullChunk());
+			CullChunk &chunk = cull_chunks[cull_chunks.size() - 1];
+			chunk.z_list = (RendererCanvasRender::Item **)memalloc(z_range * sizeof(RendererCanvasRender::Item *));
+			chunk.z_last_list = (RendererCanvasRender::Item **)memalloc(z_range * sizeof(RendererCanvasRender::Item *));
+			memset(chunk.z_list, 0, z_range * sizeof(RendererCanvasRender::Item *));
+			memset(chunk.z_last_list, 0, z_range * sizeof(RendererCanvasRender::Item *));
+		}
+	}
+
+	for (uint32_t i = 0; i < chunk_count; i++) {
+		CullChunk &chunk = cull_chunks[i];
+		chunk.child_items = p_child_items;
+		chunk.from = int(uint64_t(i) * p_child_item_count / chunk_count);
+		chunk.to = int(uint64_t(i + 1) * p_child_item_count / chunk_count);
+		chunk.behind = p_behind;
+		chunk.xform = p_xform;
+		chunk.clip_rect = p_clip_rect;
+		chunk.modulate = p_modulate;
+		chunk.z = p_z;
+		chunk.canvas_clip = p_canvas_clip;
+		chunk.material_owner = p_material_owner;
+		chunk.canvas_cull_mask = p_canvas_cull_mask;
+		chunk.repeat_size = p_repeat_size;
+		chunk.repeat_times = p_repeat_times;
+		chunk.repeat_source_item = p_repeat_source_item;
+		chunk.redraws = 0;
+		chunk.serial = false;
+	}
+
+	// Stays set through the merge: a range culled again serially must not split a nested item and reuse the chunks.
+	cull_split_active = true;
+	WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_template_group_task(this, &RendererCanvasCull::_cull_chunk_task, cull_chunks.ptr(), chunk_count, -1, true, SNAME("CanvasCullItems"));
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
+
+	// Merge in chunk order: per z, a chunk's list follows the items appended before it, as the serial walk appends them.
+	for (uint32_t i = 0; i < chunk_count; i++) {
+		CullChunk &chunk = cull_chunks[i];
+		for (const int zidx : chunk.touched_z) {
+			if (!chunk.serial) {
+				if (r_z_last_list[zidx]) {
+					r_z_last_list[zidx]->next = chunk.z_list[zidx];
+				} else {
+					r_z_list[zidx] = chunk.z_list[zidx];
+				}
+				r_z_last_list[zidx] = chunk.z_last_list[zidx];
+			}
+			chunk.z_list[zidx] = nullptr;
+			chunk.z_last_list[zidx] = nullptr;
+		}
+		chunk.touched_z.clear();
+
+		if (chunk.serial) {
+			// Every write of the walk is a function of the frame's inputs, so culling the range again gives what
+			// the serial walk gives; the chunk's lists, notifiers and requests are dropped.
+			chunk.notifiers.clear();
+			chunk.redraws = 0;
+			chunk.serial = false;
+			for (int j = chunk.from; j < chunk.to; j++) {
+				if (bool(p_child_items[j]->behind) != p_behind) {
+					continue;
+				}
+				_cull_canvas_item(p_child_items[j], p_xform, p_clip_rect, p_modulate, p_z, r_z_list, r_z_last_list, p_canvas_clip, p_material_owner, false, p_canvas_cull_mask, p_repeat_size, p_repeat_times, p_repeat_source_item);
+			}
+			continue;
+		}
+
+		for (SelfList<Item::VisibilityNotifierData> *element : chunk.notifiers) {
+			if (!element->in_list()) {
+				visibility_notifier_list.add(element);
+			}
+		}
+		chunk.notifiers.clear();
+		for (uint32_t j = 0; j < chunk.redraws; j++) {
+			RenderingServerDefault::redraw_request();
+		}
+		chunk.redraws = 0;
+	}
+	cull_split_active = false;
+}
+#endif // FORK_BACKEND_CANVAS_CULL_SPLIT
 
 void RendererCanvasCull::render_canvas(RID p_render_target, Canvas *p_canvas, const Transform2D &p_transform, RendererCanvasRender::Light *p_lights, RendererCanvasRender::Light *p_directional_lights, const Rect2 &p_clip_rect, RSE::CanvasItemTextureFilter p_default_filter, RSE::CanvasItemTextureRepeat p_default_repeat, bool p_snap_2d_transforms_to_pixel, bool p_snap_2d_vertices_to_pixel, uint32_t canvas_cull_mask, RenderingServerTypes::RenderInfo *r_render_info) {
 	sdf_used = false;
@@ -2838,5 +3011,12 @@ RendererCanvasCull::RendererCanvasCull() {
 RendererCanvasCull::~RendererCanvasCull() {
 	memfree(z_list);
 	memfree(z_last_list);
+#if FORK_BACKEND_CANVAS_CULL_SPLIT
+	// Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08.
+	for (CullChunk &chunk : cull_chunks) {
+		memfree(chunk.z_list);
+		memfree(chunk.z_last_list);
+	}
+#endif // FORK_BACKEND_CANVAS_CULL_SPLIT
 	_canvas_cull_singleton = nullptr;
 }
