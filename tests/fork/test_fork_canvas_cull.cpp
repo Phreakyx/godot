@@ -124,6 +124,7 @@ static void check_tree(int p_count, int p_mesh_at) {
 	rs->canvas_item_set_transform(parent, Transform2D(0.0, Vector2(10, 20)));
 	rs->canvas_item_add_rect(parent, Rect2(0, 0, 8, 8), Color(1, 1, 1));
 	RID mesh;
+	RID mesh_child;
 
 	for (int i = 0; i < p_count; i++) {
 		const RID child = rs->canvas_item_create();
@@ -160,6 +161,7 @@ static void check_tree(int p_count, int p_mesh_at) {
 		}
 		if (i == p_mesh_at) {
 			mesh = rs->mesh_create();
+			mesh_child = child;
 			rs->canvas_item_add_mesh(child, mesh);
 		}
 	}
@@ -171,6 +173,17 @@ static void check_tree(int p_count, int p_mesh_at) {
 
 	const Rect2 clip(0, 0, 1920, 1080);
 	for (int pass = 0; pass < 2; pass++) {
+		if (pass == 1) {
+			// Pass 1 runs the notifier and serial paths again: no viewport takes the notifiers off the list
+			// between passes here, and the mesh child's rect is clean after pass 0 (no storage query, no stop).
+			while (SelfList<Item::VisibilityNotifierData> *e = RSG::canvas->visibility_notifier_list.first()) {
+				e->self()->just_visible = false;
+				RSG::canvas->visibility_notifier_list.remove(e);
+			}
+			if (mesh_child.is_valid()) {
+				rs->canvas_item_add_rect(mesh_child, Rect2(-1, -1, 2, 2), Color(1, 1, 1)); // Dirties its rect.
+			}
+		}
 		RSG::canvas->render_canvas(RID(), canvas_ptr, Transform2D(), nullptr, nullptr, clip, RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED, false, false, 0xFFFFFFFF);
 
 		// After the render: the children are sorted by draw index and every rect is computed.
