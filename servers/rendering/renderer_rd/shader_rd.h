@@ -266,6 +266,7 @@ public:
 	}
 
 	bool version_is_valid(RID p_version);
+	bool version_is_group_compiled(RID p_version, int p_group);
 
 	// Variants (below 64) this version is not expected to use. Its groups compile,
 	// cache and load without them; version_get_shader() compiles one on demand

@@ -1040,6 +1040,10 @@ public:
 		SUPPORTS_HDR_OUTPUT,
 		SUPPORTS_RASTERIZATION_RATE_MAP,
 		SUPPORTS_GPU_MAPPABLE_BUFFER,
+		SUPPORTS_SHADER_DEVICE_CLOCK,
+		SUPPORTS_VERTEX_PIPELINE_STORES,
+		// Fork: the fork's entries come after upstream's and NVIDIA's, so the
+		// bound values match theirs; they are unbound (not script-visible).
 		// A single indirect draw call may consume more than one command record.
 		SUPPORTS_MULTI_DRAW_INDIRECT,
 		// draw_list_draw_indirect_count(): the draw count is read from a GPU buffer.

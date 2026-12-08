@@ -182,6 +182,19 @@ bool sc_material_feedback() {
 	return ((sc_packed_1() >> 7) & 1U) != 0;
 }
 
+// Fork: NVIDIA's two fields sit at bits 11-17 here (bits 8-14 in NVIDIA's
+// tree): the fork owns 8 (ddgi_probe_capture), 9 (multimesh_gpu_culling) and
+// 10 (gpu_instances). Same order as SceneShaderForwardClustered::ShaderSpecialization.
+// Material debug view (Environment.pathtracing_debug_mode value), 0 when disabled.
+uint sc_material_debug_mode() {
+	return (sc_packed_1() >> 11) & 31U;
+}
+
+// VOLUMETRIC_FOG_SAMPLING_* value.
+uint sc_volumetric_fog_sampling() {
+	return (sc_packed_1() >> 16) & 3U;
+}
+
 float sc_luminance_multiplier() {
 	// Not used in clustered renderer but we share some code with the mobile renderer that requires this.
 	return 1.0;
@@ -355,6 +368,8 @@ layout(set = 0, binding = 18) uniform texture2D ltc_lut1;
 layout(set = 0, binding = 19) uniform texture2D ltc_lut2;
 
 layout(set = 0, binding = 20) uniform texture2D area_light_atlas;
+
+layout(set = 0, binding = 21) uniform texture2DArray volumetric_fog_noise;
 /* Set 1: Render Pass (changes per render pass) */
 
 layout(set = 1, binding = 0, std140) uniform SceneDataBlock {

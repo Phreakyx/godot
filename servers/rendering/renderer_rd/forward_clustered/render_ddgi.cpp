@@ -925,7 +925,6 @@ void RenderDDGI::update_probes(RenderDataRD *p_render_data, RenderRaytracing *p_
 			if (bindless_set.is_valid()) {
 				rd->raytracing_list_bind_uniform_set(list, bindless_set, 1);
 			}
-			p_raytracing->register_raytracing_buffer_dependencies(list);
 			rd->raytracing_list_trace_rays(list, 0, p_raytracing->get_shader()->get_hit_sbt(p_rt_flags), q.rays_per_probe, capacity, 1);
 			rd->raytracing_list_end();
 		}
@@ -1293,7 +1292,6 @@ void RenderDDGI::apply(RenderDataRD *p_render_data, const RID *p_normal_roughnes
 					if (bindless_set.is_valid()) {
 						rd->raytracing_list_bind_uniform_set(rt_list, bindless_set, 1);
 					}
-					p_raytracing->register_raytracing_buffer_dependencies(rt_list);
 					rd->raytracing_list_trace_rays(rt_list, 0, p_raytracing->get_shader()->get_hit_sbt(p_rt_flags), low_size.x * low_size.y, 2, 1);
 					rd->raytracing_list_end();
 				}

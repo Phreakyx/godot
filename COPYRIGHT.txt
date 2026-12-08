@@ -274,6 +274,11 @@ Comment: etcpak
 Copyright: 2013-2026, Bartosz Taudul
 License: BSD-3-clause
 
+Files: thirdparty/fast_noise/*
+Comment: Filter-adapted Spatiotemporal Sampling (FAST) noise
+Copyright: 2023, Electronic Arts Inc.
+License: BSD-3-clause
+
 Files: thirdparty/fonts/AtkinsonHyperlegibleNext*.woff2
 Comment: Atkinson Hyperlegible Next font
 Copyright: 2020-2024, The Atkinson Hyperlegible Next Project Authors

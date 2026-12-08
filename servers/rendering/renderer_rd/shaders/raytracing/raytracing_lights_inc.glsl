@@ -1,6 +1,6 @@
 // Light sampling and Next Event Estimation (NEE) for raytracing.
-// Requires: raytracing_inc.glsl, brdf_inc.glsl, tlas at binding 1, payload at location 0.
-// Note: ray_query_alpha_test() still requires GL_EXT_ray_query (used by DLSS-RR path or when USE_RAY_QUERY_SHADOWS is defined).
+// Requires: raytracing_inc.glsl, brdf_inc.glsl, tlas at binding 1, payload at location 0, bindless_textures[].
+// Note: raytracing_shadow_query_inc.glsl requires GL_EXT_ray_query.
 
 // ============================================================================
 // Light Types and Constants
@@ -16,8 +16,28 @@
 #endif
 
 // ============================================================================
-// Light Data (matches C++ RT_LightData, 80 bytes, std430)
+// Light Data (matches C++ RT_LightData, 64 bytes, std430)
 // ============================================================================
+
+#define RT_LIGHT_NO_PROJECTOR 0u // Bindless default white texture.
+
+// Bitfield words of C++ RT_LightData; see it for the layout. Positional-only fields are zero for directional lights.
+struct RTLightPacked {
+	vec3 position; // World pos (omni/spot) or normalized direction (directional).
+	float range; // Omni/spot range, 0 = infinite.
+	uint emission_rg; // fp16 r, g.
+	uint emission_b_radius; // fp16 b, radius.
+	uint energy; // fp16 specular, indirect.
+	uint masks; // cull_mask : 20, type : 2, unused : 2, shadow_ray_mask : 8.
+	uint attenuation_shadow; // fp16 attenuation, shadow opacity.
+	uint spot; // fp16 1 - cos(spot angle), 1 / spot attenuation.
+	uint orientation_xy; // snorm16 quaternion x, y.
+	uint orientation_zw; // snorm16 quaternion z, w.
+	uint projector_texture; // index : 24, unused : 8.
+	uint reserved0; // Free for future fields, keeps the 64-byte stride.
+	uint reserved1;
+	uint reserved2;
+};
 
 struct RTLightData {
 	vec3 position; // World pos (omni/spot) or direction (directional).
@@ -29,11 +49,12 @@ struct RTLightData {
 	float max_range_squared; // range^2 (0 = infinite).
 	float specular_amount; // Godot specular multiplier [0..1].
 	float indirect_energy; // Godot indirect energy multiplier.
+	float shadow_opacity; // 0 skips the shadow ray; otherwise blends traced transmittance towards 1.
+	float one_minus_cos_spot; // 1 - cosine of the spot cone half-angle.
 	float inv_spot_attenuation; // Spot cone softness.
-	float cos_spot_angle; // Cosine of spot cone half-angle.
-	float _pad0;
-	vec3 spot_direction; // Spot direction (normalized, world space).
-	float _pad1;
+	uint light_masks; // Bits 0-19: light_cull_mask (lighting test). Bits 24-31: TLAS shadow-ray mask.
+	uint projector_texture; // Bindless sRGB index, RT_LIGHT_NO_PROJECTOR when unset.
+	vec4 orientation; // Unit rotation quaternion (omni/spot); the spot cone points along local -Z.
 };
 
 // Light buffer SSBO (binding provided by the including shader via RT_LIGHT_BUFFER_BINDING).
@@ -42,18 +63,56 @@ struct RTLightData {
 #endif
 
 layout(set = 0, binding = RT_LIGHT_BUFFER_BINDING, std430) readonly buffer LightBuffer {
-	RTLightData rt_lights[];
+	RTLightPacked rt_light_buffer[];
 };
+
+layout(set = 0, binding = 40) uniform sampler rt_light_projector_sampler;
+
+uint lights_get_type(uint idx) {
+	return bitfieldExtract(rt_light_buffer[idx].masks, 20, 2);
+}
+
+RTLightData lights_get(uint idx) {
+	RTLightPacked p = rt_light_buffer[idx];
+	RTLightData light;
+	light.position = p.position;
+	light.type = bitfieldExtract(p.masks, 20, 2);
+	vec2 emission_b_radius = unpackHalf2x16(p.emission_b_radius);
+	light.emission = vec3(unpackHalf2x16(p.emission_rg), emission_b_radius.x);
+	light.radius = emission_b_radius.y;
+	vec2 energy = unpackHalf2x16(p.energy);
+	light.specular_amount = energy.x;
+	light.indirect_energy = energy.y;
+	vec2 attenuation_shadow = unpackHalf2x16(p.attenuation_shadow);
+	light.attenuation = attenuation_shadow.x;
+	light.shadow_opacity = attenuation_shadow.y;
+	light.inv_max_range = p.range > 0.0 ? 1.0 / p.range : -1.0;
+	light.max_range_squared = p.range * p.range;
+	vec2 spot = unpackHalf2x16(p.spot);
+	light.one_minus_cos_spot = spot.x;
+	light.inv_spot_attenuation = spot.y;
+	light.light_masks = p.masks;
+	light.projector_texture = bitfieldExtract(p.projector_texture, 0, 24);
+	vec4 q = vec4(unpackSnorm2x16(p.orientation_xy), unpackSnorm2x16(p.orientation_zw));
+	light.orientation = q * inversesqrt(max(dot(q, q), 1e-8));
+	return light;
+}
+
+// Rotates p_v by the unit quaternion p_q.
+vec3 lights_rotate(vec4 p_q, vec3 p_v) {
+	return p_v + 2.0 * cross(p_q.xyz, cross(p_q.xyz, p_v) + p_q.w * p_v);
+}
 
 // ============================================================================
 // Emissive meshes sampled as lights (matches C++ RT_EmissiveMeshData, 96 bytes)
+// Fork: PATHTRACER_TESTING.md step 6, also DDGI's emissive lights (DDGI.md).
 // ============================================================================
 
 struct EmissiveMeshData {
 	vec4 object_to_world[3]; // Rows of the object-to-world 3x4 (includes the compression AABB).
 	vec3 center; // World-space bounds center.
 	float radius; // World-space bounds radius.
-	uint geometry_idx; // Index into geometries[] and materials[].
+	uint geometry_idx; // Index into geometries[]; its material is rt_entry_material(geometry_idx).
 	uint primitive_count; // Triangle count.
 	float power; // Emission luminance times surface area estimate.
 	float _pad;
@@ -61,7 +120,8 @@ struct EmissiveMeshData {
 	float _pad2;
 };
 
-layout(set = 0, binding = 33, std430) readonly buffer EmissiveMeshBuffer {
+// Fork: binding 42 (was 33, NVIDIA's screen sky now).
+layout(set = 0, binding = 42, std430) readonly buffer EmissiveMeshBuffer {
 	EmissiveMeshData rt_emissive_meshes[];
 };
 
@@ -150,15 +210,16 @@ vec3 lights_sample_cone(LightSample ls, vec2 u, out float pdf) {
 // Attenuation
 // ============================================================================
 
-// Godot-style windowed distance attenuation.
-// window = (1 - (d/range)^4)^2, combined with pow(d, -decay).
+// Godot-style windowed distance attenuation, identical to the rasterizer's get_omni_attenuation().
+// window = (1 - (d/range)^4)^2, combined with pow(d, -decay). Not clamped: lights closer than
+// 1 unit must brighten past 1.0, which small-range fixture lights rely on.
 float lights_get_attenuation(LightSample ls, float inv_max_range, float decay) {
 	if (ls.distance_sq <= 0.0) {
 		return 1.0; // Directional: no distance attenuation.
 	}
 
 	float distance = sqrt(ls.distance_sq);
-	float atten = min(pow(max(distance, 0.0001), -decay), 1.0);
+	float atten = pow(max(distance, 0.0001), -decay);
 
 	// Windowed falloff if range is finite (inv_max_range >= 0).
 	if (inv_max_range >= 0.0) {
@@ -183,112 +244,116 @@ float lights_get_specular_multiplier(float specular_amount, float roughness) {
 	}
 }
 
-// ============================================================================
-// Inline Alpha Test (shared by all ray query proceed loops)
-// ============================================================================
-
-/// Inline alpha test for ray query candidates. Returns true if the hit is opaque.
-/// Mirrors the any-hit shader logic for use with inline ray queries;
-/// p_rng_state seeds the stochastic opacity of alpha blended surfaces.
-bool ray_query_alpha_test(uint geometry_idx, uint primitive_id, vec2 candidate_bary, uint p_rng_state) {
-	MaterialData mat = materials[geometry_idx];
-	if ((mat.flags & MAT_FLAG_REFRACTION) != 0u) {
-		return true;
+// Projector tint for light-to-surface direction p_dir, using the rasterizer's mapping. 1.0 without a projector.
+vec3 lights_projector_color(RTLightData light, vec3 p_dir) {
+	if (light.projector_texture == RT_LIGHT_NO_PROJECTOR) {
+		return vec3(1.0);
 	}
-	vec3 bary = vec3(1.0 - candidate_bary.x - candidate_bary.y, candidate_bary.x, candidate_bary.y);
-
-	GeometryData geom = geometries[geometry_idx];
-	uint i0, i1, i2;
-	get_triangle_indices_ex(geom, primitive_id, i0, i1, i2);
-	vec2 uv = fetch_uv(geom, i0, i1, i2, bary);
-
-	uv = uv * mat.uv1_scale + mat.uv1_offset;
-	float alpha = texture(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_texture_idx)], SAMPLER_LINEAR_WITH_MIPMAPS_REPEAT), uv).a;
-	alpha *= mat.albedo_color.a;
-
-	if ((mat.flags & MAT_FLAG_ALPHA_BLEND) != 0u) {
-		return material_alpha_blend_hit(alpha, p_rng_state, geometry_idx, primitive_id);
+	vec3 local = lights_rotate(vec4(-light.orientation.xyz, light.orientation.w), p_dir);
+	vec2 uv;
+	if (light.type == RT_LIGHT_TYPE_SPOT) {
+		// Perspective onto [-1, 1] along -Z with the rasterizer's fov = 2 * spot angle, clamped below 90 degrees.
+		// The texture's V axis points down.
+		float omc = light.one_minus_cos_spot;
+		float cot_spot = max(1.0 - omc, 0.0017453) * inversesqrt(max(omc * (2.0 - omc), 1e-8));
+		vec2 ndc = local.xy * cot_spot / max(-local.z, 1e-4);
+		uv = vec2(ndc.x, -ndc.y) * 0.5 + 0.5;
+	} else {
+		// Equirectangular panorama, as the rasterizer's decal atlas converts it to dual paraboloid: -Z at u = 0, down at v = 0.
+		uv = vec2(fract(atan(-local.x, -local.z) * (0.5 / PI)), acos(clamp(-local.y, -1.0, 1.0)) * (1.0 / PI));
 	}
-	return alpha >= material_alpha_threshold(mat.flags);
+	vec4 projector = textureLod(sampler2D(bindless_textures[nonuniformEXT(light.projector_texture)], rt_light_projector_sampler), uv, 0.0);
+	return projector.rgb * projector.a;
 }
+
+#include "raytracing_shadow_query_inc.glsl"
 
 // ============================================================================
 // Shadow Ray (traceRayEXT pipeline)
 // ============================================================================
 
-/// Returns true if light is visible.
-/// Uses SkipClosestHitShader so only any_hit (alpha test) and miss are invoked.
-/// TerminateOnFirstHit causes early exit on first confirmed opaque hit.
-bool lights_trace_shadow_ray(vec3 origin, vec3 direction, float max_dist, inout uint rng_state) {
+// Returns colored light transmittance.
+// Uses SkipClosestHitShader so only any_hit (alpha test) and miss are invoked.
+// TerminateOnFirstHit exits on the first opaque or stochastic alpha blocker.
+// p_shadow_mask is the light's 8-bit shadow-caster group mask.
+vec3 lights_trace_shadow_ray(vec3 origin, vec3 direction, float max_dist, uint p_shadow_mask, inout uint rng_state) {
 #ifdef USE_RAY_QUERY_SHADOWS
-	// Ray queries are significantly faster, but can not handle complex alpha materials
-	rayQueryEXT shadow_rq;
-	rayQueryInitializeEXT(shadow_rq, tlas,
-			gl_RayFlagsTerminateOnFirstHitEXT,
-			rt_cull_mask(), origin, 0.001, direction, max_dist - 0.001);
-
-	while (rayQueryProceedEXT(shadow_rq)) {
-		if (rayQueryGetIntersectionTypeEXT(shadow_rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
-			// quick and dirty way to check transparency by sampling the alpha texture
-			// this completely ignores the actual material, so might not be accurate
-			if (ray_query_alpha_test(
-						rayQueryGetIntersectionInstanceCustomIndexEXT(shadow_rq, false),
-						rayQueryGetIntersectionPrimitiveIndexEXT(shadow_rq, false),
-						rayQueryGetIntersectionBarycentricsEXT(shadow_rq, false),
-						rng_state)) {
-				rayQueryConfirmIntersectionEXT(shadow_rq);
-			}
-		}
-	}
-
-	return rayQueryGetIntersectionTypeEXT(shadow_rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
+	// Ray queries are faster but approximate custom or animated material outputs
+	// with a direct albedo texture sample.
+	return ray_query_shadow_transmittance(origin, direction, 0.001, max_dist - 0.001, p_shadow_mask, 0.0, rng_state);
 #elif defined(USE_SER)
+	PathPayload saved_payload = payload;
+	PathState shadow_ps;
+	shadow_ps.radiance = vec3(0.0);
+	shadow_ps.throughput = vec3(1.0);
+	shadow_ps.packed_bounces_flags = set_shadow_ray(0u);
+	shadow_ps.rng_state = rng_state;
+	shadow_ps.hit_t = 0.0;
+	shadow_ps.offset_normal = vec3(0.0, 0.0, 1.0);
+	shadow_ps.next_ray_dir = vec3(0.0, 0.0, 1.0);
+	path_pack(payload, shadow_ps);
+
 	hitObjectEXT hitObject;
 	hitObjectTraceRayEXT(hitObject, tlas,
-			gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT,
-			rt_cull_mask(), 0, 0, 0,
+			gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT | gl_RayFlagsNoOpaqueEXT,
+			p_shadow_mask, 0, 0, 0,
 			origin, 0.001, direction, max_dist - 0.001, 0);
 
-	return !(hitObjectIsHitEXT(hitObject));
+	shadow_ps = path_unpack(payload);
+	rng_state = shadow_ps.rng_state;
+	payload = saved_payload;
+	return hitObjectIsHitEXT(hitObject) ? vec3(0.0) : shadow_ps.throughput;
 #else
-	/// The miss shader writes radiance = vec3(1.0) for shadow rays (visible).
-	/// If an opaque hit occurs, miss is never called and radiance stays vec3(0.0).
+	// The miss shader copies accumulated transmittance to radiance.
+	// If an opaque hit occurs, miss is never called and radiance stays vec3(0.0).
 	// Save full payload, set up shadow ray, then restore after trace.
 	PathPayload saved_payload = payload;
 
 	PathState shadow_ps;
 	shadow_ps.radiance = vec3(0.0);
-	shadow_ps.throughput = vec3(0.0);
+	shadow_ps.throughput = vec3(1.0);
 	shadow_ps.packed_bounces_flags = set_shadow_ray(0u);
-	shadow_ps.rng_state = rng_state; // Seeds the any-hit stochastic opacity.
+	shadow_ps.rng_state = rng_state;
 	shadow_ps.hit_t = 0.0;
 	shadow_ps.offset_normal = vec3(0.0, 0.0, 1.0);
 	shadow_ps.next_ray_dir = vec3(0.0, 0.0, 1.0);
 	path_pack(payload, shadow_ps);
 
 	traceRayEXT(tlas,
-			gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT,
-			rt_cull_mask(), 0, 0, 0,
+			gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT | gl_RayFlagsNoOpaqueEXT,
+			p_shadow_mask, 0, 0, 0,
 			origin, 0.001, direction, max_dist - 0.001, 0);
 
-	// Unpack to check visibility (miss shader packs radiance = 1.0).
+	// Unpack the colored visibility written by the miss shader.
 	shadow_ps = path_unpack(payload);
-	bool visible = shadow_ps.radiance.x > 0.5;
+	vec3 transmittance = shadow_ps.radiance;
+	rng_state = shadow_ps.rng_state;
 
 	payload = saved_payload;
 
-	return visible;
+	return transmittance;
 #endif
+}
+
+// Shadow transmittance from origin towards the light, blended towards 1 by the light's shadow opacity.
+// Skips the trace when the path tracer draws no shadow for this light. p_receiver_shadow_mask filters the light's caster groups.
+vec3 lights_shadow_transmittance(RTLightData light, vec3 origin, vec3 direction, float max_dist, uint p_receiver_shadow_mask, inout uint rng_state) {
+	if (light.shadow_opacity <= 0.001) {
+		return vec3(1.0);
+	}
+	vec3 traced = lights_trace_shadow_ray(origin, direction, max_dist, (light.light_masks >> 24u) & p_receiver_shadow_mask, rng_state);
+	return mix(vec3(1.0), traced, light.shadow_opacity);
 }
 
 // ============================================================================
 // Next Event Estimation (NEE) - Direct Light Sampling
 // ============================================================================
 
-// Estimated unshadowed contribution of a light at a surface, used only to
-// choose which light to sample. It must be > 0 wherever the light can add
-// light, or the estimate becomes biased; it doesn't have to be exact.
-float lights_selection_weight(RTLightData light, vec3 hit_pos, vec3 N) {
+// Fork: resampled importance sampling (PATHTRACER_TESTING.md B3). Estimated unshadowed contribution of a
+// light at a surface, used only to choose which light to sample. It must be > 0 wherever the light can add
+// light, or the estimate becomes biased; it doesn't have to be exact. p_two_sided: the material is lit from
+// behind too (godotShadesBackfacingLight()).
+float lights_selection_weight(RTLightData light, vec3 hit_pos, vec3 N, bool p_two_sided) {
 	float power = luminance(light.emission);
 	if (power <= 0.0) {
 		return 0.0;
@@ -297,7 +362,7 @@ float lights_selection_weight(RTLightData light, vec3 hit_pos, vec3 N) {
 	if (light.type == RT_LIGHT_TYPE_DIRECTIONAL) {
 		// A sun disk of angular radius r still reaches N while cos > -sin(r).
 		float cos_l = dot(N, -normalize(light.position));
-		return power * max(cos_l + sin(light.radius), 0.0);
+		return p_two_sided ? power : power * max(cos_l + sin(light.radius), 0.0);
 	}
 
 	vec3 to_light = light.position - hit_pos;
@@ -314,9 +379,9 @@ float lights_selection_weight(RTLightData light, vec3 hit_pos, vec3 N) {
 
 	// A sphere light of angular radius a still reaches N while cos > -sin(a).
 	float sin_a = clamp(light.radius * inv_dist, 0.0, 1.0);
-	float w = power * atten * max(dot(N, L) + sin_a, 0.0);
+	float w = power * atten * (p_two_sided ? 1.0 : max(dot(N, L) + sin_a, 0.0));
 
-	if (light.type == RT_LIGHT_TYPE_SPOT && dot(-L, light.spot_direction) <= light.cos_spot_angle) {
+	if (light.type == RT_LIGHT_TYPE_SPOT && 1.0 + dot(L, lights_rotate(light.orientation, vec3(0.0, 0.0, -1.0))) >= light.one_minus_cos_spot) {
 		// Center outside the cone. Part of a large light can still be inside, so
 		// keep a small weight instead of zero.
 		w *= 0.01;
@@ -324,8 +389,8 @@ float lights_selection_weight(RTLightData light, vec3 hit_pos, vec3 N) {
 	return w;
 }
 
-// Selection weight for an emissive mesh, from its bounding sphere. Like
-// lights_selection_weight(), it is > 0 wherever the mesh can add light.
+// Fork: emissive mesh lights (PATHTRACER_TESTING.md step 6). Selection weight for an emissive mesh, from
+// its bounding sphere. Like lights_selection_weight(), it is > 0 wherever the mesh can add light.
 float lights_mesh_selection_weight(EmissiveMeshData em, vec3 hit_pos, vec3 N) {
 	vec3 to_center = em.center - hit_pos;
 	// No point of the mesh lies in front of the surface when every corner of
@@ -364,10 +429,9 @@ vec3 lights_mesh_to_world(EmissiveMeshData em, vec3 p) {
 	return vec3(dot(em.object_to_world[0], p4), dot(em.object_to_world[1], p4), dot(em.object_to_world[2], p4));
 }
 
-// Direct light from one emissive mesh: picks a triangle uniformly and a point
-// uniformly on it. Returns the contribution before dividing by the light
-// selection PDF.
-vec3 lights_sample_emissive_mesh(uint mesh_idx, vec3 hit_pos, vec3 N, vec3 V, MaterialProperties material, inout uint rng_state) {
+// Fork: direct light from one emissive mesh: picks a triangle uniformly and a point uniformly on it.
+// Returns the contribution before dividing by the light selection PDF.
+vec3 lights_sample_emissive_mesh(uint mesh_idx, vec3 hit_pos, vec3 N, vec3 V, MaterialProperties material, uint p_receiver_shadow_mask, inout uint rng_state) {
 	EmissiveMeshData em = rt_emissive_meshes[mesh_idx];
 	GeometryData geom = geometries[em.geometry_idx];
 	if (geom.vertex_address == 0ul || em.primitive_count == 0u) {
@@ -409,20 +473,22 @@ vec3 lights_sample_emissive_mesh(uint mesh_idx, vec3 hit_pos, vec3 N, vec3 V, Ma
 		return vec3(0.0);
 	}
 
-	// Emitted radiance at the point, as the closest hit computes it for HG0.
-	MaterialData mat = materials[em.geometry_idx];
-	vec3 Le = mat.emission_color * mat.emission_strength;
-	if ((mat.flags & 2u) != 0u) {
-		vec2 uv = fetch_uv(geom, i0, i1, i2, bary) * mat.uv1_scale + mat.uv1_offset;
-		Le *= texture(sampler2D(bindless_textures[nonuniformEXT(mat.emission_texture_idx)], SAMPLER_LINEAR_WITH_MIPMAPS_REPEAT), uv).rgb;
+	// Emitted radiance at the point, as material_emission() gives it for the HG0 closest hit (UV1 only).
+	MaterialData mat = rt_entry_material(em.geometry_idx);
+	vec3 emission_tex = vec3(0.0);
+	if ((mat.flags & RT_MAT_FLAG_HAS_EMISSION_TEX) != 0u) {
+		vec2 uv = fetch_uv(geom, i0, i1, i2, bary) * mat.uv1_scale.xy + mat.uv1_offset.xy;
+		emission_tex = textureLod(sampler2D(bindless_textures[nonuniformEXT(rt_texture_index(mat.emission_texture))], SAMPLER_LINEAR_WITH_MIPMAPS_REPEAT), uv, 0.0).rgb;
 	}
-	Le *= scene_data_block.data.emissive_exposure_normalization;
+	vec3 Le = (mat.flags & RT_MAT_FLAG_EMISSION_ADD) != 0u ? mat.emission_color + emission_tex : mat.emission_color * emission_tex;
+	Le *= mat.emission_strength * scene_data_block.data.emissive_exposure_normalization;
 	if (max(Le.r, max(Le.g, Le.b)) <= 0.0) {
 		return vec3(0.0);
 	}
 
 	// Stop the shadow ray just short of the emitter so it doesn't hit itself.
-	if (!lights_trace_shadow_ray(hit_pos, L, dist * 0.999, rng_state)) {
+	vec3 shadow = lights_trace_shadow_ray(hit_pos, L, dist * 0.999, RT_SHADOW_GROUPS_MASK & p_receiver_shadow_mask, rng_state);
+	if (all(lessThanEqual(shadow, vec3(0.0)))) {
 		return vec3(0.0);
 	}
 
@@ -432,11 +498,165 @@ vec3 lights_sample_emissive_mesh(uint mesh_idx, vec3 hit_pos, vec3 N, vec3 V, Ma
 	// Area PDF is 1 / (triangle_count * area); converting to solid angle
 	// multiplies by dist^2 / cos_light.
 	float area = 0.5 * twice_area;
-	return (brdf_diffuse + brdf_specular) * Le * (cos_light * float(em.primitive_count) * area / dist_sq);
+	return (brdf_diffuse + brdf_specular) * Le * shadow * (cos_light * float(em.primitive_count) * area / dist_sq);
 }
 
-// Evaluate direct lighting using NEE with stochastic light selection.
-// Selects one light by resampled importance sampling (lights_selection_weight).
+// gather_lights() packs every directional light before the positional ones.
+uint lights_directional_count(uint light_count) {
+	uint count = 0u;
+	while (count < light_count && lights_get_type(count) == RT_LIGHT_TYPE_DIRECTIONAL) {
+		count++;
+	}
+	return count;
+}
+
+// Selects one light of rt_light_buffer[first, first + count) or, with p_mesh_count > 0, of those and the
+// emissive meshes (r_idx >= first + count picks mesh r_idx - first - count). Returns false if none can add light.
+// Fork: by resampled importance sampling over lights_selection_weight() (PATHTRACER_TESTING.md B3: uniform
+// selection picked a far spot light as often as the sun and left directly lit pixels black), keeping
+// NVIDIA's light_cull_mask test. With few candidates every one is weighed; with many, RT_LIGHT_RESERVOIR_SIZE
+// random ones. Emissive meshes join the candidates (step 6).
+bool lights_select(vec3 hit_pos, vec3 N, bool p_two_sided, uint first, uint count, uint p_mesh_count, uint instance_layers,
+		inout uint rng_state, out uint r_idx, out float r_select_pdf) {
+	r_idx = first;
+	r_select_pdf = 1.0;
+	const uint total_count = count + p_mesh_count;
+	if (total_count == 0u) {
+		return false;
+	}
+
+	const bool enumerate_all = total_count <= uint(RT_LIGHT_RESERVOIR_SIZE);
+	const uint candidate_count = enumerate_all ? total_count : uint(RT_LIGHT_RESERVOIR_SIZE);
+	float weight_sum = 0.0;
+	float selected_weight = 0.0;
+
+	for (uint i = 0u; i < candidate_count; i++) {
+		uint c = enumerate_all ? i : min(uint(rand(rng_state) * float(total_count)), total_count - 1u);
+		float w = 0.0;
+		if (c < count) {
+			RTLightData light = lights_get(first + c);
+			// light_cull_mask: the light only affects intersecting layers.
+			if ((light.light_masks & instance_layers & 0xFFFFFu) != 0u) {
+				w = lights_selection_weight(light, hit_pos, N, p_two_sided);
+			}
+		} else {
+			w = lights_mesh_selection_weight(rt_emissive_meshes[c - count], hit_pos, N);
+		}
+		if (w <= 0.0) {
+			continue;
+		}
+		weight_sum += w;
+		if (rand(rng_state) * weight_sum < w) {
+			r_idx = first + c;
+			selected_weight = w;
+		}
+	}
+
+	if (weight_sum <= 0.0) {
+		return false;
+	}
+
+	// RIS with uniformly drawn candidates: the effective selection PDF is
+	// w / (total_count / candidate_count * weight_sum). With enumerate_all this
+	// is exactly w / weight_sum.
+	r_select_pdf = selected_weight * float(candidate_count) / (float(total_count) * weight_sum);
+	return true;
+}
+
+// Unweighted contribution of one omni or spot light, one shadow ray.
+vec3 lights_evaluate_positional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V, MaterialProperties material,
+		inout uint rng_state, bool is_indirect_bounce, uint p_receiver_shadow_mask) {
+	vec3 to_light = light.position - hit_pos;
+	float dist_sq = dot(to_light, to_light);
+
+	// Early out: outside max range.
+	if (light.max_range_squared != 0.0 && dist_sq > light.max_range_squared) {
+		return vec3(0.0);
+	}
+
+	float dist = sqrt(dist_sq);
+	vec3 L;
+	float shadow_dist;
+
+	if (light.radius <= 0.01) {
+		// True point light: exact direction.
+		L = to_light / max(dist, 0.0001);
+		shadow_dist = dist;
+	} else {
+		// Sphere light: cone sampling for soft shadows.
+		LightSample ls = lights_prepare_sample(hit_pos, light);
+		float light_pdf;
+		L = lights_sample_cone(ls, rand2(rng_state), light_pdf);
+		float t_center = dot(to_light, L);
+		vec3 perp = to_light - t_center * L;
+		float perp_sq = dot(perp, perp);
+		float dt = sqrt(max(0.0, light.radius * light.radius - perp_sq));
+		shadow_dist = max(0.0, t_center - dt);
+	}
+
+	// Spot cone early-out.
+	float spot_atten = 1.0;
+	if (light.type == RT_LIGHT_TYPE_SPOT) {
+		float one_minus_scos = 1.0 + dot(L, lights_rotate(light.orientation, vec3(0.0, 0.0, -1.0)));
+		if (one_minus_scos >= light.one_minus_cos_spot) {
+			return vec3(0.0);
+		}
+		float spot_rim = max(1e-4, one_minus_scos / light.one_minus_cos_spot);
+		spot_atten = 1.0 - pow(spot_rim, light.inv_spot_attenuation);
+	}
+
+	// From the light center, as in raster, so area lights keep a sharp projection.
+	vec3 projector_color = lights_projector_color(light, -to_light / max(dist, 0.0001));
+	if (all(lessThanEqual(projector_color, vec3(0.0)))) {
+		return vec3(0.0);
+	}
+
+	vec3 shadow_transmittance = lights_shadow_transmittance(light, hit_pos, L, shadow_dist, p_receiver_shadow_mask, rng_state);
+
+	// Evaluate BRDF (diffuse incl. backlight, specular separately for specular_amount control).
+	vec3 brdf_diffuse, brdf_specular;
+	evalCombinedBRDFSeparate(N, L, V, material, brdf_diffuse, brdf_specular);
+
+	// Distance attenuation.
+	LightSample ls_atten;
+	ls_atten.distance_sq = dist_sq;
+	float atten = lights_get_attenuation(ls_atten, light.inv_max_range, light.attenuation) * spot_atten;
+
+	float spec_mul = lights_get_specular_multiplier(light.specular_amount, material.roughness);
+	vec3 brdf_value = brdf_diffuse + brdf_specular * spec_mul;
+
+	float indirect_mul = is_indirect_bounce ? light.indirect_energy : 1.0;
+
+	// NdotL is already included in brdf_value.
+	return brdf_value * light.emission * projector_color * shadow_transmittance * atten * indirect_mul;
+}
+
+// Unweighted contribution of one directional light, one shadow ray.
+vec3 lights_evaluate_directional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V, MaterialProperties material,
+		inout uint rng_state, bool is_indirect_bounce, uint p_receiver_shadow_mask) {
+	LightSample ls = lights_prepare_sample(hit_pos, light);
+	float light_pdf;
+	vec3 L = lights_sample_cone(ls, rand2(rng_state), light_pdf);
+
+	if (dot(N, L) <= 0.0 && !godotShadesBackfacingLight(material)) {
+		return vec3(0.0);
+	}
+
+	vec3 shadow_transmittance = lights_shadow_transmittance(light, hit_pos, L, ls.max_distance, p_receiver_shadow_mask, rng_state);
+
+	vec3 brdf_diffuse, brdf_specular;
+	evalCombinedBRDFSeparate(N, L, V, material, brdf_diffuse, brdf_specular);
+
+	float spec_mul = lights_get_specular_multiplier(light.specular_amount, material.roughness);
+	vec3 brdf_value = brdf_diffuse + brdf_specular * spec_mul;
+
+	float indirect_mul = is_indirect_bounce ? light.indirect_energy : 1.0;
+
+	return brdf_value * light.emission * shadow_transmittance * indirect_mul;
+}
+
+// NEE with one shadow ray to a single light selected among all lights.
+// Fork: and among p_mesh_count emissive meshes (PATHTRACER_TESTING.md step 6).
 vec3 lights_evaluate_direct_lighting(
 		vec3 hit_pos,
 		vec3 N,
@@ -445,141 +665,58 @@ vec3 lights_evaluate_direct_lighting(
 		inout uint rng_state,
 		bool is_indirect_bounce,
 		uint light_count,
-		uint mesh_count) {
-	// Candidates 0..light_count-1 are analytic lights, the rest emissive meshes.
-	const uint total_count = light_count + mesh_count;
-	if (total_count == 0u) {
+		uint instance_layers,
+		uint p_receiver_shadow_mask,
+		uint p_mesh_count) {
+	uint idx;
+	float select_pdf;
+	if (!lights_select(hit_pos, N, godotShadesBackfacingLight(material), 0u, light_count, p_mesh_count, instance_layers, rng_state, idx, select_pdf)) {
 		return vec3(0.0);
 	}
 
-	// Pick one light with probability proportional to its estimated unshadowed
-	// contribution (resampled importance sampling). With few lights every light
-	// is a candidate; with many, RT_LIGHT_RESERVOIR_SIZE random candidates.
-	// Uniform selection used to pick a far spot light as often as the sun, which
-	// left directly lit pixels black when the sun was never picked.
-	const bool enumerate_all = total_count <= uint(RT_LIGHT_RESERVOIR_SIZE);
-	const uint candidate_count = enumerate_all ? total_count : uint(RT_LIGHT_RESERVOIR_SIZE);
-	float weight_sum = 0.0;
-	float selected_weight = 0.0;
-	uint selected_idx = 0u;
-
-	for (uint i = 0u; i < candidate_count; i++) {
-		uint idx = enumerate_all ? i : min(uint(rand(rng_state) * float(total_count)), total_count - 1u);
-		float w = (idx < light_count)
-				? lights_selection_weight(rt_lights[idx], hit_pos, N)
-				: lights_mesh_selection_weight(rt_emissive_meshes[idx - light_count], hit_pos, N);
-		if (w <= 0.0) {
-			continue;
-		}
-		weight_sum += w;
-		if (rand(rng_state) * weight_sum < w) {
-			selected_idx = idx;
-			selected_weight = w;
-		}
+	if (idx >= light_count) {
+		return lights_sample_emissive_mesh(idx - light_count, hit_pos, N, V, material, p_receiver_shadow_mask, rng_state) / max(select_pdf, 1e-10);
 	}
 
-	if (weight_sum <= 0.0) {
-		return vec3(0.0);
+	RTLightData light = lights_get(idx);
+	vec3 contribution;
+	if (light.type == RT_LIGHT_TYPE_DIRECTIONAL) {
+		contribution = lights_evaluate_directional(light, hit_pos, N, V, material,
+				rng_state, is_indirect_bounce, p_receiver_shadow_mask);
+	} else {
+		contribution = lights_evaluate_positional(light, hit_pos, N, V, material,
+				rng_state, is_indirect_bounce, p_receiver_shadow_mask);
 	}
+	return contribution / max(select_pdf, 1e-10);
+}
 
-	// RIS with uniformly drawn candidates: the effective selection PDF is
-	// w / (total_count / candidate_count * weight_sum). With enumerate_all this
-	// is exactly w / weight_sum.
-	float light_select_pdf = selected_weight * float(candidate_count) / (float(total_count) * weight_sum);
+// NEE with up to two shadow rays: one to a directional light and one to a
+// positional light, each selected within its own group.
+vec3 lights_evaluate_direct_lighting_per_group(
+		vec3 hit_pos,
+		vec3 N,
+		vec3 V,
+		MaterialProperties material,
+		inout uint rng_state,
+		bool is_indirect_bounce,
+		uint light_count,
+		uint instance_layers,
+		uint p_receiver_shadow_mask) {
+	vec3 result = vec3(0.0);
+	uint directional_count = lights_directional_count(light_count);
 
-	if (selected_idx >= light_count) {
-		return lights_sample_emissive_mesh(selected_idx - light_count, hit_pos, N, V, material, rng_state) / max(light_select_pdf, 1e-10);
+	uint idx;
+	float select_pdf;
+	bool two_sided = godotShadesBackfacingLight(material);
+	if (lights_select(hit_pos, N, two_sided, 0u, directional_count, 0u, instance_layers, rng_state, idx, select_pdf)) {
+		vec3 contribution = lights_evaluate_directional(lights_get(idx), hit_pos, N, V, material,
+				rng_state, is_indirect_bounce, p_receiver_shadow_mask);
+		result += contribution / max(select_pdf, 1e-10);
 	}
-
-	RTLightData light = rt_lights[selected_idx];
-	vec2 u = rand2(rng_state);
-
-	// === POSITIONAL LIGHT PATH (omni + spot) ===
-	if (light.type == RT_LIGHT_TYPE_OMNI || light.type == RT_LIGHT_TYPE_SPOT) {
-		vec3 to_light = light.position - hit_pos;
-		float dist_sq = dot(to_light, to_light);
-
-		// Early out: outside max range.
-		if (light.max_range_squared != 0.0 && dist_sq > light.max_range_squared) {
-			return vec3(0.0);
-		}
-
-		float dist = sqrt(dist_sq);
-		vec3 L;
-		float shadow_dist;
-
-		if (light.radius <= 0.01) {
-			// True point light: exact direction.
-			L = to_light / max(dist, 0.0001);
-			shadow_dist = dist;
-		} else {
-			// Sphere light: cone sampling for soft shadows.
-			LightSample ls = lights_prepare_sample(hit_pos, light);
-			float light_pdf;
-			L = lights_sample_cone(ls, u, light_pdf);
-			float t_center = dot(to_light, L);
-			vec3 perp = to_light - t_center * L;
-			float perp_sq = dot(perp, perp);
-			float dt = sqrt(max(0.0, light.radius * light.radius - perp_sq));
-			shadow_dist = max(0.0, t_center - dt);
-		}
-
-		// Spot cone early-out.
-		float spot_atten = 1.0;
-		if (light.type == RT_LIGHT_TYPE_SPOT) {
-			float scos = dot(-L, light.spot_direction);
-			if (scos <= light.cos_spot_angle) {
-				return vec3(0.0);
-			}
-			float spot_rim = max(1e-4, (1.0 - scos) / (1.0 - light.cos_spot_angle));
-			spot_atten = 1.0 - pow(spot_rim, light.inv_spot_attenuation);
-		}
-
-		if (!lights_trace_shadow_ray(hit_pos, L, shadow_dist, rng_state)) {
-			return vec3(0.0);
-		}
-
-		// Evaluate BRDF (diffuse + specular separately for specular_amount control).
-		vec3 brdf_diffuse, brdf_specular;
-		evalCombinedBRDFSeparate(N, L, V, material, brdf_diffuse, brdf_specular);
-
-		// Distance attenuation.
-		LightSample ls_atten;
-		ls_atten.distance_sq = dist_sq;
-		float atten = lights_get_attenuation(ls_atten, light.inv_max_range, light.attenuation) * spot_atten;
-
-		float spec_mul = lights_get_specular_multiplier(light.specular_amount, material.roughness);
-		vec3 brdf_value = brdf_diffuse + brdf_specular * spec_mul;
-
-		float indirect_mul = is_indirect_bounce ? light.indirect_energy : 1.0;
-
-		// NdotL is already included in brdf_value (evalLambertian/evalMicrofacet bake it in).
-		vec3 contribution = brdf_value * light.emission * atten * indirect_mul;
-		return contribution / max(light_select_pdf, 1e-10);
+	if (lights_select(hit_pos, N, two_sided, directional_count, light_count - directional_count, 0u, instance_layers, rng_state, idx, select_pdf)) {
+		vec3 contribution = lights_evaluate_positional(lights_get(idx), hit_pos, N, V, material,
+				rng_state, is_indirect_bounce, p_receiver_shadow_mask);
+		result += contribution / max(select_pdf, 1e-10);
 	}
-	// === CONE LIGHT PATH (directional) ===
-	else {
-		LightSample ls = lights_prepare_sample(hit_pos, light);
-		float light_pdf;
-		vec3 L = lights_sample_cone(ls, u, light_pdf);
-
-		float NdotL = dot(N, L);
-		if (NdotL <= 0.0) {
-			return vec3(0.0);
-		}
-
-		if (!lights_trace_shadow_ray(hit_pos, L, ls.max_distance, rng_state)) {
-			return vec3(0.0);
-		}
-
-		vec3 brdf_diffuse, brdf_specular;
-		evalCombinedBRDFSeparate(N, L, V, material, brdf_diffuse, brdf_specular);
-
-		float spec_mul = lights_get_specular_multiplier(light.specular_amount, material.roughness);
-		vec3 brdf_value = brdf_diffuse + brdf_specular * spec_mul;
-
-		float indirect_mul = is_indirect_bounce ? light.indirect_energy : 1.0;
-
-		return brdf_value * light.emission * indirect_mul / max(light_select_pdf, 1e-10);
-	}
+	return result;
 }

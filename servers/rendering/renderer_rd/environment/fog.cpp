@@ -307,20 +307,18 @@ ALBEDO = vec3(1.0);
 		if (p_is_using_radiance_octmap_array) {
 			defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY \n";
 		}
+		volumetric_fog.process_shader_defines = defines;
+
 		Vector<ShaderRD::VariantDefine> volumetric_fog_modes;
-		int shader_group = 0;
-		for (int vk_memory_model = 0; vk_memory_model < 2; vk_memory_model++) {
-			for (int no_atomics = 0; no_atomics < 2; no_atomics++) {
-				String base_define = vk_memory_model ? "\n#define USE_VULKAN_MEMORY_MODEL" : "";
-				base_define += no_atomics ? "\n#define NO_IMAGE_ATOMICS" : "";
-				volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_DENSITY\n", false));
-				volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_DENSITY\n#define ENABLE_SDFGI\n", false));
-				volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_FILTER\n", false));
-				volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_FOG\n", false));
-				volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_COPY\n", false));
-				volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_DENSITY\n#define ENABLE_DDGI\n", false));
-				shader_group++;
-			}
+		for (int shader_group = 0; shader_group < VolumetricFogShader::SHADER_GROUP_MAX; shader_group++) {
+			String base_define = get_process_shader_group_define(shader_group);
+			volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_DENSITY\n", false));
+			volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_DENSITY\n#define ENABLE_SDFGI\n", false));
+			volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_FILTER\n", false));
+			volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_FOG\n", false));
+			volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_COPY\n", false));
+			// Fork: the DDGI-lit density pass (VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY_WITH_DDGI), last in each group.
+			volumetric_fog_modes.push_back(ShaderRD::VariantDefine(shader_group, base_define + "\n#define MODE_DENSITY\n#define ENABLE_DDGI\n", false));
 		}
 
 		volumetric_fog.process_shader.initialize(volumetric_fog_modes, defines);
@@ -332,6 +330,21 @@ ALBEDO = vec3(1.0);
 		}
 		volumetric_fog.params_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(VolumetricFogShader::ParamsUBO));
 	}
+}
+
+String Fog::get_process_shader_group_define(int p_group) {
+	bool vk_memory_model = p_group == VolumetricFogShader::SHADER_GROUP_VULKAN_MEMORY_MODEL || p_group == VolumetricFogShader::SHADER_GROUP_VULKAN_MEMORY_MODEL_NO_ATOMICS;
+	bool no_atomics = p_group == VolumetricFogShader::SHADER_GROUP_NO_ATOMICS || p_group == VolumetricFogShader::SHADER_GROUP_VULKAN_MEMORY_MODEL_NO_ATOMICS;
+	String base_define = vk_memory_model ? "\n#define USE_VULKAN_MEMORY_MODEL" : "";
+	base_define += no_atomics ? "\n#define NO_IMAGE_ATOMICS" : "";
+	return base_define;
+}
+
+Ref<Fog::VolumetricFog> Fog::get_active(RenderSceneBuffersRD *p_render_buffers, RID p_environment) {
+	if (p_render_buffers == nullptr || !p_render_buffers->has_custom_data(RB_SCOPE_FOG) || p_environment.is_null() || !RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_enabled(p_environment)) {
+		return Ref<VolumetricFog>();
+	}
+	return p_render_buffers->get_custom_data(RB_SCOPE_FOG);
 }
 
 void Fog::free_fog_shader() {
@@ -797,6 +810,24 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		RD::get_singleton()->compute_list_end();
 	}
 
+	RID black_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RID shadow_atlas_depth = p_settings.shadow_atlas_depth.is_valid() ? p_settings.shadow_atlas_depth : black_texture;
+	RID directional_shadow_depth = p_settings.directional_shadow_depth.is_valid() ? p_settings.directional_shadow_depth : black_texture;
+	RID sky_rid = RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env);
+	RID radiance_texture = sky_rid.is_valid() ? p_settings.sky->sky_get_radiance_texture_rd(sky_rid) : RID();
+	if (radiance_texture.is_null()) {
+		radiance_texture = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	}
+
+	// Default textures are never freed, so switching to or from them won't invalidate the sets by itself
+	// (e.g. no shadow atlas while path tracing, then back to raster).
+	if (fog->shadow_atlas_depth != shadow_atlas_depth || fog->directional_shadow_depth != directional_shadow_depth || fog->radiance_texture != radiance_texture) {
+		fog->shadow_atlas_depth = shadow_atlas_depth;
+		fog->directional_shadow_depth = directional_shadow_depth;
+		fog->radiance_texture = radiance_texture;
+		fog->sync_gi_dependent_sets_validity(true);
+	}
+
 	bool gi_dependent_sets_valid = fog->sync_gi_dependent_sets_validity();
 	if (!fog->copy_uniform_set.is_null() && !RD::get_singleton()->uniform_set_is_valid(fog->copy_uniform_set)) {
 		fog->copy_uniform_set = RID();
@@ -810,11 +841,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 1;
-			if (p_settings.shadow_atlas_depth.is_null()) {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			} else {
-				u.append_id(p_settings.shadow_atlas_depth);
-			}
+			u.append_id(fog->shadow_atlas_depth);
 
 			uniforms.push_back(u);
 			copy_uniforms.push_back(u);
@@ -824,11 +851,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 2;
-			if (p_settings.directional_shadow_depth.is_valid()) {
-				u.append_id(p_settings.directional_shadow_depth);
-			} else {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			}
+			u.append_id(fog->directional_shadow_depth);
 			uniforms.push_back(u);
 			copy_uniforms.push_back(u);
 		}
@@ -988,9 +1011,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			RD::Uniform u;
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 20;
-			RID radiance_texture = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-			RID sky_texture = RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env).is_valid() ? p_settings.sky->sky_get_radiance_texture_rd(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env)) : RID();
-			u.append_id(sky_texture.is_valid() ? sky_texture : radiance_texture);
+			u.append_id(fog->radiance_texture);
 			uniforms.push_back(u);
 		}
 
@@ -1030,7 +1051,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		}
 	}
 
-	bool using_sdfgi = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_gi_inject(p_settings.env) > 0.0001 && RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_enabled(p_settings.env) && (p_settings.sdfgi.is_valid());
+	bool using_sdfgi = !p_settings.ray_query_shadows && RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_gi_inject(p_settings.env) > 0.0001 && RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_enabled(p_settings.env) && (p_settings.sdfgi.is_valid());
 
 	if (using_sdfgi) {
 		if (fog->sdfgi_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(fog->sdfgi_uniform_set)) {
@@ -1143,7 +1164,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	params.use_temporal_reprojection = fog->has_history && RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
 	params.temporal_blend = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
 
-	RID sky_rid = RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env);
 	if (sky_rid.is_valid()) {
 		float uv_border_size = p_settings.sky->sky_get_uv_border_size(sky_rid);
 		params.sky_border_size[0] = uv_border_size;
@@ -1175,28 +1195,38 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 
-	// DDGI and SDFGI never run in the same view (DDGI skips SDFGI).
-	bool using_ddgi = !using_sdfgi && p_settings.ddgi_data_buffer.is_valid() && p_settings.ddgi_probe_buffer.is_valid() && p_settings.ddgi_irradiance_atlas.is_valid() && p_settings.ddgi_distance_atlas.is_valid();
-	int density_variant = VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY;
-	if (using_sdfgi) {
-		density_variant = VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY_WITH_SDFGI;
-	} else if (using_ddgi) {
-		density_variant = VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY_WITH_DDGI;
-	}
+	// Fork: DDGI and SDFGI never run in the same view (DDGI skips SDFGI). The ray-query
+	// density pass of the path tracer (NVIDIA) takes no GI input, as with SDFGI.
+	bool using_ddgi = !p_settings.ray_query_shadows && !using_sdfgi && p_settings.ddgi_data_buffer.is_valid() && p_settings.ddgi_probe_buffer.is_valid() && p_settings.ddgi_irradiance_atlas.is_valid() && p_settings.ddgi_distance_atlas.is_valid();
 
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, volumetric_fog.process_pipelines[density_variant].get_rid());
+	if (p_settings.ray_query_shadows) {
+		const VolumetricFogRayQueryShadows *rq = p_settings.ray_query_shadows;
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rq->pipeline);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, fog->gi_dependent_sets.process_uniform_set_density, 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rq->uniform_set, 1);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rq->bindless_uniform_set, 2);
+	} else {
+		int density_variant = VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY;
+		if (using_sdfgi) {
+			density_variant = VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY_WITH_SDFGI;
+		} else if (using_ddgi) {
+			density_variant = VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY_WITH_DDGI;
+		}
 
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, fog->gi_dependent_sets.process_uniform_set_density, 0);
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, volumetric_fog.process_pipelines[density_variant].get_rid());
 
-	if (using_sdfgi) {
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, fog->sdfgi_uniform_set, 1);
-	} else if (using_ddgi) {
-		RID shader = volumetric_fog.process_shader.version_get_shader(volumetric_fog.process_shader_version, _get_fog_process_variant(VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY_WITH_DDGI));
-		RD::Uniform u_data(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_settings.ddgi_data_buffer);
-		RD::Uniform u_probes(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_settings.ddgi_probe_buffer);
-		RD::Uniform u_irradiance(RD::UNIFORM_TYPE_TEXTURE, 2, p_settings.ddgi_irradiance_atlas);
-		RD::Uniform u_distance(RD::UNIFORM_TYPE_TEXTURE, 3, p_settings.ddgi_distance_atlas);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache(shader, 1, u_data, u_probes, u_irradiance, u_distance), 1);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, fog->gi_dependent_sets.process_uniform_set_density, 0);
+
+		if (using_sdfgi) {
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, fog->sdfgi_uniform_set, 1);
+		} else if (using_ddgi) {
+			RID shader = volumetric_fog.process_shader.version_get_shader(volumetric_fog.process_shader_version, _get_fog_process_variant(VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_DENSITY_WITH_DDGI));
+			RD::Uniform u_data(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, p_settings.ddgi_data_buffer);
+			RD::Uniform u_probes(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_settings.ddgi_probe_buffer);
+			RD::Uniform u_irradiance(RD::UNIFORM_TYPE_TEXTURE, 2, p_settings.ddgi_irradiance_atlas);
+			RD::Uniform u_distance(RD::UNIFORM_TYPE_TEXTURE, 3, p_settings.ddgi_distance_atlas);
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache(shader, 1, u_data, u_probes, u_irradiance, u_distance), 1);
+		}
 	}
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, fog->width, fog->height, fog->depth);
 	RD::get_singleton()->compute_list_add_barrier(compute_list);
