@@ -444,11 +444,6 @@ public:
 	bool _is_queued_for_deletion : 1; // Set to true by SceneTree::queue_delete().
 
 private:
-#if FORK_BACKEND_EMIT_EARLY_OUT
-	// Fork: mirrors !signal_map.is_empty(). Written (release) only under the signal lock, right after
-	// each signal_map insert and erase; emit_signalp() reads it (acquire) before taking the lock.
-	SafeFlag _signal_map_nonempty;
-#endif // FORK_BACKEND_EMIT_EARLY_OUT
 #ifdef TOOLS_ENABLED
 	bool _edited : 1;
 	uint32_t _edited_version = 0;
