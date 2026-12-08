@@ -659,7 +659,8 @@ RD::PipelineColorBlendState::Attachment MaterialStorage::ShaderData::blend_mode_
 	RD::PipelineColorBlendState::Attachment attachment;
 
 	switch (p_mode) {
-		case BLEND_MODE_MIX: {
+		case BLEND_MODE_MIX:
+		case BLEND_MODE_OIT: { // Fork: raster fallback for OIT (MSAA, multiview, Mobile). The shader writes straight alpha, so it blends as mix.
 			attachment.enable_blend = true;
 			attachment.alpha_blend_op = RD::BLEND_OP_ADD;
 			attachment.color_blend_op = RD::BLEND_OP_ADD;
@@ -704,8 +705,7 @@ RD::PipelineColorBlendState::Attachment MaterialStorage::ShaderData::blend_mode_
 			attachment.src_alpha_blend_factor = RD::BLEND_FACTOR_ONE;
 			attachment.dst_alpha_blend_factor = RD::BLEND_FACTOR_ZERO;
 		} break;
-		case BLEND_MODE_PREMULTIPLIED_ALPHA:
-		case BLEND_MODE_OIT: { // Raster fallback for OIT: premultiplied mix.
+		case BLEND_MODE_PREMULTIPLIED_ALPHA: {
 			attachment.enable_blend = true;
 			attachment.alpha_blend_op = RD::BLEND_OP_ADD;
 			attachment.color_blend_op = RD::BLEND_OP_ADD;
