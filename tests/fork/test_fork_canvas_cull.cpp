@@ -258,4 +258,95 @@ TEST_CASE("[Fork][CanvasCull] A chunk with a storage-backed rect matches the ora
 	check_tree(3000, 1500);
 }
 
+// A child drawn behind a repeat source reads the source's final_transform before the source writes it, so the
+// serial walk gives it last frame's value. Child 1,500 is a repeat source that turns every frame, with a child
+// drawn behind it; child 1,501 in the same chunk has a mesh that updates when visible, so the chunk falls back to
+// the serial walk every frame. The behind child's rect must use the transform from before the render (code
+// review WR-02: a chunk that culled the source before falling back handed the re-cull this frame's value).
+TEST_CASE("[Fork][CanvasCull] A behind child of a turning repeat source reads last frame's transform") {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	REQUIRE(rs != nullptr);
+	REQUIRE(RSG::canvas != nullptr);
+	MESSAGE("FORK_BACKEND_CANVAS_CULL_SPLIT=", FORK_BACKEND_CANVAS_CULL_SPLIT);
+
+	LocalVector<RID> items;
+	const RID canvas = rs->canvas_create();
+	const RID parent = rs->canvas_item_create();
+	items.push_back(parent);
+	rs->canvas_item_set_parent(parent, canvas);
+	rs->canvas_item_set_transform(parent, Transform2D(0.0, Vector2(10, 20)));
+	RID source;
+	RID behind;
+	const RID mesh = rs->mesh_create();
+	for (int i = 0; i < 3000; i++) {
+		const RID child = rs->canvas_item_create();
+		items.push_back(child);
+		rs->canvas_item_set_parent(child, parent);
+		rs->canvas_item_set_draw_index(child, i);
+		rs->canvas_item_set_transform(child, Transform2D(0.0, Vector2((i % 80) * 31.0, (i / 80) * 17.0)));
+		rs->canvas_item_add_rect(child, Rect2(-2, -2, 4, 4), Color(1, 1, 1));
+		if (i == 1500) {
+			source = child;
+			rs->canvas_set_item_repeat(child, Point2(40, 30), 2);
+			behind = rs->canvas_item_create();
+			items.push_back(behind);
+			rs->canvas_item_set_parent(behind, child);
+			rs->canvas_item_set_draw_behind_parent(behind, true);
+			rs->canvas_item_set_transform(behind, Transform2D(0.0, Vector2(6, 4)));
+			rs->canvas_item_add_rect(behind, Rect2(0, 0, 3, 3), Color(1, 1, 1));
+		} else if (i == 1501) {
+			rs->canvas_item_add_mesh(child, mesh);
+			rs->canvas_item_set_update_when_visible(child, true);
+		}
+	}
+
+	RendererCanvasCull::Canvas *canvas_ptr = RSG::canvas->canvas_owner.get_or_null(canvas);
+	REQUIRE(canvas_ptr != nullptr);
+	const Item *parent_item = RSG::canvas->canvas_item_owner.get_or_null(parent);
+	const Item *source_item = RSG::canvas->canvas_item_owner.get_or_null(source);
+	const Item *behind_item = RSG::canvas->canvas_item_owner.get_or_null(behind);
+	REQUIRE(parent_item != nullptr);
+	REQUIRE(source_item != nullptr);
+	REQUIRE(behind_item != nullptr);
+
+	// The rect of _cull_canvas_item() for the behind child, with p_source_xform as the repeat source's transform.
+	const Rect2 clip(0, 0, 1920, 1080);
+	auto behind_rect = [&](const Transform2D &p_source_xform) {
+		const Transform2D final_xform = ((Transform2D() * parent_item->xform_curr) * source_item->xform_curr) * behind_item->xform_curr;
+		const Point2 repeat_size = source_item->repeat_size;
+		const int repeat_times = source_item->repeat_times;
+		Rect2 global_rect = final_xform.xform(behind_item->get_rect());
+		Rect2 corner_rect = global_rect;
+		corner_rect.position -= p_source_xform.basis_xform((repeat_times / 2) * repeat_size);
+		global_rect = corner_rect;
+		const Size2 size_x_offset = p_source_xform.basis_xform(repeat_times * Size2(repeat_size.x, 0));
+		corner_rect.position += size_x_offset;
+		global_rect = global_rect.merge(corner_rect);
+		corner_rect.position += p_source_xform.basis_xform(repeat_times * Size2(0, repeat_size.y));
+		global_rect = global_rect.merge(corner_rect);
+		corner_rect.position -= size_x_offset;
+		global_rect = global_rect.merge(corner_rect);
+		global_rect.position += clip.position;
+		global_rect.position -= clip.position;
+		return global_rect;
+	};
+
+	for (int pass = 0; pass < 3; pass++) {
+		rs->canvas_item_set_transform(source, Transform2D(0.3 * (pass + 1), Vector2(600, 300)));
+		const Transform2D last_frame = source_item->final_transform;
+		RSG::canvas->render_canvas(RID(), canvas_ptr, Transform2D(), nullptr, nullptr, clip, RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED, false, false, 0xFFFFFFFF);
+
+		const Transform2D this_frame = (Transform2D() * parent_item->xform_curr) * source_item->xform_curr;
+		CHECK(source_item->final_transform == this_frame);
+		REQUIRE(behind_rect(last_frame) != behind_rect(this_frame)); // The case can tell the two apart.
+		CHECK_MESSAGE(behind_item->global_rect_cache == behind_rect(last_frame), "The behind child read this frame's repeat source transform (pass ", pass, ").");
+	}
+
+	for (int i = int(items.size()) - 1; i >= 0; i--) {
+		rs->free_rid(items[i]);
+	}
+	rs->free_rid(canvas);
+	rs->free_rid(mesh);
+}
+
 } // namespace TestForkCanvasCull

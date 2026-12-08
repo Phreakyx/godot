@@ -549,10 +549,12 @@ void RendererCanvasCull::_cull_canvas_item(Item *p_canvas_item, const Transform2
 // Fork: FORK_BACKEND_CANVAS_CULL_SPLIT (fork_backends.h), Phase 5.1 gap plan 05.1-08.
 
 // Items a chunk leaves to the drawing thread: a rect that needs a storage query (mesh, multimesh and
-// particles rects update shared caches, and a dirty multimesh updates GPU buffers), and canvas groups.
+// particles rects update shared caches, and a dirty multimesh updates GPU buffers), canvas groups, and
+// repeat sources: their behind children read the source's final_transform before its attach writes it,
+// so a chunk must stop before the source writes anything, or the re-cull would read this frame's value.
 // The fast return of Item::get_rect() needs no query.
 bool RendererCanvasCull::_cull_chunk_needs_serial(const Item *p_item) {
-	if (p_item->canvas_group) {
+	if (p_item->canvas_group || p_item->repeat_source) {
 		return true;
 	}
 	if (p_item->custom_rect || (!p_item->rect_dirty && !p_item->update_when_visible && p_item->skeleton == RID())) {
@@ -636,8 +638,10 @@ void RendererCanvasCull::_cull_children_split(Item **p_child_items, int p_child_
 		chunk.touched_z.clear();
 
 		if (chunk.serial) {
-			// Every write of the walk is a function of the frame's inputs, so culling the range again gives what
-			// the serial walk gives; the chunk's lists, notifiers and requests are dropped.
+			// The chunk stopped before any item that writes state another item reads earlier in the same walk
+			// (a repeat source's final_transform, read by its behind children). Every other write of the walk
+			// is a function of the frame's inputs, so culling the range again gives what the serial walk gives;
+			// the chunk's lists, notifiers and requests are dropped.
 			chunk.notifiers.clear();
 			chunk.redraws = 0;
 			chunk.serial = false;
