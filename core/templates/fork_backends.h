@@ -163,3 +163,22 @@
 #if !(FORK_BACKEND_CANVAS_CULL_SPLIT == 0 || FORK_BACKEND_CANVAS_CULL_SPLIT == 1)
 #error "FORK_BACKEND_CANVAS_CULL_SPLIT must be 0 or 1."
 #endif
+
+// Phase 5.1 lock stack (D-12, gap plan 05.1-09): the umbrella for its parts below. Each part defaults
+// to the umbrella and can be set on its own with -Defines.
+// 0: upstream's code. 1: the stack.
+#ifndef FORK_BACKEND_LOCK_STACK
+#define FORK_BACKEND_LOCK_STACK 0
+#endif
+#if !(FORK_BACKEND_LOCK_STACK == 0 || FORK_BACKEND_LOCK_STACK == 1)
+#error "FORK_BACKEND_LOCK_STACK must be 0 or 1."
+#endif
+
+// Signal emission early-out (gap plan 05.1-09): Object::emit_signalp returns before the signal lock
+// when the object's signal map is empty, read through an atomic mirror kept under the lock.
+#ifndef FORK_BACKEND_EMIT_EARLY_OUT
+#define FORK_BACKEND_EMIT_EARLY_OUT FORK_BACKEND_LOCK_STACK
+#endif
+#if !(FORK_BACKEND_EMIT_EARLY_OUT == 0 || FORK_BACKEND_EMIT_EARLY_OUT == 1)
+#error "FORK_BACKEND_EMIT_EARLY_OUT must be 0 or 1."
+#endif

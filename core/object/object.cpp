@@ -1238,6 +1238,10 @@ void Object::add_user_signal(const MethodInfo &p_signal) {
 	SignalData s;
 	s.user = p_signal;
 	signal_map[p_signal.name] = s;
+#if FORK_BACKEND_EMIT_EARLY_OUT
+	// Fork: FORK_BACKEND_EMIT_EARLY_OUT (fork_backends.h), Phase 5.1 gap plan 05.1-09.
+	_signal_map_nonempty.set_to(!signal_map.is_empty());
+#endif // FORK_BACKEND_EMIT_EARLY_OUT
 }
 
 bool Object::_has_user_signal(const StringName &p_name) const {
@@ -1261,6 +1265,10 @@ void Object::_remove_user_signal(const StringName &p_name) {
 
 		slots_to_disconnect = std::move(s->slot_map);
 		signal_map.erase(p_name);
+#if FORK_BACKEND_EMIT_EARLY_OUT
+		// Fork: FORK_BACKEND_EMIT_EARLY_OUT (fork_backends.h), Phase 5.1 gap plan 05.1-09.
+		_signal_map_nonempty.set_to(!signal_map.is_empty());
+#endif // FORK_BACKEND_EMIT_EARLY_OUT
 	}
 
 	for (const KeyValue<Callable, SignalData::Slot> &slot_kv : slots_to_disconnect) {
@@ -1304,6 +1312,22 @@ Error Object::emit_signalp(const StringName &p_name, const Variant **p_args, int
 	if (_block_signals) {
 		return ERR_CANT_ACQUIRE_RESOURCE; //no emit, signals blocked
 	}
+
+#if FORK_BACKEND_EMIT_EARLY_OUT
+	// Fork: FORK_BACKEND_EMIT_EARLY_OUT (fork_backends.h), Phase 5.1 gap plan 05.1-09.
+	// An empty signal map has no slot to copy: return what the locked path returns for a missing
+	// entry, without taking the lock. A connect that happens before this emit has published the flag
+	// (release under the lock, acquire here); a racing connect may or may not be seen, as with the lock.
+	if (!_signal_map_nonempty.is_set()) {
+#ifdef DEBUG_ENABLED
+		const GDType::Member *member = get_gdtype().members().getptr(p_name);
+		bool signal_is_valid = member && member->type == GDType::Member::Type::SIGNAL;
+		//check in script
+		ERR_FAIL_COND_V_MSG(!signal_is_valid && script_instance && !script_instance->get_script()->has_script_signal(p_name), ERR_UNAVAILABLE, vformat("Can't emit non-existing signal \"%s\".", p_name));
+#endif
+		return ERR_UNAVAILABLE;
+	}
+#endif // FORK_BACKEND_EMIT_EARLY_OUT
 
 	constexpr int MAX_SLOTS_ON_STACK = 5;
 	// Don't default initialize the Callable objects on the stack, just reserve the space - we'll memnew_placement() them later.
@@ -1666,6 +1690,10 @@ Error Object::connect(const StringName &p_signal, const Callable &p_callable, ui
 
 		signal_map[p_signal] = SignalData();
 		s = &signal_map[p_signal];
+#if FORK_BACKEND_EMIT_EARLY_OUT
+		// Fork: FORK_BACKEND_EMIT_EARLY_OUT (fork_backends.h), Phase 5.1 gap plan 05.1-09.
+		_signal_map_nonempty.set_to(!signal_map.is_empty());
+#endif // FORK_BACKEND_EMIT_EARLY_OUT
 	}
 
 	//compare with the base callable, so binds can be ignored
@@ -1778,6 +1806,10 @@ bool Object::_disconnect(const StringName &p_signal, const Callable &p_callable,
 	if (s->slot_map.is_empty() && member && member->type == GDType::Member::Type::SIGNAL) {
 		//not user signal, delete
 		signal_map.erase(p_signal);
+#if FORK_BACKEND_EMIT_EARLY_OUT
+		// Fork: FORK_BACKEND_EMIT_EARLY_OUT (fork_backends.h), Phase 5.1 gap plan 05.1-09.
+		_signal_map_nonempty.set_to(!signal_map.is_empty());
+#endif // FORK_BACKEND_EMIT_EARLY_OUT
 	}
 
 	return true;
@@ -2461,6 +2493,11 @@ Object::~Object() {
 		}
 
 		signal_map.erase(E.key);
+#if FORK_BACKEND_EMIT_EARLY_OUT
+		// Fork: FORK_BACKEND_EMIT_EARLY_OUT (fork_backends.h), Phase 5.1 gap plan 05.1-09. No lock in the
+		// destructor: no other thread may use an object being destroyed.
+		_signal_map_nonempty.set_to(!signal_map.is_empty());
+#endif // FORK_BACKEND_EMIT_EARLY_OUT
 	}
 
 	// Disconnect signals that connect to this object.
