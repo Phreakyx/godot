@@ -54,6 +54,7 @@
 // Phase 5.1 deleted: lstack, the lock stack (emission early-out), which did not pass on
 // scene:reparent:10000 frame_ms_p50 (-8.51%, 11 wins of 11, within the 9.09% floor) (code last at
 // 334ca9ba84).
+// Phase 5.1 accepted the transfer-worker trim after a real unload, default 1 (D021).
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -172,8 +173,9 @@
 // idle worker's staging buffer over 64 KB. 1 frees it only when it was created before the last
 // RenderingDevice::retire_transfer_staging_buffers() call (a GPU instance table shrink: a large scene
 // unloaded). The size threshold candidate of 05.1-02 (FORK_BACKEND_TRANSFER_TRIM) was never built.
+// Default 1 on every platform since Phase 5.1 (D021).
 #ifndef FORK_BACKEND_TRANSFER_TRIM_UNLOAD
-#define FORK_BACKEND_TRANSFER_TRIM_UNLOAD 0
+#define FORK_BACKEND_TRANSFER_TRIM_UNLOAD 1
 #endif
 #if !(FORK_BACKEND_TRANSFER_TRIM_UNLOAD == 0 || FORK_BACKEND_TRANSFER_TRIM_UNLOAD == 1)
 #error "FORK_BACKEND_TRANSFER_TRIM_UNLOAD must be 0 or 1."
