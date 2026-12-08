@@ -50,6 +50,7 @@
 // platform (D018). Phase 5.3 deleted: xform, the global-transform loop, which gained nothing
 // (D018, code last at 52a6a29d25).
 // Phase 5.2 accepted the inline BVH sign test, default 1 on every platform (D019).
+// Phase 5.1 accepted the canvas cull split, default 1 (D020).
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
 // Seam self-test: proves a define reaches every translation unit and the suffixed binary.
@@ -155,9 +156,9 @@
 // Canvas cull split (Phase 5.1 gap plan 05.1-08): the children of a large canvas item (no y-sort, no
 // canvas group) culled on the WorkerThreadPool in contiguous chunks, each with its own z lists, merged
 // in chunk order. Draw list order, transforms and the visibility notifier order are unchanged.
-// 0: upstream's serial walk. 1: the split. Default 0 until judged.
+// 0: upstream's serial walk. 1: the split. Default 1 on every platform since Phase 5.1 (D020).
 #ifndef FORK_BACKEND_CANVAS_CULL_SPLIT
-#define FORK_BACKEND_CANVAS_CULL_SPLIT 0
+#define FORK_BACKEND_CANVAS_CULL_SPLIT 1
 #endif
 #if !(FORK_BACKEND_CANVAS_CULL_SPLIT == 0 || FORK_BACKEND_CANVAS_CULL_SPLIT == 1)
 #error "FORK_BACKEND_CANVAS_CULL_SPLIT must be 0 or 1."
