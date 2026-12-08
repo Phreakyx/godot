@@ -7778,13 +7778,19 @@ void RenderingDevice::_wait_for_transfer_workers() {
 }
 
 // A worker's staging buffer is sized for the largest transfer it ever made
-// (the next power of two), so one large buffer or texture created with data
-// kept that much CPU-visible memory for good. Every 60 frames: a worker with
-// no new operation for 5 checks (300 frames) and a staging buffer over 64 KB
-// frees it. The next transfer creates one of the size it needs.
-// With FORK_BACKEND_TRANSFER_TRIM_UNLOAD 1 the buffer must also predate the last
-// retire_transfer_staging_buffers() (a large scene unloaded), so a level that
-// streams nothing out keeps it and pays no free and recreate in play.
+// (the next power of two). Every 60 frames: a worker with no new operation for
+// 5 checks (300 frames) and a staging buffer over 64 KB frees it; the next
+// transfer creates one of the size it needs.
+// With FORK_BACKEND_TRANSFER_TRIM_UNLOAD 0 (OD9) that frees any idle buffer, so
+// one large buffer or texture created with data does not keep that much
+// CPU-visible memory for good.
+// With 1 (the default, D021) this is only a trim after an unload: the buffer must
+// also predate the last retire_transfer_staging_buffers(), whose one caller is a
+// GPU instance table shrink past 16,384 records (a large Forward+ scene
+// unloaded). A level that streams nothing out keeps its buffer and pays no free
+// and recreate in play, but so does everything else: Mobile, 2D, Forward+ with
+// GPU instances off, smaller scenes and texture-heavy unloads keep their largest
+// staging buffer until exit (the coverage limit accepted with D021).
 void RenderingDevice::_trim_transfer_workers() {
 	if (frames_drawn % 60 != 30) {
 		return;
