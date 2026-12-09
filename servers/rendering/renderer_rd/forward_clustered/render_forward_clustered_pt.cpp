@@ -950,6 +950,8 @@ void RenderForwardClusteredPT::_ddgi_process(RenderDataRD *p_render_data, const 
 	// built only by the PT camera pass (build_decal_volumes()), so with the flag
 	// update_uniform_set() fails and DDGI turns off. Probe rays saw no decals before.
 	rt_flags &= ~uint32_t(SceneShaderRaytracing::RT_FLAG_DEBUG_VIS_ENABLED | SceneShaderRaytracing::RT_FLAG_DLSS_RR_ENABLED | SceneShaderRaytracing::RT_FLAG_DECALS_ENABLED);
+	// Fork: DDGI's own pipeline specialization: the shaders drop the camera paths (and the path tracer's drop the probe rays).
+	rt_flags |= SceneShaderRaytracing::RT_FLAG_DDGI_TRACE;
 
 	RD::get_singleton()->draw_command_begin_label("DDGI");
 	RID tlas;

@@ -321,12 +321,12 @@ void dlss_rr_replace_primary_surface(vec3 p_origin, vec3 p_dir, float p_hit_t) {
 
 void main() {
 	// Fork: DDGI dispatches (DDGI.md) trace probe or near-field rays, not camera paths.
-	if (get_rt_param(RT_PARAM_DDGI_TRACE) > 2.5) {
-		ddgi_trace_near_field_rays();
-		return;
-	}
-	if (get_rt_param(RT_PARAM_DDGI_TRACE) > 0.5) {
-		ddgi_trace_probe_rays();
+	if (rt_ddgi_dispatch()) {
+		if (get_rt_param(RT_PARAM_DDGI_TRACE) > 2.5) {
+			ddgi_trace_near_field_rays();
+		} else {
+			ddgi_trace_probe_rays();
+		}
 		return;
 	}
 
@@ -687,8 +687,11 @@ void main() {
 #endif
 
 	// Fork: DDGI probe rays see the sky, or the environment's ambient color when
-	// the background isn't a sky. No fog: it is a camera effect.
-	if (is_ddgi_probe_ray(ps.packed_bounces_flags)) {
+	// the background isn't a sky. No fog: it is a camera effect. Every ray of a
+	// DDGI dispatch that gets here is a probe ray (peels and shadow rays returned
+	// above; with SER, shadow rays never run the miss shader), so the camera miss
+	// below folds away in DDGI's pipeline.
+	if (rt_ddgi_dispatch()) {
 		ps.packed_bounces_flags = set_path_terminated(ps.packed_bounces_flags);
 		vec3 miss_radiance = ddgi.miss_color.rgb;
 		if (ddgi.miss_color.w > 0.5) {

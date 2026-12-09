@@ -197,7 +197,8 @@ rt_material_feedback;
 // Reports a UV footprint to texture streaming.
 void rt_texture_streaming_feedback(uint p_geometry_idx, vec2 p_ddx, vec2 p_ddy) {
 	uint flags = payload.packed_bounces_flags;
-	if (p_ddx == vec2(0.0) || !is_sample_zero(flags) || (flags & GUIDE_RAY_FLAG) != 0u) {
+	// Fork: DDGI dispatches (DDGI.md) carry no sample 0 ray; the specialization folds this away there.
+	if (rt_ddgi_dispatch() || p_ddx == vec2(0.0) || !is_sample_zero(flags) || (flags & GUIDE_RAY_FLAG) != 0u) {
 		return;
 	}
 	uint slot = geometries[p_geometry_idx].material_feedback_index;
@@ -224,7 +225,8 @@ void rt_store_ndc_depth(vec3 hit_pos) {
 // Write NDC depth for primary ray hits (bounce 0, sample 0 only).
 // Peel rays defer to the dominant-layer logic in shade_and_bounce.
 void write_primary_hit_depth(vec3 hit_pos) {
-	if (get_total_bounces(payload.packed_bounces_flags) == 0u && is_sample_zero(payload.packed_bounces_flags) &&
+	// Fork: !rt_ddgi_dispatch(): DDGI dispatches (DDGI.md) trace no primary rays; folded away there.
+	if (!rt_ddgi_dispatch() && get_total_bounces(payload.packed_bounces_flags) == 0u && is_sample_zero(payload.packed_bounces_flags) &&
 			(payload.packed_bounces_flags & PEEL_RAY_FLAG) == 0u) {
 		rt_store_ndc_depth(hit_pos);
 	}
@@ -311,7 +313,8 @@ void rt_store_velocity(vec3 hit_pos) {
 // Write motion vectors for primary ray hits (bounce 0, sample 0 only).
 // Peel rays defer to the dominant-layer logic in shade_and_bounce.
 void write_primary_hit_velocity(vec3 hit_pos) {
-	if (get_total_bounces(payload.packed_bounces_flags) != 0u || !is_sample_zero(payload.packed_bounces_flags) ||
+	// Fork: rt_ddgi_dispatch(): DDGI dispatches (DDGI.md) trace no primary rays; folded away there.
+	if (rt_ddgi_dispatch() || get_total_bounces(payload.packed_bounces_flags) != 0u || !is_sample_zero(payload.packed_bounces_flags) ||
 			(payload.packed_bounces_flags & PEEL_RAY_FLAG) != 0u) {
 		return;
 	}
@@ -381,7 +384,7 @@ void apply_segment_fog(float segment_dist, uint mat_flags, bool camera_segment, 
 		return;
 	}
 	// Fork: DDGI dispatches see no fog; it is a camera effect (DDGI.md).
-	if (get_rt_param(RT_PARAM_DDGI_TRACE) > 0.5) {
+	if (rt_ddgi_dispatch()) {
 		return;
 	}
 	if ((RT_FLAGS & RT_FLAG_FOG_ENABLED) == 0u && !(camera_segment && rt_volumetric_fog_enabled())) {
@@ -886,7 +889,7 @@ vec3 shade_local_surface(HitData h, MaterialResult m, vec3 N, vec3 V, bool p_is_
 	uint layers = geometries[h.geometry_idx].layers;
 	uint shadow_mask = rt_receiver_shadow_mask(h.geometry_idx);
 	// Fork: not in DDGI dispatches, whose probes carry the ambient light themselves (DDGI.md).
-	if (RT_GET_MAX_BOUNCES() == 0u && get_rt_param(RT_PARAM_DDGI_TRACE) < 0.5) {
+	if (RT_GET_MAX_BOUNCES() == 0u && !rt_ddgi_dispatch()) {
 		// Direct only: one ray per light group, plus the rasterizer's ambient.
 		lit += lights_evaluate_direct_lighting_per_group(hit_pos_offset, N, V, material,
 				rng_state, p_is_indirect, light_count, layers, shadow_mask);
@@ -1195,7 +1198,8 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 			// Premult reflects at full strength at any alpha, so it always
 			// composites into the RR guides.
 			float dominant_alpha = get_rt_param(RT_PARAM_TRANSPARENCY_DOMINANT_LAYER_ALPHA);
-			bool primary_first_layer = get_total_bounces(ps.packed_bounces_flags) == 0u && is_sample_zero(ps.packed_bounces_flags) &&
+			// Fork: !rt_ddgi_dispatch(): DDGI's peels (DDGI.md) are never primary; folded away there.
+			bool primary_first_layer = !rt_ddgi_dispatch() && get_total_bounces(ps.packed_bounces_flags) == 0u && is_sample_zero(ps.packed_bounces_flags) &&
 					(ps.packed_bounces_flags & PEEL_FIRST_LAYER_FLAG) != 0u;
 			bool dominant = depth_barrier || (dominant_alpha > 0.0 && peel_alpha >= dominant_alpha);
 			if (primary_first_layer && dominant) {
@@ -1222,6 +1226,12 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 			ps.packed_bounces_flags |= PEEL_HAS_CONTINUATION_FLAG;
 		}
 		path_pack(payload, ps);
+		return;
+	}
+
+	// Fork: DDGI (DDGI.md). A DDGI dispatch's closest hits are its probe rays (above) and peel rays; shadow rays
+	// skip the closest hit. Its pipeline drops the camera path shading below.
+	if (rt_ddgi_dispatch()) {
 		return;
 	}
 

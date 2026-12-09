@@ -6003,6 +6003,8 @@ RID RenderRaytracing::update_uniform_set(RTViewportState *p_state, const RenderD
 	_ensure_default_resources();
 	// DDGI probe tracing writes none of the camera outputs: don't allocate them.
 	const bool ddgi_trace = p_ddgi && p_ddgi->trace;
+	// Fork: the shaders tell a DDGI dispatch by its specialization (RT_FLAG_DDGI_TRACE), the mode by RT_PARAM_DDGI_TRACE.
+	ERR_FAIL_COND_V_MSG(ddgi_trace != ((p_rt_flags & SceneShaderRaytracing::RT_FLAG_DDGI_TRACE) != 0), RID(), "DDGI trace dispatches need RT_FLAG_DDGI_TRACE, and only they.");
 
 	// SET 0 indices must match raytracing_common_inc.glsl / scene_raytracing_raygen.glsl / samplers includes.
 	Vector<RD::Uniform> uniforms;

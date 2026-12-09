@@ -87,6 +87,9 @@ public:
 		RT_FLAG_DECALS_ENABLED = (1 << 8), // rendering/pathtracing/max_decals > 0.
 		RT_FLAG_RAY_CONES_ENABLED = (1 << 9),
 		RT_FLAG_RAY_CONE_POSITION_FETCH = (1 << 10),
+		// Fork: DDGI's probe and near-field dispatches (DDGI.md), set only by RenderForwardClusteredPT::_ddgi_process().
+		// The top flag bit, so NVIDIA's new flags don't collide with it.
+		RT_FLAG_DDGI_TRACE = (1 << 25),
 	};
 
 	// Sample count encoding (must match shader RT_SAMPLE_MODE_* defines).
@@ -109,6 +112,7 @@ public:
 	static_assert(RT_SAMPLE_MODE_SHIFT + 2 == RT_MAX_BOUNCES_SHIFT && RT_MAX_BOUNCES_SHIFT + 4 == 32, "Sample mode and bounces occupy the top 6 bits.");
 	static_assert(RT_MAX_BOUNCES_LIMIT <= RT_MAX_BOUNCES_MASK, "Bounce limit must fit the bounce field.");
 	static_assert(uint32_t(RT_FLAG_RAY_CONE_POSITION_FETCH) < (1u << RT_SAMPLE_MODE_SHIFT), "Feature flags must stay below the sample mode field; update when adding flags.");
+	static_assert(uint32_t(RT_FLAG_DDGI_TRACE) < (1u << RT_SAMPLE_MODE_SHIFT) && uint32_t(RT_FLAG_RAY_CONE_POSITION_FETCH) < uint32_t(RT_FLAG_DDGI_TRACE), "Fork: the DDGI flag is the top feature flag.");
 
 	// RT pipeline limits (must match GLSL payload/hit attribute struct sizes).
 	// 1: primary/bounce from raygen

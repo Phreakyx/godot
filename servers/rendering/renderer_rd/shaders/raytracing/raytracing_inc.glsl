@@ -256,7 +256,7 @@ bool is_emissive_sampled(uint packed) {
 	return (packed & EMISSIVE_SAMPLED_FLAG) != 0u;
 }
 
-// Fork: DDGI (DDGI.md). A DDGI dispatch is told by RT_PARAM_DDGI_TRACE, not by a payload bit (none is
+// Fork: DDGI (DDGI.md). A DDGI dispatch is told by RT_FLAG_DDGI_TRACE, not by a payload bit (none is
 // free), see is_ddgi_probe_ray() in raytracing_common_inc.glsl. Its probe rays are never peel rays, so the
 // closest hit reports these two results in the peel alpha byte (were bits 29 and 30, now NVIDIA's peel flags):
 // DDGI_BOUNCE_FLAG when the hit needs the probes' light (bounce light): the hit leaves the diffuse
