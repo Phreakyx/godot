@@ -1667,6 +1667,12 @@ void SceneShaderRaytracing::_free_task_owned_outputs(PipelineBuildTask *p_task) 
 	if (!p_task) {
 		return;
 	}
+	// Fork: pipeline first. It depends on the shaders, and RD::free_rid() frees dependents, so
+	// freeing the shaders first already freed it ("Attempted to free invalid ID" at exit).
+	if (p_task->new_pipeline.is_valid()) {
+		RD::get_singleton()->free_rid(p_task->new_pipeline);
+		p_task->new_pipeline = RID();
+	}
 	for (uint32_t i = 0; i < p_task->new_per_hg_shaders.size(); i++) {
 		if (i < p_task->slots.size() && p_task->slots[i].existing_per_hg_shader.is_valid()) {
 			continue;
@@ -1676,10 +1682,6 @@ void SceneShaderRaytracing::_free_task_owned_outputs(PipelineBuildTask *p_task) 
 			RD::get_singleton()->free_rid(shader);
 			p_task->new_per_hg_shaders[i] = RID();
 		}
-	}
-	if (p_task->new_pipeline.is_valid()) {
-		RD::get_singleton()->free_rid(p_task->new_pipeline);
-		p_task->new_pipeline = RID();
 	}
 }
 
