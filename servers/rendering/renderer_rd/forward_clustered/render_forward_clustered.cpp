@@ -1175,18 +1175,19 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	}
 }
 
+// Fork: every shared value comes from p_params, a local copy of the run's (see FillInstanceDataParams).
 void RenderForwardClustered::_fill_instance_data_element(const FillInstanceDataParams &p_params, uint32_t p_index) {
-	RenderList *rl = &render_list[p_params.render_list];
 	const uint32_t i = p_index;
-	uint8_t &batch_flags = instance_batch_flags[i];
+	uint8_t &batch_flags = p_params.batch_flags[i];
 
-	if (unlikely(i < p_params.earlier_elements && rl->element_info[i].gpu_bucket != UINT32_MAX)) {
+	// Earlier elements exist only when the call starts at offset 0, so element_info[i] is the list's.
+	if (unlikely(i < p_params.earlier_elements && p_params.element_info[i].gpu_bucket != UINT32_MAX)) {
 		// A GPU path draw of an earlier pass: it has no instance data here
 		// and ends a run of repeats.
 		batch_flags = INSTANCE_BATCH_GPU_BREAK;
 		return;
 	}
-	GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_params.offset];
+	GeometryInstanceSurfaceDataCache *surface = p_params.elements[i];
 	GeometryInstanceForwardClustered *inst = surface->owner;
 
 	SceneState::InstanceData instance_data;
@@ -1221,12 +1222,12 @@ void RenderForwardClustered::_fill_instance_data_element(const FillInstanceDataP
 	instance_data.set_lightmap_uv_scale(inst->lightmap_uv_scale);
 
 	AABB surface_aabb = AABB(Vector3(0.0, 0.0, 0.0), Vector3(1.0, 1.0, 1.0));
-	uint64_t format = RendererRD::MeshStorage::get_singleton()->mesh_surface_get_format(surface->surface);
+	uint64_t format = p_params.mesh_storage->mesh_surface_get_format(surface->surface);
 	Vector4 uv_scale = Vector4(0.0, 0.0, 0.0, 0.0);
 
 	if (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-		surface_aabb = RendererRD::MeshStorage::get_singleton()->mesh_surface_get_aabb(surface->surface);
-		uv_scale = RendererRD::MeshStorage::get_singleton()->mesh_surface_get_uv_scale(surface->surface);
+		surface_aabb = p_params.mesh_storage->mesh_surface_get_aabb(surface->surface);
+		uv_scale = p_params.mesh_storage->mesh_surface_get_uv_scale(surface->surface);
 	}
 
 	uint8_t flags = 0;
@@ -1243,8 +1244,8 @@ void RenderForwardClustered::_fill_instance_data_element(const FillInstanceDataP
 	instance_data.material_feedback_index = UINT32_MAX;
 	instance_data.set_uv_scale(uv_scale);
 
-	scene_state.curr_gpu_ptr[p_params.render_list][i + p_params.offset] = instance_data;
-	if (unlikely(gpu_instance_table_checking)) {
+	p_params.instance_data[i] = instance_data;
+	if (unlikely(p_params.table_checking)) {
 		_gpu_instance_table_check_element(inst, instance_data);
 	}
 
@@ -1257,17 +1258,17 @@ void RenderForwardClustered::_fill_instance_data_element(const FillInstanceDataP
 		// Whether this element can draw with the one before it. Surfaces are
 		// only read here, so a neighbor in another chunk is safe to read; the
 		// serial scan decides whether that neighbor starts or continues a run.
-		const GeometryInstanceSurfaceDataCache *prev_surface = rl->elements[i - 1 + p_params.offset];
+		const GeometryInstanceSurfaceDataCache *prev_surface = p_params.elements[i - 1];
 		if (prev_surface->sort.sort_key1 == surface->sort.sort_key1 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror) {
 			flags |= INSTANCE_BATCH_KEY_MATCH;
 		}
 	}
 	batch_flags = flags;
 	if (p_params.local_batches) {
-		instance_batch_boxes[i] = inst->transformed_aabb;
+		p_params.batch_boxes[i] = inst->transformed_aabb;
 	}
 
-	RenderElementInfo &element_info = rl->element_info[p_params.offset + i];
+	RenderElementInfo &element_info = p_params.element_info[i];
 	element_info.multimesh_cull_draw = UINT32_MAX;
 	element_info.multimesh_visible_ids_offset = 0;
 	element_info.multimesh_cull_lod = 0;
@@ -1281,10 +1282,11 @@ void RenderForwardClustered::_fill_instance_data_element(const FillInstanceDataP
 }
 
 void RenderForwardClustered::_fill_instance_data_chunk_task(uint32_t p_chunk, FillInstanceDataParams *p_params) {
+	const FillInstanceDataParams params = *p_params; // Fork: a local copy, see FillInstanceDataParams.
 	const uint32_t from = p_chunk * RENDER_LIST_CHUNK_SIZE;
-	const uint32_t to = MIN(from + RENDER_LIST_CHUNK_SIZE, p_params->element_total);
+	const uint32_t to = MIN(from + RENDER_LIST_CHUNK_SIZE, params.element_total);
 	for (uint32_t i = from; i < to; i++) {
-		_fill_instance_data_element(*p_params, i);
+		_fill_instance_data_element(params, i);
 	}
 }
 
@@ -1298,16 +1300,27 @@ uint32_t RenderForwardClustered::_fill_instance_data_run(const FillInstanceDataP
 		instance_batch_boxes.resize(element_total);
 	}
 
+	// Fork: the shared values, once per run (see FillInstanceDataParams).
+	FillInstanceDataParams params = p_params;
+	params.elements = rl->elements.ptr() + offset;
+	params.element_info = rl->element_info.ptr() + offset;
+	params.instance_data = scene_state.curr_gpu_ptr[p_params.render_list] + offset;
+	params.batch_flags = instance_batch_flags.ptr();
+	params.batch_boxes = p_params.local_batches ? instance_batch_boxes.ptr() : nullptr;
+	params.mesh_storage = RendererRD::MeshStorage::get_singleton();
+	params.table_checking = gpu_instance_table_checking;
+
 	// Parallel phase: every element's instance data, element info and batch
 	// flags; each one is written by exactly one chunk.
 	if (p_threaded) {
-		FillInstanceDataParams params = p_params;
 		const uint32_t chunk_count = Math::division_round_up(element_total, RENDER_LIST_CHUNK_SIZE);
 		WorkerThreadPool::GroupID group = WorkerThreadPool::get_singleton()->add_template_group_task(this, &RenderForwardClustered::_fill_instance_data_chunk_task, &params, chunk_count, -1, true, SNAME("FillInstanceData"));
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group);
 	} else {
+		// A copy whose address is never taken, so the loop keeps its values in registers.
+		const FillInstanceDataParams inline_params = params;
 		for (uint32_t i = 0; i < element_total; i++) {
-			_fill_instance_data_element(p_params, i);
+			_fill_instance_data_element(inline_params, i);
 		}
 	}
 

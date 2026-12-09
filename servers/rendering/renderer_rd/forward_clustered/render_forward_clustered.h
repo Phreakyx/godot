@@ -1058,6 +1058,16 @@ protected:
 		uint32_t earlier_elements = 0;
 		bool unbatch_clod = false;
 		bool local_batches = false;
+		// Fork: the shared values, read once per run by _fill_instance_data_run() and copied into a local
+		// per chunk, so the element body stores InstanceData without reloading them through `this` (MSVC
+		// has no type-based alias analysis). The arrays start at the call's first element (offset applied).
+		GeometryInstanceSurfaceDataCache *const *elements = nullptr;
+		RenderElementInfo *element_info = nullptr;
+		SceneState::InstanceData *instance_data = nullptr;
+		uint8_t *batch_flags = nullptr;
+		AABB *batch_boxes = nullptr; // Local batches only.
+		RendererRD::MeshStorage *mesh_storage = nullptr;
+		bool table_checking = false;
 	};
 	LocalVector<uint8_t> instance_batch_flags; // InstanceBatchFlags per element.
 	LocalVector<AABB> instance_batch_boxes; // Per element, for local batches only.
