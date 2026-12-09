@@ -3580,6 +3580,7 @@
 		</member>
 		<member name="rendering/pathtracing/use_simple_shadows" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], shadow rays use Ray Queries instead of fully traced rays. Ray Queries are significantly cheaper but rely on a quick albedo texture fetch. Both paths use stochastic alpha coverage and tint transmitted light with the transparent material's albedo; generated or animated custom material outputs are more accurate with fully traced shadow rays.
+			If [code]false[/code], the path tracer still uses Ray Queries in frames where no shadow caster needs its material evaluated (no transparent, alpha scissor or procedural shadow caster), as both paths then give the same shadows, and fully traced shadow rays otherwise. If [code]true[/code], shadow rays always use Ray Queries.
 			[b]Note:[/b] Only has an effect when path tracing is enabled on the active [Environment].
 		</member>
 		<member name="rendering/pathtracing/vertex_capture_mode" type="int" setter="" getter="" default="0">

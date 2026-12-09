@@ -1108,6 +1108,10 @@ struct RTViewportState {
 	// later pass's buffer_update against this state's in-flight RT dispatch.
 	RID scene_ubo;
 	uint32_t transparent_instance_count = 0;
+	// Fork: RenderRaytracing::shadow_material_caster_count of this state's last build, and the shadow path last
+	// reported under --verbose (-1 none, 0 ray query, 1 traced).
+	uint32_t shadow_material_caster_count = 0;
+	int8_t shadow_path_reported = -1;
 	RTShadowGroupTable shadow_groups;
 
 	RID geometry_buffer;
@@ -1416,6 +1420,10 @@ class RenderRaytracing {
 	};
 	RTInstanceArrays tlas_instances;
 	RTInstanceArrays tlas_transparent_instances;
+	// Fork: TLAS entries of this frame that shadow rays can hit and whose any-hit evaluates a material (transparent or
+	// alpha scissor), plus procedural instances that cast shadows; while it is 0, shadow rays use ray queries
+	// (RT_PARAM_SHADOW_MATERIAL_CASTERS), which give the same visibility for every other caster.
+	uint32_t shadow_material_caster_count = 0;
 
 	// Fork: DDGI and the fork's emissive mesh lights, filled while the TLAS instances are planned.
 	LocalVector<RT_EmissiveMeshData> emissive_meshes; ///< Emissive surfaces sampled as mesh lights.

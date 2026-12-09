@@ -45,6 +45,8 @@
 // Fork: DDGI (DDGI.md) and emissive mesh lights (PATHTRACER_TESTING.md step 6), after NVIDIA's indices (were 9 and 13, then 23 and 24).
 #define RT_PARAM_DDGI_TRACE 24 // rt_params[6].x - DDGI dispatch: 0 path tracing, 1/2 probe rays, 3/4 near-field rays (2, 4: emitters as lights)
 #define RT_PARAM_EMISSIVE_MESH_COUNT 25 // rt_params[6].y - Number of emissive meshes sampled as lights
+// Fork: automatic ray-query shadows (PATHTRACER_TESTING.md).
+#define RT_PARAM_SHADOW_MATERIAL_CASTERS 26 // rt_params[6].z - shadow casters whose any-hit evaluates a material (0 = shadow rays use ray queries)
 // RT_PARAM_VIS_MODE values. Must match Environment::PathtracingDebugMode.
 #define RT_VIS_TRANSPARENCY_LAYERS 23
 #define RT_VIS_DYNAMIC_GEOMETRY 29

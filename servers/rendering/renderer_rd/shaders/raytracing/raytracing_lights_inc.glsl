@@ -281,7 +281,13 @@ vec3 lights_trace_shadow_ray(vec3 origin, vec3 direction, float max_dist, uint p
 	// Ray queries are faster but approximate custom or animated material outputs
 	// with a direct albedo texture sample.
 	return ray_query_shadow_transmittance(origin, direction, 0.001, max_dist - 0.001, p_shadow_mask, 0.0, rng_state);
-#elif defined(USE_SER)
+#else
+	// Fork: with no shadow caster whose any-hit evaluates a material in the TLAS (no transparent, alpha scissor or
+	// procedural caster), a ray query returns the same visibility for less; uniform per dispatch, so no pipeline change.
+	if (get_rt_param(RT_PARAM_SHADOW_MATERIAL_CASTERS) <= 0.0) {
+		return ray_query_shadow_transmittance(origin, direction, 0.001, max_dist - 0.001, p_shadow_mask, 0.0, rng_state);
+	}
+#ifdef USE_SER
 	PathPayload saved_payload = payload;
 	PathState shadow_ps;
 	shadow_ps.radiance = vec3(0.0);
@@ -332,7 +338,8 @@ vec3 lights_trace_shadow_ray(vec3 origin, vec3 direction, float max_dist, uint p
 	payload = saved_payload;
 
 	return transmittance;
-#endif
+#endif // USE_SER
+#endif // USE_RAY_QUERY_SHADOWS
 }
 
 // Shadow transmittance from origin towards the light, blended towards 1 by the light's shadow opacity.

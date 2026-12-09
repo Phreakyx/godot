@@ -1248,6 +1248,7 @@ static void _rt_prune_handle_map(HashMap<RTMMSurfaceKey, RID> &r_map, RTHandleMa
 void RenderRaytracing::prepare_frame() {
 	tlas_instances.clear();
 	tlas_transparent_instances.clear();
+	shadow_material_caster_count = 0; // Fork: automatic ray-query shadows.
 	geometry_data.clear();
 	motion_indices.clear();
 	motion_transforms.clear();
@@ -4578,6 +4579,10 @@ void RTTlasBuilder::_add_procedural_instance(const Instance &p_inst, const Insta
 	if (!ps->blas.is_valid() || p_masks.opaque == 0) {
 		return;
 	}
+	// Fork: ray-query shadows skip procedural candidates, so a shadow-casting one keeps the traced shadow path.
+	if (p_masks.opaque & RT_SHADOW_GROUPS_MASK) {
+		rt.shadow_material_caster_count++;
+	}
 
 	rt.tlas_instances.blass.push_back(ps->blas);
 	rt.tlas_instances.transforms.push_back(p_inst.transform);
@@ -5180,6 +5185,11 @@ void RTTlasBuilder::_push_tlas_entry(const RT_GeometryData &p_geometry, const RT
 	geometry.instance_uniforms_ofs = p_uniforms_ofs;
 	_rt_set_entry_material(geometry, p_mat_data, p_material_flags, p_instance_alpha);
 	rt.motion_indices.push_back(p_motion_index);
+	// Fork: the shadow any-hit evaluates the material of these entries (custom alpha, triplanar, own scissor threshold),
+	// which ray-query shadows only approximate, so a frame with one in a shadow group keeps the traced shadow path.
+	if ((p_material_flags & (RT_MAT_FLAG_TRANSPARENT | RT_MAT_FLAG_ALPHA_SCISSOR)) && (rt.tlas_instances.masks[rt.tlas_instances.masks.size() - 1] & RT_SHADOW_GROUPS_MASK)) {
+		rt.shadow_material_caster_count++;
+	}
 }
 
 // Fork: DDGI and the fork's emissive mesh lights, for the mesh instance entry just pushed (dev filled them in the old
@@ -5294,6 +5304,17 @@ RTViewportState *RenderRaytracing::build_tlas(const RenderDataRD *p_render_data,
 	SceneShaderRaytracing::get_singleton()->finalize_custom_shaders();
 
 	state->transparent_instance_count = tlas_transparent_instances.blass.size();
+	// Fork: automatic ray-query shadows, one verbose line when the path changes.
+	state->shadow_material_caster_count = shadow_material_caster_count;
+	const int8_t shadow_path = shadow_material_caster_count > 0 ? 1 : 0;
+	if (shadow_path != state->shadow_path_reported) {
+		state->shadow_path_reported = shadow_path;
+		if (shadow_path) {
+			print_verbose(vformat("RT shadow path: traced (%d shadow casters evaluate their material)", shadow_material_caster_count));
+		} else {
+			print_verbose("RT shadow path: ray query");
+		}
+	}
 
 	if (p_render_data->environment.is_valid() &&
 			RendererEnvironmentStorage::get_singleton()->environment_get_pathtracing_debug_mode(p_render_data->environment) == SceneShaderRaytracing::RT_DEBUG_DYNAMIC_GEOMETRY) {
@@ -6161,6 +6182,7 @@ RID RenderRaytracing::update_uniform_set(RTViewportState *p_state, const RenderD
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_LIGHT_COUNT] = float(rt_light_count);
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_SELF_SHADOW_MASK] = p_state ? float(p_state->shadow_groups.self_shadow_bit) : 0.0f;
 		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_EMISSIVE_MESH_COUNT] = float(emissive_meshes.size()); // Fork: emissive mesh lights.
+		rt_ubo.params[SceneShaderRaytracing::RT_PARAM_SHADOW_MATERIAL_CASTERS] = p_state ? float(p_state->shadow_material_caster_count) : 0.0f; // Fork: automatic ray-query shadows.
 
 		// Upload light buffer.
 		{

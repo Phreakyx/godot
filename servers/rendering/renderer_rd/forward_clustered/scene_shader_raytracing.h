@@ -150,6 +150,9 @@ public:
 	// Fork: DDGI and the fork's emissive mesh lights, after NVIDIA's indices (they were 9 and 13, then 23 and 24 before NVIDIA's 964ff0ecba took 23).
 	static constexpr int RT_PARAM_DDGI_TRACE = 24; // Non-zero when the dispatch traces DDGI probe rays (RTDDGIBindings::trace).
 	static constexpr int RT_PARAM_EMISSIVE_MESH_COUNT = 25; // Emissive meshes sampled as lights (RT_EmissiveMeshData).
+	// Fork: shadow casters of the frame whose any-hit evaluates a material (RTViewportState::shadow_material_caster_count);
+	// 0 = shadow rays use ray queries (lights_trace_shadow_ray()).
+	static constexpr int RT_PARAM_SHADOW_MATERIAL_CASTERS = 26;
 	// Which path vertices receive decals (rendering/pathtracing/decals). Must match RT_DECAL_MODE_* in GLSL.
 	enum RTDecalMode {
 		RT_DECAL_MODE_ALL_HITS = 0,
