@@ -92,6 +92,8 @@ struct InstanceMotionData {
 #define RT_MAT_FLAG_UV2_TRIPLANAR 32768u
 #define RT_MAT_FLAG_UV2_TRIPLANAR_WORLD 65536u
 #define RT_MAT_FLAG_INSTANCE_FADE 131072u
+// Fork: BaseMaterial3D refraction (PATHTRACER_TESTING.md step 11); IOR in the top byte of normal_texture, see rt_material_ior().
+#define RT_MAT_FLAG_REFRACTION 262144u
 
 // Multi-bit fields fill the top bits so new single-bit flags can grow upward.
 // Blend class of transparent surfaces (bits 25-27). Opaque surfaces leave 0.
@@ -120,7 +122,7 @@ struct InstanceMotionData {
 
 struct MaterialData {
 	uint albedo_texture; // Bits 24-31: transparency of the TLAS entry's instance (set by rt_entry_material()), see rt_instance_alpha().
-	uint normal_texture;
+	uint normal_texture; // Fork: bits 24-31: (IOR - 1) / 1.5 with RT_MAT_FLAG_REFRACTION, see rt_material_ior().
 	uint roughness_texture; // texture_roughness, or texture_orm for ORMMaterial3D.
 	uint emission_texture;
 
@@ -180,4 +182,10 @@ vec3 rt_material_surface_params(MaterialData p_mat) {
 // (C++ RT_MaterialData::surface_params.alpha_scissor_threshold). Meaningful with RT_MAT_FLAG_ALPHA_SCISSOR.
 float rt_material_alpha_scissor_threshold(MaterialData p_mat) {
 	return unpackUnorm4x8(p_mat.surface_params).w;
+}
+
+// Fork: index of refraction of a RT_MAT_FLAG_REFRACTION material (PATHTRACER_TESTING.md step 11), 1.0 to 2.5
+// (C++ rt_refraction_ior_unorm8()).
+float rt_material_ior(MaterialData p_mat) {
+	return 1.0 + 1.5 * float(p_mat.normal_texture >> RT_TEXTURE_INDEX_BITS) / 255.0;
 }

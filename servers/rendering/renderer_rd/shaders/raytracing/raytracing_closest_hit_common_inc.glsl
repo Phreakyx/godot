@@ -956,6 +956,54 @@ bool sample_surface_continuation(HitData h, MaterialResult m, vec3 N, vec3 V, in
 	return true;
 }
 
+// Fork: StandardMaterial3D refraction (PATHTRACER_TESTING.md step 11, the former step 9's refract_and_bounce()):
+// a dielectric interface. Reflects with the exact Fresnel probability (always on total internal reflection),
+// otherwise refracts, tinted by the albedo; rough glass scatters around a GGX microfacet normal. Refractive
+// instances disable face culling, so N and h.geometry_normal face V and a ray leaves a solid on its back face.
+// No light is sampled here: the peel layer's shading already adds the alpha share's light.
+bool sample_refraction_continuation(HitData h, MaterialResult m, vec3 N, vec3 V, float p_ior, inout PathState ps) {
+	if (get_total_bounces(ps.packed_bounces_flags) >= RT_GET_MAX_BOUNCES()) {
+		return false;
+	}
+	vec3 H = N;
+	if (m.roughness > 0.02) {
+		float alpha = m.roughness * m.roughness;
+		vec4 q = getRotationToZAxis(N);
+		H = normalize(rotatePoint(invertRotation(q), sampleGGXVNDF(rotatePoint(q, V), vec2(alpha, alpha), rand2(ps.rng_state))));
+	}
+	float eta = h.is_front_face ? 1.0 / p_ior : p_ior;
+	float VdotH = clamp(dot(V, H), 0.0, 1.0);
+	float sin_t2 = eta * eta * (1.0 - VdotH * VdotH);
+	float fresnel = 1.0;
+	if (sin_t2 < 1.0) {
+		float cos_t = sqrt(1.0 - sin_t2);
+		float rs = (eta * VdotH - cos_t) / (eta * VdotH + cos_t);
+		float rp = (VdotH - eta * cos_t) / (VdotH + eta * cos_t);
+		fresnel = 0.5 * (rs * rs + rp * rp);
+	}
+	vec3 next_dir;
+	vec3 offset_normal;
+	if (rand(ps.rng_state) < fresnel) {
+		next_dir = reflect(-V, H);
+		offset_normal = h.geometry_normal;
+	} else {
+		next_dir = refract(-V, H, eta);
+		offset_normal = -h.geometry_normal;
+		ps.throughput *= m.albedo;
+	}
+	// A rough microfacet can send the ray to the wrong side of the surface.
+	if (dot(next_dir, offset_normal) <= 0.0 || luminance(ps.throughput) == 0.0) {
+		return false;
+	}
+	ps.packed_bounces_flags = inc_total_bounce(ps.packed_bounces_flags) & ~LAST_BOUNCE_DIFFUSE_FLAG;
+	if (m.roughness > SINGULAR_ROUGHNESS_MAX) {
+		ps.packed_bounces_flags |= NON_SINGULAR_PATH_FLAG;
+	}
+	ps.offset_normal = offset_normal;
+	ps.next_ray_dir = next_dir;
+	return true;
+}
+
 // Debug builds also need the mirror decisions: RT_VIS_MIRROR_GUIDES runs with DLSS-RR off.
 #if defined(DLSS_RR_ENABLED) || defined(RT_DEBUG_ENABLED)
 // Concave reflectors focus where 1 + 2 * curvature * distance reaches 0; the clamp bounds the image depth to 4x past that.
@@ -1159,6 +1207,9 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 		uint mat_flags = rt_entry_material_flags(h.geometry_idx);
 		uint bclass = (mat_flags & RT_MAT_BLEND_CLASS_MASK) >> RT_MAT_BLEND_CLASS_SHIFT;
 		bool depth_barrier = (mat_flags & RT_MAT_FLAG_DEPTH_DRAW_ALWAYS) != 0u;
+		// Fork: refraction (PATHTRACER_TESTING.md step 11). The glass hides the straight view; its alpha share
+		// continues with the BRDF, the rest refracts. DDGI's pipeline folds this out: probes see straight tinted glass.
+		bool refractive = !rt_ddgi_dispatch() && bclass == RT_BLEND_CLASS_MIX && (mat_flags & RT_MAT_FLAG_REFRACTION) != 0u;
 		float material_alpha = clamp(m.alpha, 0.0, 1.0);
 		float peel_alpha;
 		float continuation_alpha = 0.0;
@@ -1172,6 +1223,9 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 			// Add/Sub scale their source by alpha but do not attenuate the
 			// destination. Premultiplied alpha already includes alpha in RGB.
 			peel_alpha = (bclass == RT_BLEND_CLASS_ADD || bclass == RT_BLEND_CLASS_SUB) ? 0.0 : material_alpha;
+			if (refractive) {
+				peel_alpha = 1.0; // Fork: step 11, the dominant layer and a depth barrier as before.
+			}
 			ps.throughput = fogged_throughput;
 			path_pack(payload, ps);
 			vec3 lit = shade_local_surface(h, m, N, V,
@@ -1209,7 +1263,12 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 #ifdef DLSS_RR_ENABLED
 			bool premultiplied = bclass == RT_BLEND_CLASS_PREMULT;
 			if (primary_first_layer && (dominant || premultiplied)) {
-				dlss_rr_composite_peel_guides(h, m, N, V, NdotV, depth_barrier ? material_alpha : peel_alpha, premultiplied);
+				// Fork: step 11. Refractive glass covers the pixel; its refracted share has nothing to demodulate.
+				dlss_rr_composite_peel_guides(h, m, N, V, NdotV, refractive ? 1.0 : (depth_barrier ? material_alpha : peel_alpha), premultiplied);
+				if (refractive) {
+					dlss_rr_write_albedo_guides(mix(vec3(1.0), DLSSRR_computeDiffuseAlbedo(m.albedo, m.metalness), material_alpha),
+							mix(vec3(0.04), dlss_rr_compute_specular_albedo(m, NdotV), material_alpha));
+				}
 			}
 #endif
 		}
@@ -1222,7 +1281,15 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 		ps.packed_bounces_flags = set_emissive_sampled(ps.packed_bounces_flags, false);
 		// Continue with probability continuation_alpha rather than scaling throughput by
 		// it, so faint layers rarely spawn a full indirect path.
-		if (rand(ps.rng_state) < continuation_alpha && sample_surface_continuation(h, m, N, V, ps)) {
+		if (refractive) {
+			// Fork: step 11. A probability split between the alpha share and the refracted rest, never weighted twice.
+			bool continued = rand(ps.rng_state) < material_alpha
+					? sample_surface_continuation(h, m, N, V, ps)
+					: sample_refraction_continuation(h, m, N, V, rt_material_ior(rt_entry_material(h.geometry_idx)), ps);
+			if (continued) {
+				ps.packed_bounces_flags |= PEEL_HAS_CONTINUATION_FLAG;
+			}
+		} else if (rand(ps.rng_state) < continuation_alpha && sample_surface_continuation(h, m, N, V, ps)) {
 			ps.packed_bounces_flags |= PEEL_HAS_CONTINUATION_FLAG;
 		}
 		path_pack(payload, ps);

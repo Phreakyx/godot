@@ -142,6 +142,7 @@ TEST_CASE("[RenderRaytracing] BaseMaterial3D state survives the material paramet
 	state.emission_on_uv2 = true;
 	state.ambient_occlusion = true;
 	state.roughness_texture_channel = 4;
+	state.refraction = true; // Fork: PATHTRACER_TESTING.md step 11.
 
 	const int64_t packed = state.encode();
 	CHECK(packed > 0);
@@ -161,6 +162,7 @@ TEST_CASE("[RenderRaytracing] BaseMaterial3D state survives the material paramet
 	CHECK_FALSE(decoded.orm);
 	CHECK(decoded.ambient_occlusion);
 	CHECK(decoded.roughness_texture_channel == 4);
+	CHECK(decoded.refraction); // Fork: PATHTRACER_TESTING.md step 11.
 	CHECK(decoded.encode() == packed);
 }
 
@@ -222,6 +224,11 @@ TEST_CASE("[RenderRaytracing] Material bitfields fill from the low bit, as the G
 	d.albedo_texture.instance_transparency = 0xAB;
 	CHECK(as_uint(d.albedo_texture) == (7u | (0xABu << RT_MaterialData::TEXTURE_INDEX_BITS)));
 
+	// Fork: the IOR byte of path traced refraction (PATHTRACER_TESTING.md step 11), read by GLSL rt_material_ior().
+	d.normal_texture.index = 7;
+	d.normal_texture.ior = 0xAB;
+	CHECK(as_uint(d.normal_texture) == (7u | (0xABu << RT_MaterialData::TEXTURE_INDEX_BITS)));
+
 	rt_material_set_surface_params(d, 1.0f, 0.0f, 0.5f);
 	CHECK(as_uint(d.surface_params) == (255u | (128u << 16)));
 
@@ -229,6 +236,18 @@ TEST_CASE("[RenderRaytracing] Material bitfields fill from the low bit, as the G
 	d.uv2_scale_xy.x = 0x1234;
 	d.uv2_scale_xy.y = 0xABCD;
 	CHECK(as_uint(d.uv2_scale_xy) == 0xABCD1234u);
+}
+
+// Fork: path traced refraction (PATHTRACER_TESTING.md step 11): IOR = clamp(1 + 10 * scale, 1, 2.5) as (IOR - 1) / 1.5.
+TEST_CASE("[RenderRaytracing] Refraction scale maps to the path tracer's IOR byte") {
+	CHECK(rt_refraction_ior_unorm8(0.05f) == 85u);
+	CHECK(rt_refraction_ior_unorm8(0.1f) == 170u);
+	CHECK(rt_refraction_ior_unorm8(0.0f) == 0u);
+	CHECK(rt_refraction_ior_unorm8(-1.0f) == 0u);
+	CHECK(rt_refraction_ior_unorm8(0.15f) == 255u);
+	CHECK(rt_refraction_ior_unorm8(1.0f) == 255u);
+	CHECK(uint32_t(RT_MAT_FLAG_REFRACTION) == (1u << 18));
+	CHECK(uint32_t(RT_MAT_FLAG_REFRACTION) < (1u << RT_MAT_BLEND_CLASS_SHIFT));
 }
 
 TEST_CASE("[RenderRaytracing] Light bitfields fill from the low bit, as lights_get() unpacks them") {

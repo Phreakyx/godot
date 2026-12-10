@@ -346,9 +346,11 @@
 		<member name="refraction_enabled" type="bool" setter="set_feature" getter="get_feature" default="false">
 			If [code]true[/code], the refraction effect is enabled. Distorts transparency based on light from behind the object.
 			[b]Note:[/b] Refraction is implemented using the screen texture. Only opaque materials will appear in the refraction, since transparent materials do not appear in the screen texture.
+			[b]Note:[/b] With path tracing, a [StandardMaterial3D] with refraction bends the rays through its surface; shadows and DDGI probe rays pass straight through it, tinted.
 		</member>
 		<member name="refraction_scale" type="float" setter="set_refraction" getter="get_refraction" default="0.05">
 			The strength of the refraction effect.
+			[b]Note:[/b] With path tracing, the index of refraction is [code]1 + 10 * refraction_scale[/code], clamped to [code]1.0[/code]-[code]2.5[/code]; the default [code]0.05[/code] gives [code]1.5[/code].
 		</member>
 		<member name="refraction_texture" type="Texture2D" setter="set_texture" getter="get_texture">
 			Texture that controls the strength of the refraction per-pixel. Multiplied by [member refraction_scale].

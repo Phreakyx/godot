@@ -3361,6 +3361,11 @@ RTMaterialData *RenderRaytracing::process_material(RID p_material_rid, uint16_t 
 			rt_state.orm ? 1.0f : get_float("metallic", 0.0f), get_float("specular", 0.5f));
 	// Fork: BaseMaterial3D's alpha_scissor_threshold for HG0's any-hit (PATHTRACER_TESTING.md B2); 0.5 is its default.
 	mat.surface_params.alpha_scissor_threshold = rt_unorm8(get_float("alpha_scissor_threshold", 0.5f));
+	// Fork: refraction bends path traced rays on the built-in hit group (PATHTRACER_TESTING.md step 11); custom shaders stay peeled.
+	if (rt_state.refraction && !mat_data->is_custom_shader) {
+		mat.flags |= RT_MAT_FLAG_REFRACTION;
+		mat.normal_texture.ior = rt_refraction_ior_unorm8(get_float("refraction", 0.05f));
+	}
 	// Also weights unshaded albedo, so it is read with the emission feature disabled.
 	mat.emission_indirect = get_float("emission_indirect_energy", 1.0f);
 
@@ -5143,7 +5148,8 @@ bool RTTlasBuilder::_hit_group_ready(const RTMaterialData *p_mat_data) const {
 void RTTlasBuilder::_fill_surface_key(const ShaderData *p_shader, const RTMaterialData *p_mat_data, ShaderData::RTBlendClass p_blend_class, uint8_t p_tlas_mask,
 		RTSurfaceGroupKey &r_key, uint32_t &r_material_flags) const {
 	const bool alpha_scissor = _rt_uses_alpha_scissor(p_shader, p_mat_data, rt_shader);
-	r_key.cull_mode = _rt_cull_mode(p_shader);
+	// Fork: refractive rays leave solids through their back faces (PATHTRACER_TESTING.md step 11); also sets RT_GEOM_FLAG_SIDE_CHECK.
+	r_key.cull_mode = (p_mat_data->data.flags & RT_MAT_FLAG_REFRACTION) ? RSE::CULL_MODE_DISABLED : _rt_cull_mode(p_shader);
 	r_key.sbt_offset = p_mat_data->rt_sbt_offset;
 	r_key.tlas_mask = p_tlas_mask;
 	r_key.opaque = !alpha_scissor;
