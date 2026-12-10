@@ -46,7 +46,10 @@ public:
 	PFun_slAllocateResources *slAllocateResources = nullptr;
 	PFun_slFreeResources *slFreeResources = nullptr;
 	PFun_slEvaluateFeature *slEvaluateFeature = nullptr;
+	// Fork: Streamline 2.14.16 deprecates PFun_slSetTag; NVIDIA's DLSS path keeps slSetTag until NVIDIA moves to slSetTagForFrame.
+	GODOT_PUSH_IGNORE_DEPRECATION()
 	PFun_slSetTag *slSetTag = nullptr;
+	GODOT_POP_IGNORE_DEPRECATION()
 	PFun_slSetConstants *slSetConstants = nullptr;
 	PFun_slSetFeatureLoaded *slSetFeatureLoaded = nullptr;
 	PFun_slSetD3DDevice *slSetD3DDevice = nullptr;

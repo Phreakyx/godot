@@ -1192,6 +1192,22 @@ Patches:
 - `0003-findnode-id-lookup-table.patch` ([GH-121835](https://github.com/godotengine/godot/pull/121835))
 
 
+## streamline
+
+- Upstream: https://github.com/NVIDIA-RTX/Streamline
+- Version: 2.14.16 (625db07d4bca5abc67d781c42af7e7fb0761f1b6, tag v2.14.16)
+- License: MIT
+
+Files extracted from the release zip `streamline-sdk-v2.14.16.zip`:
+
+- `include/` (all 24 headers, CRLF converted to LF)
+- `license.txt` as `LICENSE.txt`
+
+The runtime DLLs are not vendored: the in-editor installer
+(`editor/settings/streamline_installer.cpp`) fetches them, and the public
+packages never contain them.
+
+
 ## swappy-frame-pacing
 
 - Upstream: https://android.googlesource.com/platform/frameworks/opt/gamesdk/ via https://github.com/godotengine/godot-swappy

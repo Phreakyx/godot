@@ -54,15 +54,15 @@
 
 // The SDK version this source is built against (see thirdparty/streamline/include/sl_version.h).
 // When it changes, update the URLs, size and SHA-256 together.
-static const char *SL_SDK_VERSION = "2.10.0";
-static const char *SL_DOWNLOAD_URL = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.10.0/streamline-sdk-v2.10.0.zip";
-static const char *SL_DOWNLOAD_FILE = "streamline-sdk-v2.10.0.zip";
-static const char *SL_DOWNLOAD_SHA256 = "b0cc810c86b0335d4fd76a02d35fff53e528d2fb66c29860565130f76c9383b0";
-static const int64_t SL_DOWNLOAD_SIZE = 213131430;
-static const char *SL_RELEASE_URL = "https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.10.0";
+static const char *SL_SDK_VERSION = "2.14.16";
+static const char *SL_DOWNLOAD_URL = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip";
+static const char *SL_DOWNLOAD_FILE = "streamline-sdk-v2.14.16.zip";
+static const char *SL_DOWNLOAD_SHA256 = "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b";
+static const int64_t SL_DOWNLOAD_SIZE = 276016170;
+static const char *SL_RELEASE_URL = "https://github.com/NVIDIA-RTX/Streamline/releases/tag/v2.14.16";
 static const char *SL_PRODUCT_URL = "https://developer.nvidia.com/rtx/streamline";
-static const char *SL_LICENSE_URL = "https://github.com/NVIDIA-RTX/Streamline/blob/v2.10.0/license.txt";
-static const char *SL_THIRD_PARTY_URL = "https://github.com/NVIDIA-RTX/Streamline/blob/v2.10.0/3rd-party-licenses.md";
+static const char *SL_LICENSE_URL = "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/license.txt";
+static const char *SL_THIRD_PARTY_URL = "https://github.com/NVIDIA-RTX/Streamline/blob/v2.14.16/3rd-party-licenses.md";
 static const char *DLSS_LICENSE_URL = "https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt";
 static const char *FORK_README_URL = "https://github.com/Phreakyx/godot/tree/dev#5-optional-add-the-nvidia-streamline-dlls-only-for-dlss";
 
@@ -244,7 +244,7 @@ void StreamlineInstaller::_update_theme() {
 	add_step(TTR("Keep it in the editor's cache folder for now"), TTR("A temporary copy, deleted at the end."), _code(_get_download_path()));
 	add_step(TTR("Check the file's SHA-256 fingerprint"), TTR("A fingerprint of every byte in the file. This build knows the fingerprint of NVIDIA's official release. If even one byte differs (a broken or tampered download), the file is deleted and nothing is installed."), _code(SL_DOWNLOAD_SHA256));
 	add_step(vformat(TTR("Copy %d files next to the editor"), SL_FILE_COUNT), vformat(TTR("Only the signed release files from the zip's \"%s\" folder (listed below). Documentation, source code and the \"development\" debug builds are skipped. A file that already exists is renamed to <name>.old, not deleted, so you can roll back."), SL_ZIP_DIR), "");
-	add_step(TTR("Delete the downloaded zip"), TTR("Frees the 203 MiB cache copy."), "");
+	add_step(TTR("Delete the downloaded zip"), vformat(TTR("Frees the %s cache copy."), String::humanize_size(SL_DOWNLOAD_SIZE)), "");
 	add_step(TTR("Restart the editor"), TTR("Streamline is loaded when the editor starts. Then pick DLSS in Project Settings > Rendering > Scaling 3D > Mode."), "");
 	steps += "[/table]";
 	steps_text->set_text(steps);

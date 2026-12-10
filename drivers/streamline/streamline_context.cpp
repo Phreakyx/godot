@@ -93,7 +93,10 @@ void StreamlineContext::load_functions(bool d3d12) {
 	this->slAllocateResources = SL_GETPROC(PFun_slAllocateResources, "slAllocateResources");
 	this->slFreeResources = SL_GETPROC(PFun_slFreeResources, "slFreeResources");
 	this->slEvaluateFeature = SL_GETPROC(PFun_slEvaluateFeature, "slEvaluateFeature");
+	// Fork: Streamline 2.14.16 deprecates PFun_slSetTag; NVIDIA's DLSS path keeps slSetTag until NVIDIA moves to slSetTagForFrame.
+	GODOT_PUSH_IGNORE_DEPRECATION()
 	this->slSetTag = SL_GETPROC(PFun_slSetTag, "slSetTag");
+	GODOT_POP_IGNORE_DEPRECATION()
 	this->slSetConstants = SL_GETPROC(PFun_slSetConstants, "slSetConstants");
 #undef SL_GETPROC
 
