@@ -286,6 +286,8 @@ standard 3D physics node keeps working. On top of that:
 - Vehicles (`PhysXVehicle3D`, `PhysXMotorcycle3D`, `PhysXTank3D`) with engine
   drives, water (`PhysXWaterSurface3D`, FFT ocean, caustics) and boats
   (`PhysXBuoyancy3D`, `PhysXBoat3D`, wakes and spray).
+- `PhysXFlowingWater3D` (experimental): water flowing over terrain (rivers,
+  lakes, floods), with `PhysXWaterSource3D` springs, pipes and drains.
 - `PXTGI3D` (experimental): global illumination from the module, with
   emissive surfaces as lights. Plus camera effects: `PhysXLensDirt3D`,
   `PhysXLensFlare3D` and `PhysXLightShafts3D`.
