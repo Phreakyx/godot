@@ -209,6 +209,11 @@ def get_opts():
         ("mssdk_version", "Windows SDK version to use. Handled automatically by SCons if omitted.", ""),
         BoolVariable("use_mingw", "Use the Mingw compiler, even if MSVC is installed.", False),
         BoolVariable("use_llvm", "Use the LLVM compiler", False),
+        (
+            "llvm_path",
+            "Path to an LLVM install whose clang-cl, lld-link and llvm-lib a use_llvm=yes MSVC-ABI build uses; empty: the one on the Visual Studio environment's PATH",
+            "",
+        ),
         BoolVariable("use_static_cpp", "Link MinGW/MSVC C++ runtime libraries statically", True),
         BoolVariable("use_asan", "Use address sanitizer (ASAN)", False),
         BoolVariable("use_ubsan", "Use LLVM compiler undefined behavior sanitizer (UBSAN)", False),
@@ -297,6 +302,27 @@ def configure_msvc(env: "SConsEnvironment"):
         env["CXX"] = "clang-cl"
         env["LINK"] = "lld-link"
         env["AR"] = "llvm-lib"
+
+        # Fork: SCons's MSVC setup puts Visual Studio's bundled LLVM first on PATH,
+        # so an LLVM install is only used when llvm_path puts it in front again.
+        if env["llvm_path"]:
+            llvm_bin = os.path.join(env["llvm_path"], "bin")
+            clang_cl = os.path.join(llvm_bin, "clang-cl.exe")
+            if not os.path.isfile(clang_cl):
+                print_error(f"No clang-cl.exe in llvm_path {env['llvm_path']}.")
+                sys.exit(255)
+            env.PrependENVPath("PATH", llvm_bin)
+            clang_version = subprocess.run([clang_cl, "--version"], capture_output=True, text=True).stdout
+            clang_version = clang_version.splitlines()[0]
+            print(f"Using {clang_cl}: {clang_version}")
+            major = re.search(r"version (\d+)", clang_version).group(1)
+            builtins_dir = os.path.join(env["llvm_path"], "lib", "clang", major, "lib", "windows")
+            if not os.path.isfile(os.path.join(builtins_dir, f"clang_rt.builtins-{env['arch']}.lib")):
+                print_error(
+                    f"No clang_rt.builtins-{env['arch']}.lib for clang {major} in llvm_path {env['llvm_path']}."
+                )
+                sys.exit(255)
+            env.Prepend(LIBPATH=[builtins_dir])
 
         env.AppendUnique(CPPDEFINES=["R128_STDC_ONLY"])
         env.extra_suffix = ".llvm" + env.extra_suffix
