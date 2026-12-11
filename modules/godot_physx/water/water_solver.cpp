@@ -1035,6 +1035,9 @@ void WaterSolverGPU::rt_step(Ref<WaterSolverGPU> p_self, PackedFloat64Array p_de
 			}
 			_rt_note_ripple_peak(ripple_height_cache.ptr(), ripple_height_cache.size(), p_serial);
 		}
+		if (skip_ocean_readback.is_set()) {
+			return;
+		}
 		Vector<uint8_t> oraw = rd->buffer_get_data(buf_fft_b, 0, on * on * 2 * sizeof(float));
 		ocean_height_cache.resize(on * on);
 		ocean_imag_cache.resize(on * on);
@@ -1067,8 +1070,11 @@ void WaterSolverGPU::rt_step(Ref<WaterSolverGPU> p_self, PackedFloat64Array p_de
 	// lands a few frames later on the render thread and refreshes the
 	// caches; each callback binds a Ref to us so we survive the wait, same
 	// convention as every other async readback in this module.
-	if (!p_rest) {
+	if (!p_rest && !skip_ripple_readback.is_set()) {
 		rd->buffer_get_data_async(buf_height, callable_mp(this, &WaterSolverGPU::rt_on_ripple_height).bind(ocean_time_accum, p_self, p_serial), 0, n * n * sizeof(float));
+	}
+	if (skip_ocean_readback.is_set()) {
+		return;
 	}
 	rd->buffer_get_data_async(buf_fft_b, callable_mp(this, &WaterSolverGPU::rt_on_ocean_height).bind(ocean_time_accum, p_self), 0, on * on * 2 * sizeof(float));
 	rd->buffer_get_data_async(buf_fft_d, callable_mp(this, &WaterSolverGPU::rt_on_ocean_dz).bind(p_self), 0, on * on * 2 * sizeof(float));
@@ -1497,6 +1503,13 @@ RID WaterSolver::get_ocean_foam_texture_rd_rid() const {
 		return RID();
 	}
 	return gpu->tex_ocean_foam;
+}
+
+void WaterSolver::set_height_readback(bool p_ripples, bool p_ocean) {
+	if (gpu.is_valid()) {
+		gpu->skip_ripple_readback.set_to(!p_ripples);
+		gpu->skip_ocean_readback.set_to(!p_ocean);
+	}
 }
 
 void WaterSolver::set_foam_settings(bool p_enabled, float p_choppiness, float p_threshold, float p_persistence, float p_shore_band, float p_shore_undertow) {

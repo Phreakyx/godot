@@ -50,6 +50,7 @@ class PhysXBuoyancy3D : public Node3D {
 	PackedVector3Array sample_points; // body-local; empty = generated from the collision shapes
 	float hull_area = 0.0f; // m^2 footprint; 0 = from the collision shapes
 	float hull_height = 0.0f; // m; 0 = from the collision shapes
+	float draft = 0.0f; // 0 = from the body's mass
 	float water_density = 1000.0f;
 	float linear_drag = 60.0f; // N per (m/s) per m^2 of submerged footprint
 	float angular_drag = 40.0f; // N*m per (rad/s), times the submerged fraction
@@ -62,16 +63,21 @@ class PhysXBuoyancy3D : public Node3D {
 	mutable ObjectID water_id; // found on first use when water_surface_path is empty
 	ObjectID wake_id; // a sibling PhysXWaterWake3D: its own dip doesn't count
 	PackedVector3Array points; // in use (explicit or generated)
+	float round_radius = 0.0f; // a round body: the points are inside it, and the water pushes this far below each (else 0)
+	Vector3 block; // any other body but a boat: the points are the middles of blocks that fill it, this far to their sides (else zero)
 	float area = 1.0f;
 	float height = 0.5f;
 	float radius = 1.0f;
 	Vector3 half_axis; // the body's space: its center to near its end, when longer than wide (else zero)
 	float half_width = 0.5f;
+	bool round_sphere = false; // a ball, not a log or a barrel
 	float submerged_fraction = 0.0f;
 	PackedFloat32Array point_depths;
 
 	void _resolve();
 	void _find_wake();
+	float _displaced_fraction(float p_t) const;
+	float _effective_density(float p_mass) const;
 	void _physics_step();
 
 protected:
@@ -90,6 +96,8 @@ public:
 	float get_hull_area() const { return hull_area; }
 	void set_hull_height(float p_height);
 	float get_hull_height() const { return hull_height; }
+	void set_draft(float p_draft) { draft = MAX(p_draft, 0.0f); }
+	float get_draft() const { return draft; }
 	void set_water_density(float p_density) { water_density = MAX(p_density, 0.0f); }
 	float get_water_density() const { return water_density; }
 	void set_linear_drag(float p_drag) { linear_drag = MAX(p_drag, 0.0f); }
@@ -108,6 +116,8 @@ public:
 	// Fraction of the hull's buoyancy in use this tick (0 = out of the water,
 	// 1 = fully under), and each sample point's depth below the surface (m,
 	// <= 0 above it).
+	// The velocity of the water at p_world_pos (a current), zero without any.
+	Vector3 get_water_velocity(const Vector3 &p_world_pos) const;
 	float get_submerged_fraction() const { return submerged_fraction; }
 	PackedFloat32Array get_point_depths() const { return point_depths; }
 	// The sample points in use (generated ones included), body-local.
