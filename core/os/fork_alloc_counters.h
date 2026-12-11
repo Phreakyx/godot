@@ -33,7 +33,7 @@
 #include <cstdint>
 
 // Fork-owned. Counts Memory::alloc_static, alloc_aligned_static and realloc_static calls
-// for benchmark builds only (devtools/build/build.ps1 -Bench sets FORK_ALLOC_COUNTERS=1).
+// for benchmark builds only (the -Bench build sets FORK_ALLOC_COUNTERS=1).
 // With 0 nothing is counted and no monitor is registered. Scripts read the totals through
 // the custom monitors fork/alloc_count and fork/realloc_count.
 #ifndef FORK_ALLOC_COUNTERS

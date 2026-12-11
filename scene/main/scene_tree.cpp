@@ -190,7 +190,7 @@ SceneTreeGroup *SceneTree::add_to_group(const StringName &p_group, Node *p_node)
 	// returns early for its own groups, and Node::_propagate_enter_tree()
 	// registers them after _propagate_exit_tree() removed them. The search is
 	// linear in the group's size, for every group of every node entering the
-	// tree, so only development builds check it (docs/implementation/scene-runtime-roadmap.md, M1).
+	// tree, so only development builds check it (scene runtime M1).
 #ifdef DEV_ENABLED
 	ERR_FAIL_COND_V_MSG(E->value.nodes.has(p_node), &E->value, "Already in group: " + p_group + ".");
 #endif
@@ -207,7 +207,7 @@ void SceneTree::remove_from_group(const StringName &p_group, Node *p_node) {
 
 	SceneTreeGroup &g = E->value;
 	// The member's recorded position: a hole there, no search and shift
-	// (docs/implementation/scene-runtime-roadmap.md, M3). A slot that holds
+	// (scene runtime M3). A slot that holds
 	// the member is its slot, so a stale position is only slower.
 	const uint32_t entry = p_node->_find_group(p_group);
 	const uint32_t position = entry != UINT32_MAX ? p_node->data.grouped[entry].data.position : UINT32_MAX;
@@ -1304,7 +1304,7 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
 	// In a large list every node is a cache miss on each of the lines the
 	// checks and the dispatch below read (the object's start, the tree, the
 	// process owner, the process mode and flags): asking for those of a node
-	// some places ahead overlaps the misses (docs/implementation/scene-runtime-roadmap.md, M6).
+	// some places ahead overlaps the misses (scene runtime M6).
 	// Only addresses are computed; a node freed by an earlier callback is not
 	// read.
 	constexpr uint32_t PREFETCH_AHEAD = 8;

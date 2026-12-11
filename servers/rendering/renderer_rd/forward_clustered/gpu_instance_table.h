@@ -37,7 +37,7 @@
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/gpu_instance_scatter.glsl.gen.h"
 #include "servers/rendering/rendering_device.h"
 
-// Persistent per-instance GPU data for Forward+ (docs/renderer/roadmap.md,
+// Persistent per-instance GPU data for Forward+ (renderer
 // Phase 1, decision D026). One record per GPUInstanceSlots slot, kept in a
 // CPU mirror and uploaded only where it changed. Holds what stays the same
 // between views and passes; per-view values (fade, motion, GI indices) and
@@ -48,7 +48,7 @@ public:
 	// instance whose previous transform differs from its transform (moved
 	// last frame) has an entry in GPUInstancePrevTable, which gpu_flags
 	// points to; for every other one the previous transform is the
-	// transform (OD12 in docs/optimization/DECISIONS.md). No lightmap UV
+	// transform (OD12). No lightmap UV
 	// scale either: the GPU path, the only reader, takes no lightmapped
 	// instances (OD13).
 	struct Record {

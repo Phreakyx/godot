@@ -42,8 +42,8 @@ TEST_FORCE_LINK(test_fork_bvh_cull)
 #include <cmath>
 #include <limits>
 
-// Fork: contract tests for BVH_ABB's box tests and BVH_Manager's AABB cull (Phase 5.2, see
-// kb/project/cpu-feature-dispatch.md). They pin upstream's results before the leaf loop changes: every later
+// Fork: contract tests for BVH_ABB's box tests and BVH_Manager's AABB cull (Phase 5.2).
+// They pin upstream's results before the leaf loop changes: every later
 // sign test or kernel must give the std::signbit oracle's answers, the brute-force hit sets and, through the
 // printed sequence hash, the same hits in the same order.
 namespace TestForkBVHCull {

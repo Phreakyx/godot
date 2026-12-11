@@ -41,8 +41,8 @@ TEST_FORCE_LINK(test_fork_canvas_cull)
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_globals.h"
 
-// Fork: contract tests for RendererCanvasCull's walk (Phase 5.1 gap plan 05.1-08, FORK_BACKEND_CANVAS_CULL_SPLIT,
-// see kb/project/threading-and-frame-pacing.md). The test's own walk is the oracle: behind children, the item,
+// Fork: contract tests for RendererCanvasCull's walk (Phase 5.1 gap plan 05.1-08, FORK_BACKEND_CANVAS_CULL_SPLIT).
+// The test's own walk is the oracle: behind children, the item,
 // the other children, one list per z joined in z order. The engine's draw list, each drawn item's z_final,
 // final_transform, final_modulate and global_rect_cache, and the visibility notifier order must match it with
 // the macro at 0 (upstream's serial walk) and at 1 (the split), on trees above and below the split size.

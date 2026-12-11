@@ -67,7 +67,7 @@ public:
 // defines them: moving a node queues every node of its subtree (down to
 // top-level nodes) that wants notifications at that moment, entering the tree
 // queues it, and a flush notifies each queued node once
-// (docs/implementation/scene-runtime-roadmap.md, M4).
+// (scene runtime M4).
 struct Model {
 	LocalVector<NotifiedNode3D *> nodes;
 	HashMap<NotifiedNode3D *, bool> notify;

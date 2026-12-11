@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-// GPU path for eligible instances (docs/renderer/roadmap.md, Phase 2, D027).
+// GPU path for eligible instances (renderer Phase 2, D027).
 // Eligible mesh instances leave the CPU camera render lists: per scenario,
 // their surfaces are grouped into draw buckets, and per camera view a compute
 // pass culls the bucket members against the frustum and writes the instance

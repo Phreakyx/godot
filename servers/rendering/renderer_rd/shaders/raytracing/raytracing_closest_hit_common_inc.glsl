@@ -197,7 +197,7 @@ rt_material_feedback;
 // Reports a UV footprint to texture streaming.
 void rt_texture_streaming_feedback(uint p_geometry_idx, vec2 p_ddx, vec2 p_ddy) {
 	uint flags = payload.packed_bounces_flags;
-	// Fork: DDGI dispatches (DDGI.md) carry no sample 0 ray; the specialization folds this away there.
+	// Fork: DDGI dispatches carry no sample 0 ray; the specialization folds this away there.
 	if (rt_ddgi_dispatch() || p_ddx == vec2(0.0) || !is_sample_zero(flags) || (flags & GUIDE_RAY_FLAG) != 0u) {
 		return;
 	}
@@ -225,7 +225,7 @@ void rt_store_ndc_depth(vec3 hit_pos) {
 // Write NDC depth for primary ray hits (bounce 0, sample 0 only).
 // Peel rays defer to the dominant-layer logic in shade_and_bounce.
 void write_primary_hit_depth(vec3 hit_pos) {
-	// Fork: !rt_ddgi_dispatch(): DDGI dispatches (DDGI.md) trace no primary rays; folded away there.
+	// Fork: !rt_ddgi_dispatch(): DDGI dispatches trace no primary rays; folded away there.
 	if (!rt_ddgi_dispatch() && get_total_bounces(payload.packed_bounces_flags) == 0u && is_sample_zero(payload.packed_bounces_flags) &&
 			(payload.packed_bounces_flags & PEEL_RAY_FLAG) == 0u) {
 		rt_store_ndc_depth(hit_pos);
@@ -313,7 +313,7 @@ void rt_store_velocity(vec3 hit_pos) {
 // Write motion vectors for primary ray hits (bounce 0, sample 0 only).
 // Peel rays defer to the dominant-layer logic in shade_and_bounce.
 void write_primary_hit_velocity(vec3 hit_pos) {
-	// Fork: rt_ddgi_dispatch(): DDGI dispatches (DDGI.md) trace no primary rays; folded away there.
+	// Fork: rt_ddgi_dispatch(): DDGI dispatches trace no primary rays; folded away there.
 	if (rt_ddgi_dispatch() || get_total_bounces(payload.packed_bounces_flags) != 0u || !is_sample_zero(payload.packed_bounces_flags) ||
 			(payload.packed_bounces_flags & PEEL_RAY_FLAG) != 0u) {
 		return;
@@ -383,7 +383,7 @@ void apply_segment_fog(float segment_dist, uint mat_flags, bool camera_segment, 
 	if ((mat_flags & RT_MAT_FLAG_FOG_DISABLED) != 0u) {
 		return;
 	}
-	// Fork: DDGI dispatches see no fog; it is a camera effect (DDGI.md).
+	// Fork: DDGI dispatches see no fog; it is a camera effect.
 	if (rt_ddgi_dispatch()) {
 		return;
 	}
@@ -763,7 +763,7 @@ void debug_visualize(int vis_mode, MaterialDebugInputs dbg, float alpha) {
 #endif // RT_DEBUG_ENABLED
 
 // ============================================================================
-// DDGI PROBE RAY HIT (Fork: DDGI.md)
+// DDGI PROBE RAY HIT (Fork: DDGI)
 // ============================================================================
 
 /// Radiance leaving a surface toward a DDGI probe: emission and direct light
@@ -876,7 +876,7 @@ vec3 ambient_approx(vec3 N, vec3 V, MaterialResult m, MaterialProperties materia
 }
 
 // p_is_indirect: the path made a diffuse bounce, scaling lights by indirect_energy and emission by emission_indirect.
-// Fork: p_mesh_count emissive meshes are sampled as lights too (PATHTRACER_TESTING.md step 6), 0 for none.
+// Fork: p_mesh_count emissive meshes are sampled as lights too (path tracer step 6), 0 for none.
 vec3 shade_local_surface(HitData h, MaterialResult m, vec3 N, vec3 V, bool p_is_indirect, uint p_mesh_count, inout uint rng_state) {
 	float emission_weight = p_is_indirect ? m.emission_indirect : 1.0;
 	if (surface_is_unshaded(h.geometry_idx)) {
@@ -888,7 +888,7 @@ vec3 shade_local_surface(HitData h, MaterialResult m, vec3 N, vec3 V, bool p_is_
 	vec3 hit_pos_offset = offset_ray_origin(h.hit_pos, h.geometry_normal);
 	uint layers = geometries[h.geometry_idx].layers;
 	uint shadow_mask = rt_receiver_shadow_mask(h.geometry_idx);
-	// Fork: not in DDGI dispatches, whose probes carry the ambient light themselves (DDGI.md).
+	// Fork: not in DDGI dispatches, whose probes carry the ambient light themselves.
 	if (RT_GET_MAX_BOUNCES() == 0u && !rt_ddgi_dispatch()) {
 		// Direct only: one ray per light group, plus the rasterizer's ambient.
 		lit += lights_evaluate_direct_lighting_per_group(hit_pos_offset, N, V, material,
@@ -956,7 +956,7 @@ bool sample_surface_continuation(HitData h, MaterialResult m, vec3 N, vec3 V, in
 	return true;
 }
 
-// Fork: StandardMaterial3D refraction (PATHTRACER_TESTING.md step 11, the former step 9's refract_and_bounce()):
+// Fork: StandardMaterial3D refraction (path tracer step 11, the former step 9's refract_and_bounce()):
 // a dielectric interface. Reflects with the exact Fresnel probability (always on total internal reflection),
 // otherwise refracts, tinted by the albedo; rough glass scatters around a GGX microfacet normal. Refractive
 // instances disable face culling, so N and h.geometry_normal face V and a ray leaves a solid on its back face.
@@ -1186,7 +1186,7 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 	vec3 N = clampShadingNormal(m.normal, h.geometry_normal, V, RT_SHADING_NORMAL_CLAMP_THRESHOLD);
 	float NdotV = max(dot(N, V), 0.0001);
 
-	// Fork: DDGI probe ray hits (DDGI.md) end the path with the light leaving toward the probe.
+	// Fork: DDGI probe ray hits end the path with the light leaving toward the probe.
 	if (is_ddgi_probe_ray(ps.packed_bounces_flags)) {
 		ddgi_probe_ray_shade(h, m, N, V, ps);
 		path_pack(payload, ps);
@@ -1207,7 +1207,7 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 		uint mat_flags = rt_entry_material_flags(h.geometry_idx);
 		uint bclass = (mat_flags & RT_MAT_BLEND_CLASS_MASK) >> RT_MAT_BLEND_CLASS_SHIFT;
 		bool depth_barrier = (mat_flags & RT_MAT_FLAG_DEPTH_DRAW_ALWAYS) != 0u;
-		// Fork: refraction (PATHTRACER_TESTING.md step 11). The glass hides the straight view; its alpha share
+		// Fork: refraction (path tracer step 11). The glass hides the straight view; its alpha share
 		// continues with the BRDF, the rest refracts. DDGI's pipeline folds this out: probes see straight tinted glass.
 		bool refractive = !rt_ddgi_dispatch() && bclass == RT_BLEND_CLASS_MIX && (mat_flags & RT_MAT_FLAG_REFRACTION) != 0u;
 		float material_alpha = clamp(m.alpha, 0.0, 1.0);
@@ -1252,7 +1252,7 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 			// Premult reflects at full strength at any alpha, so it always
 			// composites into the RR guides.
 			float dominant_alpha = get_rt_param(RT_PARAM_TRANSPARENCY_DOMINANT_LAYER_ALPHA);
-			// Fork: !rt_ddgi_dispatch(): DDGI's peels (DDGI.md) are never primary; folded away there.
+			// Fork: !rt_ddgi_dispatch(): DDGI's peels are never primary; folded away there.
 			bool primary_first_layer = !rt_ddgi_dispatch() && get_total_bounces(ps.packed_bounces_flags) == 0u && is_sample_zero(ps.packed_bounces_flags) &&
 					(ps.packed_bounces_flags & PEEL_FIRST_LAYER_FLAG) != 0u;
 			bool dominant = depth_barrier || (dominant_alpha > 0.0 && peel_alpha >= dominant_alpha);
@@ -1296,7 +1296,7 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 		return;
 	}
 
-	// Fork: DDGI (DDGI.md). A DDGI dispatch's closest hits are its probe rays (above) and peel rays; shadow rays
+	// Fork: DDGI. A DDGI dispatch's closest hits are its probe rays (above) and peel rays; shadow rays
 	// skip the closest hit. Its pipeline drops the camera path shading below.
 	if (rt_ddgi_dispatch()) {
 		return;
@@ -1308,7 +1308,7 @@ void shade_and_bounce(HitData h, MaterialResult m) {
 	// Environment fog for this ray segment (before surface contribution).
 	apply_segment_fog(gl_HitTEXT, rt_entry_material_flags(h.geometry_idx), total_bounces == 0u, ps.radiance, ps.throughput);
 
-	// Fork: emissive mesh lights (PATHTRACER_TESTING.md step 6). Emission the previous vertex already
+	// Fork: emissive mesh lights (path tracer step 6). Emission the previous vertex already
 	// sampled as a mesh light is counted once, by NEE. Glossy surfaces leave emissive meshes to BRDF
 	// sampling (sharp reflections of emitters); the flag tells the next hit whether this one sampled them.
 	if (is_emissive_sampled(ps.packed_bounces_flags) && (geometries[h.geometry_idx].flags & FLAG_EMISSIVE_LIGHT) != 0u) {

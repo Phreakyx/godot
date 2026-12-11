@@ -51,7 +51,7 @@ struct RTBaseMaterialState {
 	uint32_t orm : 1;
 	uint32_t ambient_occlusion : 1;
 	uint32_t roughness_texture_channel : 3; // BaseMaterial3D::TextureChannel.
-	uint32_t refraction : 1; // Fork: FEATURE_REFRACTION, bends path traced rays (PATHTRACER_TESTING.md step 11).
+	uint32_t refraction : 1; // Fork: FEATURE_REFRACTION, bends path traced rays (path tracer step 11).
 	uint32_t unused : 15;
 
 	RTBaseMaterialState() { std::memset(this, 0, sizeof(*this)); }

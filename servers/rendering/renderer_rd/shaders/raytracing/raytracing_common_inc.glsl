@@ -12,7 +12,7 @@ layout(constant_id = 0) const uint RT_FLAGS = 0u;
 #define RT_FLAG_DEPTH_COMPOSITE_ENABLED (1u << 5)
 #define RT_FLAG_VOLUMETRIC_FOG_ENABLED (1u << 7)
 #define RT_FLAG_RAY_CONES_ENABLED (1u << 9)
-// Fork: DDGI (DDGI.md). Set in the specialization of DDGI's probe and near-field dispatches and never in the path
+// Fork: DDGI. Set in the specialization of DDGI's probe and near-field dispatches and never in the path
 // tracer's, so each pipeline keeps only its own code: the camera paths fold away in DDGI's, the probe ray code in the
 // path tracer's. Bit 25, the top of the flag field, clear of NVIDIA's flags (scene_shader_raytracing.h).
 #define RT_FLAG_DDGI_TRACE (1u << 25)
@@ -73,7 +73,7 @@ float get_rt_param(uint idx) {
 	return rt_params[idx >> 2u][idx & 3u];
 }
 
-// Fork: DDGI (DDGI.md). True for the probe and near-field rays of a DDGI dispatch, whose closest hit
+// Fork: DDGI. True for the probe and near-field rays of a DDGI dispatch, whose closest hit
 // returns the light leaving the hit toward the probe and ends the path, and whose miss returns the sky.
 // Their shadow rays and transparency peels are not probe rays. Told by the dispatch's specialization
 // (RT_FLAG_DDGI_TRACE), as NVIDIA's payload layout has no free bit for it.

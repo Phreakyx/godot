@@ -116,7 +116,7 @@ void Node3D::_propagate_transform_changed(Node3D *p_origin) {
 
 	// A child needs nothing more when this propagation finds it dirty and a
 	// propagation walked its subtree since the last time transform
-	// notifications were sent (docs/implementation/scene-runtime-roadmap.md, M4):
+	// notifications were sent (scene runtime M4):
 	// - Its whole subtree up to top-level nodes is dirty: get_global_transform()
 	//   cleans a node only after its parent, and propagation marks whole
 	//   subtrees.

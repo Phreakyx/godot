@@ -87,7 +87,7 @@ RenderDDGI::Quality RenderDDGI::get_quality() {
 	// values for them. Low spends the same rays per frame as 64 x 1024 but
 	// on fewer probes: with 64 rays (48 blended) the probes flickered 2.7x
 	// more than Medium and converged 8% too dark; 128 x 512 matches Medium
-	// at the same cost (kb/ddgi/findings/low-quality-ray-noise.md).
+	// at the same cost.
 	static const Quality presets[4] = {
 		{ 128, 512, 6, 12, 0.0f }, // Low.
 		{ 128, 2048, 6, 14, 0.0f }, // Medium.

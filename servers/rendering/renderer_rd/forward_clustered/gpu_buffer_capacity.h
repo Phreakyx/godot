@@ -37,8 +37,7 @@
 // Small buffers double (cheap in bytes, few reallocations). Large ones get an
 // eighth of headroom in steps of 16,384 elements: rounding 262,145 members
 // up to 524,288 doubled the GPU path's per-member buffers in a 200k-node
-// level (88 MB of instance data for 46 MB in use). See OD1 in
-// docs/optimization/DECISIONS.md.
+// level (88 MB of instance data for 46 MB in use). See OD1.
 inline uint32_t gpu_buffer_capacity(uint32_t p_needed, uint32_t p_minimum = 1) {
 	const uint32_t needed = MAX(p_needed, MAX(p_minimum, 1u));
 	if (needed <= 65536u) {

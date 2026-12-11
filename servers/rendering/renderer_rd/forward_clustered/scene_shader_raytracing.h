@@ -87,7 +87,7 @@ public:
 		RT_FLAG_DECALS_ENABLED = (1 << 8), // rendering/pathtracing/max_decals > 0.
 		RT_FLAG_RAY_CONES_ENABLED = (1 << 9),
 		RT_FLAG_RAY_CONE_POSITION_FETCH = (1 << 10),
-		// Fork: DDGI's probe and near-field dispatches (DDGI.md), set only by RenderForwardClusteredPT::_ddgi_process().
+		// Fork: DDGI's probe and near-field dispatches, set only by RenderForwardClusteredPT::_ddgi_process().
 		// The top flag bit, so NVIDIA's new flags don't collide with it.
 		RT_FLAG_DDGI_TRACE = (1 << 25),
 	};

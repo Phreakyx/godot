@@ -686,7 +686,7 @@ void BaseMaterial3D::_update_shader() {
 		rt.orm = orm;
 		rt.ambient_occlusion = features[FEATURE_AMBIENT_OCCLUSION];
 		rt.roughness_texture_channel = roughness_texture_channel;
-		rt.refraction = features[FEATURE_REFRACTION]; // Fork: PATHTRACER_TESTING.md step 11.
+		rt.refraction = features[FEATURE_REFRACTION]; // Fork: path traced refraction.
 		_material_set_param(shader_names->rt_base_material_state, rt.encode());
 	}
 

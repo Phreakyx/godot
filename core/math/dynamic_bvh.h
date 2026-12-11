@@ -37,7 +37,7 @@
 #include "core/typedefs.h"
 
 // x86-64 single precision: the volumes keep each corner in an aligned
-// 16-byte slot and the hot tests use SSE2 (docs/core-modernization, D014).
+// 16-byte slot and the hot tests use SSE2 (D014).
 // Every kernel does the scalar operations in the same order, so results and
 // the tree's shape are bit for bit those of the scalar code.
 #if (defined(__x86_64__) || defined(_M_X64)) && !defined(REAL_T_IS_DOUBLE)

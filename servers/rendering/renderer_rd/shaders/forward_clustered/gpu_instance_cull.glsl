@@ -4,7 +4,7 @@
 
 #VERSION_DEFINES
 
-// GPU path for eligible instances (docs/renderer, Phase 2). One thread per
+// GPU path for eligible instances (renderer Phase 2). One thread per
 // bucket member (an instance surface): if the CPU scene cull found its
 // instance visible (a bit per table slot), the index LOD as the CPU render
 // list chooses it, whether the motion pass draws it, and the member's index

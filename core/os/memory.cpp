@@ -48,7 +48,7 @@
 #include "thirdparty/mimalloc/include/mimalloc.h"
 #endif
 
-// Fork: bench-only layout twin (kb/tooling/benchmark-protocol.md). FORK_LAYOUT_PAD=K (1 to 3), set only
+// Fork: bench-only layout twin. FORK_LAYOUT_PAD=K (1 to 3), set only
 // by bench.py's layout twins through -Defines, links a function of 16*K bytes that is never called, so the
 // code linked after it moves by 16*K bytes mod 64. Shipped, control and candidate builds never define it.
 #ifndef FORK_LAYOUT_PAD

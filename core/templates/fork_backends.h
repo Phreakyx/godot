@@ -33,27 +33,27 @@
 // Fork-owned. Selects the backend of each core container family at compile time.
 // 0 is upstream's code: the control build and the merge anchor. Other values are fork
 // candidates. One source tree gives two binaries side by side:
-//   devtools/build/build.ps1 -Variant <name> -Defines "FORK_BACKEND_<FAMILY>=<n>"
-// which passes SCons cppdefines and extra_suffix. A family gets its macro together with
+//   cppdefines="FORK_BACKEND_<FAMILY>=<n>" with its own extra_suffix
+// on the SCons command line. A family gets its macro together with
 // its first candidate; a losing candidate is deleted, an accepted one becomes the default
 // with upstream's code kept under the 0 branch.
 // Phase 3 (allocation and hash tables) accepted no candidate, so every default is 0; the node
 // pool, power-of-two capacity, rapidhash and SIMD tag candidates were deleted. Phase 3.1 deleted
 // the table-key hash and small-map candidates, rejected on MSVC. Phase 3.3 accepted the allocator
 // below (mimalloc under Memory::) as the default on Windows (MSVC ABI) and Linux, under the revised
-// allocator rule, and deleted its values 2 and 3 (kb/project/container-contracts.md, D015).
+// allocator rule, and deleted its values 2 and 3 (D015).
 // The Phase 3.3 extension made mimalloc 2.5.5 (value 2) that default and deleted 3.7.0 (value 1, D016).
 // Phase 5 accepted the String % stack: string format and refcount moves, default 1 on every
 // platform (D017). Phase 5 deleted the Variant key hash (VAR-02) by user decision after its
-// StringName key cost; D017 (code last at 32cb4cb4e2).
+// StringName key cost (D017).
 // Phase 5.3 accepted the script boundary stack: notify, validated, prefetch, default 1 on every
 // platform (D018). Phase 5.3 deleted: xform, the global-transform loop, which gained nothing
-// (D018, code last at 52a6a29d25).
+// (D018, code last at f387ab6ef1).
 // Phase 5.2 accepted the inline BVH sign test, default 1 on every platform (D019).
 // Phase 5.1 accepted the canvas cull split, default 1 (D020).
 // Phase 5.1 deleted: lstack, the lock stack (emission early-out), which did not pass on
 // scene:reparent:10000 frame_ms_p50 (-8.51%, 11 wins of 11, within the 9.09% floor) (code last at
-// 334ca9ba84).
+// d7a75584d6).
 // Phase 5.1 accepted the transfer-worker trim after a real unload, default 1 (D021).
 // The header is also included from C (core/os/fork_mimalloc.c): preprocessor checks only.
 
@@ -67,7 +67,7 @@
 #endif
 
 // General allocator under Memory::alloc_static and friends (ALLOC-01, ALLOC-05,
-// kb/project/mimalloc-allocator.md, D015 and D016 in docs/core-modernization/decisions.md).
+// D015 and D016).
 // 0: the C runtime malloc, calloc, realloc and free (upstream).
 // 2: mimalloc 2.5.5 (thirdparty/mimalloc), called directly from core/os/memory.cpp. It is
 //    compiled by core/os/fork_mimalloc.c, which is empty with 0. Nothing is overridden:
@@ -75,8 +75,8 @@
 // 2 is the default on Windows with the MSVC ABI and on Linux since the Phase 3.3 extension
 // (D016, user decisions after the trial); every other platform (Android, macOS, iOS, the Web,
 // MinGW) keeps 0 until a build is checked there.
-// Deleted: 1, mimalloc 3.7.0, the Phase 3.3 default, after the 2.5.5 trial (code last at
-// a7f1062b6c); and in Phase 3.3 the older values 2 (purge setting) and 3 (Linux process-wide
+// Deleted: 1, mimalloc 3.7.0, the Phase 3.3 default, after the 2.5.5 trial;
+// and in Phase 3.3 the older values 2 (purge setting) and 3 (Linux process-wide
 // override). Value 2 now means 2.5.5, not the purge setting.
 #ifndef FORK_BACKEND_ALLOCATOR
 #if (defined(_WIN32) && defined(_MSC_VER)) || (defined(__linux__) && !defined(__ANDROID__))

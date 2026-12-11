@@ -990,7 +990,7 @@ void RenderForwardClusteredPT::_ddgi_process(RenderDataRD *p_render_data, const 
 	// the graph's levels: something the probe passes read is changed by later
 	// work without a dependency the graph can see (the ray tracing shaders
 	// read geometry and materials through buffer addresses). Which access is
-	// not identified yet; see kb/ddgi/findings/render-graph-bounce-loss.md.
+	// not identified yet.
 	RD::get_singleton()->capture_timestamp("After DDGI");
 	RD::get_singleton()->draw_command_end_label();
 }

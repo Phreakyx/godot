@@ -53,7 +53,7 @@ struct ArrayPrivate {
 			array(p_init) {}
 };
 
-// Fork: C# mirrors the leading fields (InteropStructs.cs ArrayPrivate, VariantVector); see CUSTOM_BUILD.md.
+// Fork: C# mirrors the leading fields (InteropStructs.cs ArrayPrivate, VariantVector).
 GODOT_GCC_WARNING_PUSH_AND_IGNORE("-Winvalid-offsetof")
 GODOT_CLANG_WARNING_PUSH_AND_IGNORE("-Winvalid-offsetof")
 static_assert(sizeof(SafeRefCount) == sizeof(uint32_t));

@@ -115,7 +115,7 @@ TEST_CASE("[Fork][Memory] memnew_arr and memdelete_arr round trip") {
 }
 
 #ifdef TOOLS_ENABLED
-// Found by the allocator audit (kb/project/allocator-audit.md): with more than
+// Found by the allocator audit: with more than
 // ScriptIterator::EMOJI_STACK_DEPTH (32) emoji runs in one script run, the emoji stack moved to
 // the heap without its first 32 entries (garbage text ranges), and the next script run used and
 // freed the freed block again (modules/text_server_adv/script_iterator.cpp).

@@ -800,8 +800,7 @@ Patches:
   reported a duplicate with libc++'s; `Memory::` never calls `mi_new*`)
 
 Compiled when `FORK_BACKEND_ALLOCATOR` is 2 (`core/templates/fork_backends.h`), the
-default on Windows (MSVC ABI) and Linux since the Phase 3.3 extension (D016 in
-`docs/core-modernization/decisions.md`), so it ships in those binaries; as `src/static.c`
+default on Windows (MSVC ABI) and Linux since the Phase 3.3 extension (D016), so it ships in those binaries; as `src/static.c`
 included by `core/os/fork_mimalloc.c`; `core/os/memory.cpp` then calls it directly.
 Nothing overrides `malloc` or `operator new`. It replaced mimalloc 3.7.0, the Phase 3.3
 default, after the 2.5.5 trial.

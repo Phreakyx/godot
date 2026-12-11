@@ -4,7 +4,7 @@
 
 #VERSION_DEFINES
 
-// Writes packed GPU instance table records (docs/renderer, Phase 1.3) to
+// Writes packed GPU instance table records (renderer Phase 1.3) to
 // their slots: record i of the upload goes to table[slots[i]]. Copies the
 // raw bits, so the table equals the engine's CPU copy exactly.
 

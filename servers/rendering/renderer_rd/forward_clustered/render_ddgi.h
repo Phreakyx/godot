@@ -133,7 +133,7 @@ struct RTDDGIBindings {
 };
 
 /// Dynamic diffuse global illumination: ray traced irradiance probes for the
-/// Forward+ rasterizer. See DDGI.md in the repository root.
+/// Forward+ rasterizer.
 ///
 /// The probes are traced with the path tracer's ray tracing pipeline (same
 /// TLAS, materials, custom shader hit groups, lights and sky); the raygen
@@ -207,7 +207,7 @@ public:
 		RID ray_bounce;
 		RID irradiance_atlas; // What the probe updates write.
 		// What surfaces sample: eases toward irradiance_atlas every frame, so a
-		// probe's update never shows as a jump (see DDGI.md, "Smooth light changes").
+		// probe's update never shows as a jump (smooth light changes).
 		RID irradiance_display;
 		RID distance_atlas;
 

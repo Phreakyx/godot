@@ -38,7 +38,7 @@ class Node2D;
 class Node3D;
 class PackedScene;
 
-// Editor side of the Live Runtime view (see SPLIT_WORKSPACE.md).
+// Editor side of the Live Runtime view in the split workspace.
 //
 // In Live Runtime mode, the 2D and 3D editor viewports show the running game's
 // state: the game (RuntimeStateObserver) streams changed transforms and visibility,

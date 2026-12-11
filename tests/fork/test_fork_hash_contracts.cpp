@@ -366,7 +366,7 @@ TEST_CASE("[Fork][HashMap] Re-inserting an existing key at each page size keeps 
 }
 
 // The pins below cross 8 elements of upstream's growth (the threshold of the small-map candidate,
-// deleted in Phase 3.1; kb/project/hashmap-small-map.md): element pointers, order, erase, copy,
+// deleted in Phase 3.1): element pointers, order, erase, copy,
 // reserve() and clear() on both sides of it.
 static constexpr int FORK_SMALL_THRESHOLD_FOR_TESTS = 8;
 

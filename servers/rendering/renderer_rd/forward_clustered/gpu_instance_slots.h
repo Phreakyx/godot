@@ -34,7 +34,7 @@
 #include "core/templates/local_vector.h"
 
 // Stable slots for geometry instances in the GPU instance table
-// (docs/renderer/roadmap.md, Phase 1). A slot is an index into a persistent
+// (renderer Phase 1). A slot is an index into a persistent
 // per-instance GPU buffer; it stays the same for the instance's lifetime.
 // The lowest free slot is reused first, so after a large scene is freed the
 // slots of the next one start at 0 again and the table and the per-slot

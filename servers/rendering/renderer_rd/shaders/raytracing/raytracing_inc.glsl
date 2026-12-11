@@ -42,10 +42,10 @@
 #define RT_PARAM_SELF_SHADOW_MASK 21 // rt_params[5].y - TLAS shadow group bit of SELF_SHADOWING casters (0 = none)
 #define RT_PARAM_VOLUMETRIC_FOG_SAMPLING 22 // rt_params[5].z - VOLUMETRIC_FOG_SAMPLING_* froxel lookup filter
 #define RT_PARAM_TEXTURE_MIPMAP_BIAS 23 // rt_params[5].w - mipmap bias of the material samplers (ray cones only)
-// Fork: DDGI (DDGI.md) and emissive mesh lights (PATHTRACER_TESTING.md step 6), after NVIDIA's indices (were 9 and 13, then 23 and 24).
+// Fork: DDGI and emissive mesh lights (path tracer step 6), after NVIDIA's indices (were 9 and 13, then 23 and 24).
 #define RT_PARAM_DDGI_TRACE 24 // rt_params[6].x - DDGI dispatch: 0 path tracing, 1/2 probe rays, 3/4 near-field rays (2, 4: emitters as lights)
 #define RT_PARAM_EMISSIVE_MESH_COUNT 25 // rt_params[6].y - Number of emissive meshes sampled as lights
-// Fork: automatic ray-query shadows (PATHTRACER_TESTING.md).
+// Fork: automatic ray-query shadows.
 #define RT_PARAM_SHADOW_MATERIAL_CASTERS 26 // rt_params[6].z - shadow casters whose any-hit evaluates a material (0 = shadow rays use ray queries)
 // RT_PARAM_VIS_MODE values. Must match Environment::PathtracingDebugMode.
 #define RT_VIS_TRANSPARENCY_LAYERS 23
@@ -244,7 +244,7 @@ bool rt_ray_is_singular(uint packed) {
 	return !is_shadow_ray(packed) && is_singular_path(packed);
 }
 
-// Fork: emissive mesh lights (PATHTRACER_TESTING.md step 6). Set when the previous path vertex sampled
+// Fork: emissive mesh lights (path tracer step 6). Set when the previous path vertex sampled
 // emissive meshes with NEE. The next hit then skips emission from geometry with FLAG_EMISSIVE_LIGHT, so
 // that light is counted once (by NEE) instead of twice. Bit 14, the only bit NVIDIA's layout leaves free
 // (was 27, now PRIMARY_MISS_FLAG).
@@ -256,7 +256,7 @@ bool is_emissive_sampled(uint packed) {
 	return (packed & EMISSIVE_SAMPLED_FLAG) != 0u;
 }
 
-// Fork: DDGI (DDGI.md). A DDGI dispatch is told by RT_FLAG_DDGI_TRACE, not by a payload bit (none is
+// Fork: DDGI. A DDGI dispatch is told by RT_FLAG_DDGI_TRACE, not by a payload bit (none is
 // free), see is_ddgi_probe_ray() in raytracing_common_inc.glsl. Its probe rays are never peel rays, so the
 // closest hit reports these two results in the peel alpha byte (were bits 29 and 30, now NVIDIA's peel flags):
 // DDGI_BOUNCE_FLAG when the hit needs the probes' light (bounce light): the hit leaves the diffuse

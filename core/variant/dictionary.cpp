@@ -49,7 +49,7 @@ struct DictionaryPrivate {
 	Variant *typed_fallback = nullptr; // Allows a typed dictionary to return dummy values when attempting an invalid access.
 };
 
-// Fork: C# mirrors the leading fields (InteropStructs.cs DictionaryPrivate); see CUSTOM_BUILD.md.
+// Fork: C# mirrors the leading fields (InteropStructs.cs DictionaryPrivate).
 GODOT_GCC_WARNING_PUSH_AND_IGNORE("-Winvalid-offsetof")
 GODOT_CLANG_WARNING_PUSH_AND_IGNORE("-Winvalid-offsetof")
 static_assert(offsetof(DictionaryPrivate, refcount) == 0);

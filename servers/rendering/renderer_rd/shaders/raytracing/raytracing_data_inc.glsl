@@ -92,7 +92,7 @@ struct InstanceMotionData {
 #define RT_MAT_FLAG_UV2_TRIPLANAR 32768u
 #define RT_MAT_FLAG_UV2_TRIPLANAR_WORLD 65536u
 #define RT_MAT_FLAG_INSTANCE_FADE 131072u
-// Fork: BaseMaterial3D refraction (PATHTRACER_TESTING.md step 11); IOR in the top byte of normal_texture, see rt_material_ior().
+// Fork: BaseMaterial3D refraction (path tracer step 11); IOR in the top byte of normal_texture, see rt_material_ior().
 #define RT_MAT_FLAG_REFRACTION 262144u
 
 // Multi-bit fields fill the top bits so new single-bit flags can grow upward.
@@ -178,13 +178,13 @@ vec3 rt_material_surface_params(MaterialData p_mat) {
 	return unpackUnorm4x8(p_mat.surface_params).xyz;
 }
 
-// Fork: BaseMaterial3D alpha_scissor_threshold (PATHTRACER_TESTING.md B2), the fourth byte of surface_params
+// Fork: BaseMaterial3D alpha_scissor_threshold (path tracer step B2), the fourth byte of surface_params
 // (C++ RT_MaterialData::surface_params.alpha_scissor_threshold). Meaningful with RT_MAT_FLAG_ALPHA_SCISSOR.
 float rt_material_alpha_scissor_threshold(MaterialData p_mat) {
 	return unpackUnorm4x8(p_mat.surface_params).w;
 }
 
-// Fork: index of refraction of a RT_MAT_FLAG_REFRACTION material (PATHTRACER_TESTING.md step 11), 1.0 to 2.5
+// Fork: index of refraction of a RT_MAT_FLAG_REFRACTION material (path tracer step 11), 1.0 to 2.5
 // (C++ rt_refraction_ior_unorm8()).
 float rt_material_ior(MaterialData p_mat) {
 	return 1.0 + 1.5 * float(p_mat.normal_texture >> RT_TEXTURE_INDEX_BITS) / 255.0;

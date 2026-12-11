@@ -80,7 +80,7 @@ void Weather::register_shader_globals() {
 	if (!rs) {
 		return;
 	}
-	// Surface shaders read these for wet surfaces; see WEATHER.md.
+	// Surface shaders read these for wet surfaces.
 	rs->global_shader_parameter_add(GLOBAL_WETNESS, RSE::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
 	rs->global_shader_parameter_add(GLOBAL_RAIN, RSE::GLOBAL_VAR_TYPE_FLOAT, 0.0f);
 	// Height of the highest cover above each point, and the map's area

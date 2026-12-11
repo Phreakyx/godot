@@ -45,10 +45,10 @@ layout(set = 0, binding = 30) uniform texture2D prepass_color_texture;
 
 layout(location = 0) rayPayloadEXT PathPayload payload;
 
-// Fork: DDGI resources (DDGI.md), bound in every RT dispatch.
+// Fork: DDGI resources, bound in every RT dispatch.
 #include "raytracing_ddgi_inc.glsl"
 
-// Fork: DDGI (DDGI.md). Path state of a DDGI probe or near-field ray before its trace.
+// Fork: DDGI. Path state of a DDGI probe or near-field ray before its trace.
 PathState ddgi_ray_start(bool p_emitters_as_lights, uint p_rng_state, vec3 p_dir) {
 	PathState ps;
 	ps.radiance = vec3(0.0);
@@ -320,7 +320,7 @@ void dlss_rr_replace_primary_surface(vec3 p_origin, vec3 p_dir, float p_hit_t) {
 #endif // DLSS_RR_ENABLED
 
 void main() {
-	// Fork: DDGI dispatches (DDGI.md) trace probe or near-field rays, not camera paths.
+	// Fork: DDGI dispatches trace probe or near-field rays, not camera paths.
 	if (rt_ddgi_dispatch()) {
 		if (get_rt_param(RT_PARAM_DDGI_TRACE) > 2.5) {
 			ddgi_trace_near_field_rays();
@@ -666,7 +666,7 @@ vec3 radiance_octmap_sample(vec2 p_oct_uv, float p_roughness) {
 
 #endif // USE_RADIANCE_OCTMAP_ARRAY
 
-// Fork: DDGI resources (DDGI.md).
+// Fork: DDGI resources.
 #include "raytracing_ddgi_inc.glsl"
 
 void main() {
@@ -920,7 +920,7 @@ vec2 rt_prefiltered_dfg(float p_roughness, float p_NdotV) {
 	return textureLod(sampler2D(rt_dfg, SAMPLER_LINEAR_CLAMP), vec2(p_NdotV, 1.0 - p_roughness), 0.0).xy;
 }
 
-// Fork: DDGI resources (DDGI.md), bound in every RT dispatch.
+// Fork: DDGI resources, bound in every RT dispatch.
 #define DDGI_SAMPLING
 #include "raytracing_ddgi_inc.glsl"
 
@@ -1236,7 +1236,7 @@ void main() {
 		vec4 albedo_tex = material_uv_sample(mat.albedo_texture, muv, mat.flags);
 		hit_alpha = albedo_tex.a * mat.albedo_color.a;
 		hit_tint = clamp(albedo_tex.rgb * mat.albedo_color.rgb, vec3(0.0), vec3(1.0));
-		// Fork: BaseMaterial3D's own alpha_scissor_threshold (PATHTRACER_TESTING.md B2), not a fixed 0.5.
+		// Fork: BaseMaterial3D's own alpha_scissor_threshold (path tracer step B2), not a fixed 0.5.
 		if (alpha_scissor) {
 			scissor_threshold = rt_material_alpha_scissor_threshold(mat);
 		}

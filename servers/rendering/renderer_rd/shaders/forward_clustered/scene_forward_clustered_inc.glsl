@@ -172,7 +172,7 @@ bool sc_multimesh_gpu_culling() {
 	return ((sc_packed_1() >> 9) & 1U) != 0;
 }
 
-// Draws of the GPU path for eligible instances (docs/renderer, Phase 2) read
+// Draws of the GPU path for eligible instances (renderer Phase 2) read
 // the instance data a compute pass wrote (binding 47) instead of the CPU's.
 bool sc_gpu_instances() {
 	return ((sc_packed_1() >> 10) & 1U) != 0;

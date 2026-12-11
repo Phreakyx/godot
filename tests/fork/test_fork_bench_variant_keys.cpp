@@ -45,11 +45,11 @@ TEST_FORCE_LINK(test_fork_bench_variant_keys)
 #include <cstdio>
 #include <type_traits>
 
-// Fork-owned. Micro-benchmark cases for the keys the standalone harness
-// (devtools/bench/micro/containers_bench.cpp) cannot link: StringName and Variant keys,
+// Fork-owned. Micro-benchmark cases for the keys the standalone container harness
+// cannot link: StringName and Variant keys,
 // Dictionary, and StringName creation. Every case is skipped by default and has no
 // "Fork" in its name, so --test and the *Fork* contract runs never run one.
-// devtools/bench/bench.py runs them as workload micro_engine on the bench tests builds:
+// The benchmark driver runs them as workload micro_engine on the bench tests builds:
 // --test --test-case="*Bench*" --no-skip. Case names follow the standalone harness,
 // <container>_<key>_<op>_<N>. Each prints one BENCH line: ns_per_op, operations,
 // allocs (Godot allocations in the timed region; n/a without FORK_ALLOC_COUNTERS) and

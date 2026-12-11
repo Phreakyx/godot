@@ -32,8 +32,8 @@
 
 #include "core/string/ustring.h"
 
-// Fork: CPU feature query for run-time kernel dispatch (Phase 5.2, D-05 to D-07; see
-// kb/project/cpu-feature-dispatch.md). init() runs cpuid once at startup on x86-64: AVX2 counts only when the
+// Fork: CPU feature query for run-time kernel dispatch (Phase 5.2, D-05 to D-07).
+// init() runs cpuid once at startup on x86-64: AVX2 counts only when the
 // OS saves the YMM state (OSXSAVE and XGETBV), AVX-512F is detected and reported but no kernel uses it; arm64
 // has NEON at compile time; other architectures report the baseline. `--cpu-baseline` makes the query report
 // only the build's baseline, so every dispatched kernel takes its fallback. Engine-internal: nothing here is

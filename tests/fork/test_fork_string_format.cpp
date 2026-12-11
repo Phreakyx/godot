@@ -42,8 +42,8 @@ TEST_FORCE_LINK(test_fork_string_format)
 #include "core/variant/variant.h"
 #include "core/variant/variant_internal.h"
 
-// Golden `%` output (D-05 item 1). Every expected value was recorded on the unchanged engine at
-// 0e7c859bd4, before any Phase 5 formatting candidate existed. A mismatch means a candidate changed
+// Golden `%` output (D-05 item 1). Every expected value was recorded on the unchanged engine,
+// before any Phase 5 formatting candidate existed. A mismatch means a candidate changed
 // String::sprintf or `%` operator output: fix the candidate, never the pin. Upstream's
 // `[String] sprintf` case covers the common rows; these add the paths it misses.
 

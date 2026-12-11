@@ -183,7 +183,7 @@ struct alignas(16) RT_MaterialData {
 	} albedo_texture;
 	struct {
 		uint32_t index : TEXTURE_INDEX_BITS;
-		uint32_t ior : 8; // Fork: (IOR - 1) / 1.5 as unorm8 with RT_MAT_FLAG_REFRACTION, else 0 (PATHTRACER_TESTING.md step 11).
+		uint32_t ior : 8; // Fork: (IOR - 1) / 1.5 as unorm8 with RT_MAT_FLAG_REFRACTION, else 0 (path tracer step 11).
 	} normal_texture;
 	struct { // texture_roughness, or texture_orm for ORMMaterial3D.
 		uint32_t index : TEXTURE_INDEX_BITS;
@@ -203,7 +203,7 @@ struct alignas(16) RT_MaterialData {
 		uint32_t roughness : 8;
 		uint32_t metallic : 8;
 		uint32_t specular : 8; // Dielectric specular, default 0.5 -> F0 = 0.04.
-		// Fork: BaseMaterial3D alpha_scissor_threshold for HG0's any-hit (PATHTRACER_TESTING.md B2), which NVIDIA
+		// Fork: BaseMaterial3D alpha_scissor_threshold for HG0's any-hit (path tracer step B2), which NVIDIA
 		// fixes at 0.5 for StandardMaterial3D; was flag bits 16-23 before NVIDIA's flags took them.
 		uint32_t alpha_scissor_threshold : 8;
 	} surface_params;
@@ -249,7 +249,7 @@ constexpr uint32_t rt_unorm8(float p_value) {
 	return uint32_t((p_value < 0.0f ? 0.0f : (p_value > 1.0f ? 1.0f : p_value)) * 255.0f + 0.5f);
 }
 
-// Fork: BaseMaterial3D refraction_scale as the path tracer's IOR byte (PATHTRACER_TESTING.md step 11):
+// Fork: BaseMaterial3D refraction_scale as the path tracer's IOR byte (path tracer step 11):
 // IOR = clamp(1 + 10 * scale, 1, 2.5), stored as (IOR - 1) / 1.5, so the clamp of the byte is the clamp of the IOR.
 constexpr uint32_t rt_refraction_ior_unorm8(float p_refraction_scale) {
 	return rt_unorm8(p_refraction_scale * (10.0f / 1.5f));
@@ -472,7 +472,7 @@ enum {
 	RT_MAT_FLAG_UV2_TRIPLANAR_WORLD = 65536u,
 	// Opaque material traced as transparent only because of the instance fade; it ignores material alpha like raster.
 	RT_MAT_FLAG_INSTANCE_FADE = 131072u,
-	// Fork: BaseMaterial3D refraction on the built-in hit group (PATHTRACER_TESTING.md step 11); IOR in normal_texture.ior.
+	// Fork: BaseMaterial3D refraction on the built-in hit group (path tracer step 11); IOR in normal_texture.ior.
 	RT_MAT_FLAG_REFRACTION = 262144u,
 	// Multi-bit fields fill the top bits so new single-bit flags can grow upward.
 	// Blend class of transparent surfaces (bits 25-27); opaque surfaces leave 0.

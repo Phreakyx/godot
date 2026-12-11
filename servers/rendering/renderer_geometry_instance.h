@@ -41,7 +41,7 @@ class RenderGeometryInstance {
 public:
 	virtual ~RenderGeometryInstance() {}
 
-	// GPU path for eligible instances (Forward+, docs/renderer/roadmap.md
+	// GPU path for eligible instances (Forward+, renderer
 	// Phase 2). The scene cull reports the scenario whose arrays hold the
 	// instance when its camera draws may go to the GPU (0: they may not); the
 	// renderer sets gpu_drawn when its GPU path draws the instance, and camera

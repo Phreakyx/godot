@@ -518,7 +518,7 @@ TEST_CASE("[SceneTree][Node] Testing node operations with a more complex simple 
 }
 
 // Group membership through repeated adds, removals and re-entering the tree
-// (each member exactly once, in tree order). docs/implementation/scene-runtime-roadmap.md, M1.
+// (each member exactly once, in tree order). Scene runtime M1.
 TEST_CASE("[SceneTree][Node] A node's groups keep their order through removals and re-entering the tree") {
 	Node *node = memnew(Node);
 	const char *names[] = { "g0", "g1", "g2", "g3", "g4" };
@@ -670,7 +670,7 @@ TEST_CASE("[SceneTree][Node] Group membership through add, remove and re-enterin
 
 // Child order and indices through removals anywhere (holes in the children
 // cache), additions, moves and internal children, against an expected list
-// after every step. docs/implementation/scene-runtime-roadmap.md, M2.
+// after every step. Scene runtime M2.
 TEST_CASE("[SceneTree][Node] Child order and indices through removals, additions and moves") {
 	Node *parent = memnew(Node);
 	SceneTree::get_singleton()->get_root()->add_child(parent);

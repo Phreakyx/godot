@@ -178,7 +178,7 @@ private:
 
 	// A node is in few groups: a vector in insertion order (the order
 	// get_groups() returns) searched by StringName pointer needs one
-	// allocation, a HashMap three (docs/implementation/scene-runtime-roadmap.md, M5).
+	// allocation, a HashMap three (scene runtime M5).
 	struct GroupEntry {
 		StringName name;
 		GroupData data;

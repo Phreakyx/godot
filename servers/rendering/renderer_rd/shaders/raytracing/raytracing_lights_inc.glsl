@@ -105,7 +105,7 @@ vec3 lights_rotate(vec4 p_q, vec3 p_v) {
 
 // ============================================================================
 // Emissive meshes sampled as lights (matches C++ RT_EmissiveMeshData, 96 bytes)
-// Fork: PATHTRACER_TESTING.md step 6, also DDGI's emissive lights (DDGI.md).
+// Fork: emissive mesh lights (path tracer step 6), also DDGI's emissive lights.
 // ============================================================================
 
 struct EmissiveMeshData {
@@ -356,7 +356,7 @@ vec3 lights_shadow_transmittance(RTLightData light, vec3 origin, vec3 direction,
 // Next Event Estimation (NEE) - Direct Light Sampling
 // ============================================================================
 
-// Fork: resampled importance sampling (PATHTRACER_TESTING.md B3). Estimated unshadowed contribution of a
+// Fork: resampled importance sampling (path tracer step B3). Estimated unshadowed contribution of a
 // light at a surface, used only to choose which light to sample. It must be > 0 wherever the light can add
 // light, or the estimate becomes biased; it doesn't have to be exact. p_two_sided: the material is lit from
 // behind too (godotShadesBackfacingLight()).
@@ -396,7 +396,7 @@ float lights_selection_weight(RTLightData light, vec3 hit_pos, vec3 N, bool p_tw
 	return w;
 }
 
-// Fork: emissive mesh lights (PATHTRACER_TESTING.md step 6). Selection weight for an emissive mesh, from
+// Fork: emissive mesh lights (path tracer step 6). Selection weight for an emissive mesh, from
 // its bounding sphere. Like lights_selection_weight(), it is > 0 wherever the mesh can add light.
 float lights_mesh_selection_weight(EmissiveMeshData em, vec3 hit_pos, vec3 N) {
 	vec3 to_center = em.center - hit_pos;
@@ -519,7 +519,7 @@ uint lights_directional_count(uint light_count) {
 
 // Selects one light of rt_light_buffer[first, first + count) or, with p_mesh_count > 0, of those and the
 // emissive meshes (r_idx >= first + count picks mesh r_idx - first - count). Returns false if none can add light.
-// Fork: by resampled importance sampling over lights_selection_weight() (PATHTRACER_TESTING.md B3: uniform
+// Fork: by resampled importance sampling over lights_selection_weight() (path tracer step B3: uniform
 // selection picked a far spot light as often as the sun and left directly lit pixels black), keeping
 // NVIDIA's light_cull_mask test. With few candidates every one is weighed; with many, RT_LIGHT_RESERVOIR_SIZE
 // random ones. Emissive meshes join the candidates (step 6).
@@ -663,7 +663,7 @@ vec3 lights_evaluate_directional(RTLightData light, vec3 hit_pos, vec3 N, vec3 V
 }
 
 // NEE with one shadow ray to a single light selected among all lights.
-// Fork: and among p_mesh_count emissive meshes (PATHTRACER_TESTING.md step 6).
+// Fork: and among p_mesh_count emissive meshes (path tracer step 6).
 vec3 lights_evaluate_direct_lighting(
 		vec3 hit_pos,
 		vec3 N,
