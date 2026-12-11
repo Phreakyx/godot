@@ -24,12 +24,6 @@
 				The [PhysXFlow3D] this emitter feeds right now, or [code]null[/code].
 			</description>
 		</method>
-		<method name="get_source" qualifiers="const">
-			<return type="PhysXParticleFluid3D" />
-			<description>
-				The [PhysXParticleFluid3D] [member source] points at, or [code]null[/code].
-			</description>
-		</method>
 		<method name="get_point_count" qualifiers="const">
 			<return type="int" />
 			<description>
@@ -64,6 +58,12 @@
 			<return type="PackedVector3Array" />
 			<description>
 				The point positions set with [method set_points].
+			</description>
+		</method>
+		<method name="get_source" qualifiers="const">
+			<return type="PhysXParticleFluid3D" />
+			<description>
+				The [PhysXParticleFluid3D] [member source] points at, or [code]null[/code].
 			</description>
 		</method>
 		<method name="set_point_fuels">

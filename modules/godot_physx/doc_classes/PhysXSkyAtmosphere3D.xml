@@ -80,11 +80,11 @@
 		<member name="cloud_coverage" type="float" setter="set_cloud_coverage" getter="get_cloud_coverage" default="0.45">
 			How much of the sky the clouds cover: 0 clear, 1 overcast.
 		</member>
-		<member name="cloud_depth_aware" type="bool" setter="set_cloud_depth_aware" getter="is_cloud_depth_aware" default="false">
-			If [code]true[/code], the [member volumetric_clouds] are also drawn in front of the scene's geometry: a mountain reaching into the cloud layer disappears into it, an aircraft flying into a cloud is hidden by it, and from above the layer the clouds cover the ground. The sky keeps drawing its own clouds; over geometry, a pass lays the clouds between the camera and each surface: a surface inside the layer's reach is ray marched from the camera to it, at [member volumetric_resolution] and blended over frames, and one beyond the layer's far side takes the sky's clouds for its direction, so the clouds match on both sides of a silhouette and of the horizon. The clouds over geometry fade into the same aerial perspective as the geometry behind them. Only the surfaces inside the layer's reach are marched: on an RTX 5070 at 1080p it added no measurable time (under 0.02 ms) below, inside and above the layer in [code]sky_flight.tscn[/code]. Without it the clouds are part of the sky, behind all geometry, which is enough when the camera stays on the ground and nothing reaches the clouds. The clouds are drawn before the transparent pass: transparent objects go over them (a window in front of a cloud isn't clouded).
-		</member>
 		<member name="cloud_density" type="float" setter="set_cloud_density" getter="get_cloud_density" default="1.0">
 			How dense the [member volumetric_clouds] are: higher values give darker undersides and sharper edges.
+		</member>
+		<member name="cloud_depth_aware" type="bool" setter="set_cloud_depth_aware" getter="is_cloud_depth_aware" default="false">
+			If [code]true[/code], the [member volumetric_clouds] are also drawn in front of the scene's geometry: a mountain reaching into the cloud layer disappears into it, an aircraft flying into a cloud is hidden by it, and from above the layer the clouds cover the ground. The sky keeps drawing its own clouds; over geometry, a pass lays the clouds between the camera and each surface: a surface inside the layer's reach is ray marched from the camera to it, at [member volumetric_resolution] and blended over frames, and one beyond the layer's far side takes the sky's clouds for its direction, so the clouds match on both sides of a silhouette and of the horizon. The clouds over geometry fade into the same aerial perspective as the geometry behind them. Only the surfaces inside the layer's reach are marched: on an RTX 5070 at 1080p it added no measurable time (under 0.02 ms) below, inside and above the layer in [code]sky_flight.tscn[/code]. Without it the clouds are part of the sky, behind all geometry, which is enough when the camera stays on the ground and nothing reaches the clouds. The clouds are drawn before the transparent pass: transparent objects go over them (a window in front of a cloud isn't clouded).
 		</member>
 		<member name="cloud_erosion" type="float" setter="set_cloud_erosion" getter="get_cloud_erosion" default="0.35">
 			How much fine detail eats into the [member volumetric_clouds]' edges: wisps at the bottom, billows at the top. Low values give smooth sheets.
@@ -207,6 +207,7 @@
 		<member name="planet_radius" type="float" setter="set_planet_radius" getter="get_planet_radius" default="6360.0">
 			Radius of the planet, in kilometers.
 		</member>
+		<member name="process_priority" type="int" setter="set_process_priority" getter="get_process_priority" overrides="Node" default="-100" />
 		<member name="rayleigh_color" type="Color" setter="set_rayleigh_color" getter="get_rayleigh_color" default="Color(0.175287, 0.409607, 1, 1)">
 			Color of the light air molecules scatter, times [member rayleigh_scale]: Earth's makes the sky blue and sunsets red.
 		</member>

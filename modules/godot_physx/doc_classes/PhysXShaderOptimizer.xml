@@ -40,18 +40,18 @@
 				- [code]skipped[/code]: shaders left as they are, as their materials would need a value a material can't hold (a texture parameter's "no texture" where the kept shader's default is a texture).
 			</description>
 		</method>
-		<method name="find_materials" qualifiers="static">
-			<return type="ShaderMaterial[]" />
-			<param index="0" name="dir" type="String" />
-			<description>
-				The [ShaderMaterial]s saved in their own files ([code].tres[/code], [code].res[/code]) under [param dir] and its subfolders (not hidden folders such as [code].godot[/code], nor folders with a [code].gdignore[/code]). Materials built into scenes aren't included.
-			</description>
-		</method>
 		<method name="find_material_paths" qualifiers="static">
 			<return type="PackedStringArray" />
 			<param index="0" name="dir" type="String" />
 			<description>
 				The paths of the files [method find_materials] would load, without loading them (each file's type is read from its header). Loading them one by one shows progress in a big project.
+			</description>
+		</method>
+		<method name="find_materials" qualifiers="static">
+			<return type="ShaderMaterial[]" />
+			<param index="0" name="dir" type="String" />
+			<description>
+				The [ShaderMaterial]s saved in their own files ([code].tres[/code], [code].res[/code]) under [param dir] and its subfolders (not hidden folders such as [code].godot[/code], nor folders with a [code].gdignore[/code]). Materials built into scenes aren't included.
 			</description>
 		</method>
 		<method name="merge_group" qualifiers="static">

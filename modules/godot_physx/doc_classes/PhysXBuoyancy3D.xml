@@ -29,18 +29,18 @@
 				How much of the hull's buoyancy is in use this physics tick: [code]0[/code] out of the water, [code]1[/code] fully under.
 			</description>
 		</method>
-		<method name="get_water_velocity" qualifiers="const">
-			<return type="Vector3" />
-			<param index="0" name="world_pos" type="Vector3" />
-			<description>
-				The velocity of the water at [param world_pos] (see [method PhysXWaterBody3D.sample_velocity]): a river's current. Zero without any water.
-			</description>
-		</method>
 		<method name="get_water_height" qualifiers="const">
 			<return type="float" />
 			<param index="0" name="world_pos" type="Vector3" />
 			<description>
 				The water surface height at [param world_pos] (see [method PhysXWaterBody3D.sample_height]); [code]-INF[/code] where there is no water.
+			</description>
+		</method>
+		<method name="get_water_velocity" qualifiers="const">
+			<return type="Vector3" />
+			<param index="0" name="world_pos" type="Vector3" />
+			<description>
+				The velocity of the water at [param world_pos] (see [method PhysXWaterBody3D.sample_velocity]): a river's current. Zero without any water.
 			</description>
 		</method>
 	</methods>

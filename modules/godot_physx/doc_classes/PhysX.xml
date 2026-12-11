@@ -144,7 +144,7 @@
 				[codeblock]
 				func _physics_process(_delta):
 				    var stats = PhysX.space_get_step_stats(get_world_3d().space)
-				    if stats.step_usec > 5000:
+				    if stats.step_usec &gt; 5000:
 				        print(stats)
 				[/codeblock]
 				Gathering these costs the step nothing measurable: PhysX keeps its statistics in every build, and the module only reads the clock between stages. The stages are also profiler zones named [code]PhysX: ...[/code] in an engine built with a profiler (Tracy or Perfetto). PhysX's own internal zones (broad phase, narrow phase, solver) are left out of the release PhysX libraries the module links.

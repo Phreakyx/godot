@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<class name="MeshClusterData" inherits="Resource" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+<class name="MeshClusterData" inherits="Resource" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
 	<brief_description>
 		Optional index-only cluster hierarchy derived from a static triangle mesh.
 	</brief_description>
@@ -10,6 +10,18 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="are_indices_paged" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if [method save_pages] was called with [code]keep_indices[/code] set to [code]false[/code]. The surface data then holds only the root groups' indices, concatenated in group order, plus [code]index_count[/code], the full index count; the other indices are only in the page file.
+			</description>
+		</method>
+		<method name="clear_pages">
+			<return type="void" />
+			<description>
+				Forgets the page file written by [method save_pages]. Streaming then keeps every group in system memory again. Does not delete the file. Fails if the indices are paged out (see [method are_indices_paged]), because the file is then their only copy.
+			</description>
+		</method>
 		<method name="generate">
 			<return type="int" enum="Error" />
 			<param index="0" name="mesh" type="Mesh" />
@@ -26,24 +38,6 @@
 				Returns a deep copy of all surface dictionaries. See [method get_surface_data] for the versioned layout.
 			</description>
 		</method>
-		<method name="get_surface_count" qualifiers="const">
-			<return type="int" />
-			<description>
-				Returns the number of generated surface hierarchies.
-			</description>
-		</method>
-		<method name="are_indices_paged" qualifiers="const">
-			<return type="bool" />
-			<description>
-				Returns [code]true[/code] if [method save_pages] was called with [code]keep_indices[/code] set to [code]false[/code]. The surface data then holds only the root groups' indices, concatenated in group order, plus [code]index_count[/code], the full index count; the other indices are only in the page file.
-			</description>
-		</method>
-		<method name="clear_pages">
-			<return type="void" />
-			<description>
-				Forgets the page file written by [method save_pages]. Streaming then keeps every group in system memory again. Does not delete the file. Fails if the indices are paged out (see [method are_indices_paged]), because the file is then their only copy.
-			</description>
-		</method>
 		<method name="get_page_file" qualifiers="const">
 			<return type="String" />
 			<description>
@@ -57,6 +51,12 @@
 			<description>
 				Computes a CPU coverage snapshot for asset inspection and residency-selector verification. Supply one byte per group, each 0 (missing representation) or 1 (resident). Returns [code]groups[/code], a byte array whose bit 0 indicates resident representation and bit 1 indicates complete coverage by itself or resident descendants, and [code]complete[/code], whether every root region is covered. Children are evaluated before parents. Missing intermediate representations do not prevent a complete fine cut when their descendants cover the region.
 				An incomplete snapshot requires whole-surface conventional fallback, never partial submission. This method does not allocate GPU pages, perform eviction, stream files or change rendering. It describes a proposed residency snapshot, not current GPU allocation state.
+			</description>
+		</method>
+		<method name="get_surface_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the number of generated surface hierarchies.
 			</description>
 		</method>
 		<method name="get_surface_data" qualifiers="const">
@@ -102,9 +102,4 @@
 			</description>
 		</method>
 	</methods>
-	<members>
-		<member name="data" type="Array" setter="_set_data" getter="get_data" default="[]">
-			Internal serialized hierarchy dictionaries. Use [method set_data_checked] when validating data supplied by code.
-		</member>
-	</members>
 </class>

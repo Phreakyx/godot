@@ -15,13 +15,13 @@ CC BY-NC).</sub>
 </p>
 
 This is a fork of [Godot Engine](https://github.com/godotengine/godot) that
-tracks Godot's releases (currently the 4.8-beta4 snapshot) instead of
+tracks Godot's releases (currently Godot 4.8-stable) instead of
 `master`, and combines three things in one source tree. It lives at
 [Phreakyx/godot](https://github.com/Phreakyx/godot).
 
 | Part | Source | What it adds |
 | --- | --- | --- |
-| Godot Engine | [godotengine/godot](https://github.com/godotengine/godot) 4.8-beta4 (`b070e63b16`) | The engine itself, synced at each Godot release. |
+| Godot Engine | [godotengine/godot](https://github.com/godotengine/godot) 4.8-stable (`6b1d9928da`) | The engine itself, synced at each Godot release. |
 | NVIDIA RTX branch | [NVIDIA-RTX/godot](https://github.com/NVIDIA-RTX/godot) `nvidia-pt-dlss` | DLSS through NVIDIA Streamline, a real-time path tracer with DLSS Ray Reconstruction, Reflex, and Nsight Aftermath crash dumps. |
 | PhysX 5 module | [uno1982/godot](https://github.com/uno1982/godot/tree/feature/physx5-module) `feature/physx5-module` | `modules/godot_physx`: an NVIDIA PhysX 5 physics server with CUDA GPU dynamics, plus GPU fluid, cloth, soft bodies, destruction, vehicles and water. |
 
@@ -353,11 +353,11 @@ won't run them.
 
 ### Changes in this fork
 
-- Merged with Godot 4.8-beta4 (`b070e63b16`), with every
-  conflict resolved by hand (both sides kept). The PhysX module is at
-  `1302f909ca`. The NVIDIA path tracer and DLSS code stays at NVIDIA's
-  `135dff3887`; NVIDIA's November 2026 rewrite of that branch is not merged
-  yet. The current state of each source is in the sync log in
+- Merged with Godot 4.8-stable (`6b1d9928da`), with the conflicts of
+  every sync resolved by hand (both sides kept). The PhysX module is at
+  `5f48a869e3`. NVIDIA's path tracer and DLSS work is ported up to
+  `1dd330f7a5` (`nvidia-pt-dlss-dev`, the 2026-12-08 sync). The current
+  state of each source is in the sync log in
   [`CUSTOM_BUILD.md`](CUSTOM_BUILD.md).
 - Shader container format bumped to version 6, so shader caches from older
   builds are rejected instead of crashing D3D12 startup.

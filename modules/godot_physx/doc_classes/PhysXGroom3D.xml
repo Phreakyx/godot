@@ -48,11 +48,11 @@
 		<member name="max_strands" type="int" setter="set_max_strands" getter="get_max_strands" default="0">
 			The most strands drawn at any distance, 0 for no limit: a quality setting, as games cap grooms at lower settings. The rest of the strands widen to cover the same area.
 		</member>
-		<member name="root_color" type="Color" setter="set_root_color" getter="get_root_color" default="Color(0.09, 0.055, 0.035, 1)">
-			The hair's color at the root; it blends to [member tip_color] along each strand.
-		</member>
 		<member name="render_mode" type="int" setter="set_render_mode" getter="get_render_mode" enum="PhysXGroom3D.RenderMode" default="0">
 			How the strands are drawn. See [enum RenderMode].
+		</member>
+		<member name="root_color" type="Color" setter="set_root_color" getter="get_root_color" default="Color(0.09, 0.055, 0.035, 1)">
+			The hair's color at the root; it blends to [member tip_color] along each strand.
 		</member>
 		<member name="roughness" type="float" setter="set_roughness" getter="get_roughness" default="0.35">
 			How far the highlights spread along the strands: lower is sharper and glossier, higher a softer, wider sheen. Both shading models.

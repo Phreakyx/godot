@@ -2868,6 +2868,15 @@
 		<member name="physics/physx_3d/simulation/enhanced_determinism" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], PhysX gives the same results for the same inputs regardless of thread count and call order, with the same binary on the same platform (not across platforms). GPU dynamics are turned off in this mode, because the GPU solver is not deterministic.
 		</member>
+		<member name="physics/physx_3d/simulation/jointed_position_iterations" type="int" setter="" getter="" default="8">
+			Solver position iterations of a PhysX rigid body that has joints (ragdoll bones, hinged props), from 1 to 32. Bodies without joints keep 4 position and 1 velocity iteration. On the GPU path the highest count of any body applies to the whole scene. Read once, when the PhysX server starts; see also [member physics/physx_3d/simulation/jointed_velocity_iterations].
+		</member>
+		<member name="physics/physx_3d/simulation/jointed_velocity_iterations" type="int" setter="" getter="" default="2">
+			Solver velocity iterations of a PhysX rigid body that has joints (ragdoll bones, hinged props), from 1 to 32. Bodies without joints keep 4 position and 1 velocity iteration. On the GPU path the highest count of any body applies to the whole scene. Read once, when the PhysX server starts; see also [member physics/physx_3d/simulation/jointed_position_iterations].
+		</member>
+		<member name="physics/physx_3d/simulation/max_depenetration_velocity" type="float" setter="" getter="" default="0.0">
+			The most speed, in meters per second (0 to 100), at which PhysX pushes overlapping dynamic bodies apart. [code]0[/code] leaves PhysX's default, which is unbounded: bodies that start overlapping (spawns, crowds, a growing capsule) pop apart in one step. A cap separates them gently, but lets stacks and piles sink into each other and slump (a tall wall of loose boxes no longer holds). Read once, when the PhysX server starts.
+		</member>
 		<member name="physics/physx_3d/simulation/solver_type" type="int" setter="" getter="" default="0">
 			The PhysX constraint solver. [b]PGS[/b] (projected Gauss-Seidel) is the default and behaves like the other physics engines in large rigid body scenes. [b]TGS[/b] (temporal Gauss-Seidel) keeps joint chains steadier under constant forces such as wind, at a higher cost.
 		</member>
@@ -3188,26 +3197,26 @@
 			If [code]true[/code], disables the threaded optimization feature from the NVIDIA drivers, which are known to cause stuttering in most OpenGL applications.
 			[b]Note:[/b] This setting only works on Windows, as threaded optimization is disabled by default on other platforms.
 		</member>
+		<member name="rendering/global_illumination/ddgi/adaptive_budget" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], DDGI stops spending its whole per-frame probe update budget once the probes' light has settled (the updated probes' light barely changes beyond their noise): each probe is then updated at its own rate, and a static scene costs less. The budget is used fully again when probes change, for four updates of every probe after a reset, and for 32 after a change of the directional lights or the background's energy. Probes still converging after other changes (moving lights, emissive objects) can lag a little: in a test interior, the indirect light ended 3% off after the sun halved, while DDGI cost 0.85 instead of 1.38 ms per frame once settled (1080p, RTX 3060, Medium). Has no effect with realtime updates.
+		</member>
+		<member name="rendering/global_illumination/ddgi/apply_resolution" type="int" setter="" getter="" default="2">
+			The resolution at which surfaces look up the DDGI probes. [b]Full[/b] samples the probes for every pixel of the GI buffer. The lower settings sample them once per block of pixels (2x2, 4x4 or 8x8), at the average depth and normal of the block's main surface, together with how the light changes with the normal; each pixel then takes the matching blocks around it and evaluates their light at its own normal, so normal maps keep their indirect shading. Lower settings cost less; small objects and thin edges get the light of their surroundings more often. Independent of [member rendering/global_illumination/gi/use_half_resolution], which sets the size of the GI buffer itself.
+		</member>
+		<member name="rendering/global_illumination/ddgi/brightness_clamp" type="float" setter="" getter="" default="0.1">
+			Limits how far one probe update can change a probe's irradiance in a static scene, against flicker. When an update's brightness differs from the stored value by more than this threshold (measured in a gamma 5 space, as in RTXGI), the update moves the value only a quarter as far. Light changes the probes detect, new probes and moved geometry are not limited. Used only when [member rendering/global_illumination/ddgi/quality] is Low or Custom; Medium and higher are steady without it. [code]0[/code] turns it off.
+		</member>
 		<member name="rendering/global_illumination/ddgi/custom_distance_texels" type="int" setter="" getter="" default="14">
 			Distance (visibility) map resolution per probe side when [member rendering/global_illumination/ddgi/quality] is Custom. Higher values give sharper indirect shadows and fewer leaks.
 		</member>
 		<member name="rendering/global_illumination/ddgi/custom_irradiance_texels" type="int" setter="" getter="" default="6">
 			Irradiance map resolution per probe side when [member rendering/global_illumination/ddgi/quality] is Custom.
 		</member>
-		<member name="rendering/global_illumination/ddgi/apply_resolution" type="int" setter="" getter="" default="2">
-			The resolution at which surfaces look up the DDGI probes. [b]Full[/b] samples the probes for every pixel of the GI buffer. The lower settings sample them once per block of pixels (2x2, 4x4 or 8x8), at the average depth and normal of the block's main surface, together with how the light changes with the normal; each pixel then takes the matching blocks around it and evaluates their light at its own normal, so normal maps keep their indirect shading. Lower settings cost less; small objects and thin edges get the light of their surroundings more often. Independent of [member rendering/global_illumination/gi/use_half_resolution], which sets the size of the GI buffer itself.
-		</member>
 		<member name="rendering/global_illumination/ddgi/custom_probes_per_frame" type="int" setter="" getter="" default="2048">
 			The most probes traced per frame when [member rendering/global_illumination/ddgi/quality] is Custom (64 to 16384). With more probes per frame, indirect light reacts faster to changes; the ray tracing cost grows linearly.
 		</member>
 		<member name="rendering/global_illumination/ddgi/custom_rays_per_probe" type="int" setter="" getter="" default="128">
 			Rays traced per probe update when [member rendering/global_illumination/ddgi/quality] is Custom. More rays give less noisy indirect light; the ray tracing cost grows linearly.
-		</member>
-		<member name="rendering/global_illumination/ddgi/adaptive_budget" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], DDGI stops spending its whole per-frame probe update budget once the probes' light has settled (the updated probes' light barely changes beyond their noise): each probe is then updated at its own rate, and a static scene costs less. The budget is used fully again when probes change, for four updates of every probe after a reset, and for 32 after a change of the directional lights or the background's energy. Probes still converging after other changes (moving lights, emissive objects) can lag a little: in a test interior, the indirect light ended 3% off after the sun halved, while DDGI cost 0.85 instead of 1.38 ms per frame once settled (1080p, RTX 3060, Medium). Has no effect with realtime updates.
-		</member>
-		<member name="rendering/global_illumination/ddgi/brightness_clamp" type="float" setter="" getter="" default="0.1">
-			Limits how far one probe update can change a probe's irradiance in a static scene, against flicker. When an update's brightness differs from the stored value by more than this threshold (measured in a gamma 5 space, as in RTXGI), the update moves the value only a quarter as far. Light changes the probes detect, new probes and moved geometry are not limited. Used only when [member rendering/global_illumination/ddgi/quality] is Low or Custom; Medium and higher are steady without it. [code]0[/code] turns it off.
 		</member>
 		<member name="rendering/global_illumination/ddgi/emissive_lights" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], emissive [StandardMaterial3D] surfaces light their surroundings directly: each pixel gets their light as from a sphere light, with a ray traced shadow, and the probes only carry the light they reflect. This gives smooth, correctly falling off light from small bright emitters instead of noisy, blocky spots at the probe spacing, and no light through walls. If [code]false[/code], the probes see emitters directly, as before. Needs ray queries; not used for baked-only probes (bakes keep the emitters' light in the probes). Emission textures and custom shaders are not taken into account for the direct light.
@@ -3240,6 +3249,12 @@
 		<member name="rendering/global_illumination/reflections/planar_enabled" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], [PlanarReflector3D] nodes reflect the screen across their plane (pixel-projected reflections: two compute passes over the screen, about 0.35 ms at 1920×1080 on an RTX 3060, no second scene render). Content that isn't on screen falls back to reflection probes and the sky. Independent of DDGI and of [member Environment.ssr_enabled]. Forward+ only, single view (not in XR).
 		</member>
+		<member name="rendering/global_illumination/reflections/planar_max_distance" type="float" setter="" getter="" default="0.0">
+			Planar reflectors farther from the camera than this (to their nearest point, in meters) are not used: their surfaces reflect through reflection probes and the sky instead, which saves the planar passes (and the mirror pass) for them. The reflection fades out over the last 20% of the distance. [code]0[/code] means no limit.
+		</member>
+		<member name="rendering/global_illumination/reflections/planar_max_reflectors" type="int" setter="" getter="" default="4">
+			The most [PlanarReflector3D] nodes used per view (1 to 8): the nearest reflectors in view and facing the camera. Each one adds a little to the cost of the projection pass.
+		</member>
 		<member name="rendering/global_illumination/reflections/planar_mirror_max_distance" type="float" setter="" getter="" default="0.0">
 			Objects lying wholly farther behind the mirror than this (in meters) are not drawn in the mirror pass (see [member rendering/global_illumination/reflections/planar_mirror_render]); the background shows in their place. Objects that reach closer stay drawn whole, so large walls and terrain leave no holes. Saves draw calls in large scenes, mostly outdoors; indoors, a room's far walls can disappear from the mirror when they are separate objects. [code]0[/code] means no limit (the camera's far plane).
 		</member>
@@ -3248,12 +3263,6 @@
 		</member>
 		<member name="rendering/global_illumination/reflections/planar_mirror_scale" type="float" setter="" getter="" default="0.5">
 			Resolution of the mirror render (see [member rendering/global_illumination/reflections/planar_mirror_render]) relative to the viewport's 3D resolution, from 0.25 to 1.0.
-		</member>
-		<member name="rendering/global_illumination/reflections/planar_max_distance" type="float" setter="" getter="" default="0.0">
-			Planar reflectors farther from the camera than this (to their nearest point, in meters) are not used: their surfaces reflect through reflection probes and the sky instead, which saves the planar passes (and the mirror pass) for them. The reflection fades out over the last 20% of the distance. [code]0[/code] means no limit.
-		</member>
-		<member name="rendering/global_illumination/reflections/planar_max_reflectors" type="int" setter="" getter="" default="4">
-			The most [PlanarReflector3D] nodes used per view (1 to 8): the nearest reflectors in view and facing the camera. Each one adds a little to the cost of the projection pass.
 		</member>
 		<member name="rendering/global_illumination/reflections/planar_resolution" type="int" setter="" getter="" default="0">
 			Resolution of planar reflections. [b]Full[/b] is sharp (mirrors). [b]Half[/b] costs about a third (water, wet or glossy floors) and uses a quarter of the memory.

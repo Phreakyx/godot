@@ -3117,6 +3117,15 @@
 				Sets the custom AABB for this MultiMesh resource.
 			</description>
 		</method>
+		<method name="multimesh_set_distance_thinning">
+			<return type="void" />
+			<param index="0" name="multimesh" type="RID" />
+			<param index="1" name="begin" type="float" />
+			<param index="2" name="end" type="float" />
+			<description>
+				Sets distance thinning: between [param begin] and [param end] meters from the camera, a linearly falling, hash-selected fraction of instances is drawn; none beyond [param end]. [param end] [code]0.0[/code] disables it. Equivalent to [member MultiMesh.distance_thinning_begin] and [member MultiMesh.distance_thinning_end]; only applied by GPU MultiMesh culling in Forward+.
+			</description>
+		</method>
 		<method name="multimesh_set_mesh">
 			<return type="void" />
 			<param index="0" name="multimesh" type="RID" />
@@ -3140,15 +3149,6 @@
 			<description>
 				Sets the physics interpolation quality for the [MultiMesh].
 				A value of [constant MULTIMESH_INTERP_QUALITY_FAST] gives fast but low quality interpolation, a value of [constant MULTIMESH_INTERP_QUALITY_HIGH] gives slower but higher quality interpolation.
-			</description>
-		</method>
-		<method name="multimesh_set_distance_thinning">
-			<return type="void" />
-			<param index="0" name="multimesh" type="RID" />
-			<param index="1" name="begin" type="float" />
-			<param index="2" name="end" type="float" />
-			<description>
-				Sets distance thinning: between [param begin] and [param end] meters from the camera, a linearly falling, hash-selected fraction of instances is drawn; none beyond [param end]. [param end] [code]0.0[/code] disables it. Equivalent to [member MultiMesh.distance_thinning_begin] and [member MultiMesh.distance_thinning_end]; only applied by GPU MultiMesh culling in Forward+.
 			</description>
 		</method>
 		<method name="multimesh_set_visible_instances">
