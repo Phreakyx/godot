@@ -287,7 +287,9 @@ standard 3D physics node keeps working. On top of that:
   drives, water (`PhysXWaterSurface3D`, FFT ocean, caustics) and boats
   (`PhysXBuoyancy3D`, `PhysXBoat3D`, wakes and spray).
 - `PhysXFlowingWater3D` (experimental): water flowing over terrain (rivers,
-  lakes, floods), with `PhysXWaterSource3D` springs, pipes and drains.
+  lakes, floods), with `PhysXWaterSource3D` springs, pipes and drains. A script
+  can supply its own water by extending `PhysXWaterBody3D`; boats can follow
+  a current.
 - `PXTGI3D` (experimental): global illumination from the module, with
   emissive surfaces as lights. Plus camera effects: `PhysXLensDirt3D`,
   `PhysXLensFlare3D` and `PhysXLightShafts3D`.
