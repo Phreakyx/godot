@@ -83,8 +83,8 @@ reaches them bounces off the sunlit tracks, grass and vines.
 Prebuilt Windows editors and export templates (standard and .NET) are on the
 [**Releases page**](https://github.com/Phreakyx/godot/releases).
 Each release names the Godot version it's based on and this build's own
-version: `godot4.8-beta-physx-pt-v0.11.0` is build 0.11.0, on Godot
-4.8-beta. Older releases (up to 0.10.3, by the former maintainer) keep their
+version: `godot4.8-stable-physx-pt-v0.12.0` is build 0.12.0, on Godot
+4.8-stable. Older releases (up to 0.10.3, by the former maintainer) keep their
 old names: `...-diginaat-physx-v...`, and before 0.9.0
 `...-nvidia-rt-dlss-physx-v...`.
 
