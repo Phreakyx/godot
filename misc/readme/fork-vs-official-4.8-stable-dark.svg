@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="900" viewBox="0 0 960 900" font-family="system-ui, -apple-system, &quot;Segoe UI&quot;, Helvetica, Arial, sans-serif" role="img">
+<text x="20.0" y="30.0" font-size="20" fill="#e6edf3" font-weight="600">Godot Community Edition 0.12.0 against official Godot 4.8-stable</text>
+<text x="20.0" y="54.0" font-size="13" fill="#9198a1">Official: the Godot 4.8-stable downloads (MinGW GCC 16.1). Fork: the 0.12.0 release binaries (clang-cl, LLVM 23.1.7, ThinLTO).</text>
+<text x="20.0" y="73.0" font-size="13" fill="#9198a1">i9-14900K on its P-cores, RTX 4080 SUPER, Windows 11, 2026-12-12. Medians of 5 rounds (11 for the short tests).</text>
+<circle cx="386" cy="101" r="5.5" fill="#338ced"/>
+<text x="398.0" y="105.5" font-size="13" fill="#e6edf3">Editor</text>
+<rect x="470.5" y="95.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="488.0" y="105.5" font-size="13" fill="#e6edf3">Exported game</text>
+<line x1="380.0" y1="124" x2="380.0" y2="792" stroke="#9198a1" stroke-width="1.5"/>
+<text x="380.0" y="810.0" font-size="12" fill="#9198a1" text-anchor="middle">1x</text>
+<line x1="458.3" y1="124" x2="458.3" y2="792" stroke="#3d444d" stroke-width="1"/>
+<text x="458.3" y="810.0" font-size="12" fill="#9198a1" text-anchor="middle">2x</text>
+<line x1="561.7" y1="124" x2="561.7" y2="792" stroke="#3d444d" stroke-width="1"/>
+<text x="561.7" y="810.0" font-size="12" fill="#9198a1" text-anchor="middle">5x</text>
+<line x1="640.0" y1="124" x2="640.0" y2="792" stroke="#3d444d" stroke-width="1"/>
+<text x="640.0" y="810.0" font-size="12" fill="#9198a1" text-anchor="middle">10x</text>
+<line x1="718.3" y1="124" x2="718.3" y2="792" stroke="#3d444d" stroke-width="1"/>
+<text x="718.3" y="810.0" font-size="12" fill="#9198a1" text-anchor="middle">20x</text>
+<line x1="821.7" y1="124" x2="821.7" y2="792" stroke="#3d444d" stroke-width="1"/>
+<text x="821.7" y="810.0" font-size="12" fill="#9198a1" text-anchor="middle">50x</text>
+<line x1="900.0" y1="124" x2="900.0" y2="792" stroke="#3d444d" stroke-width="1"/>
+<text x="900.0" y="810.0" font-size="12" fill="#9198a1" text-anchor="middle">100x</text>
+<text x="640.0" y="832.0" font-size="13" fill="#e6edf3" text-anchor="middle">Times faster than official Godot 4.8-stable (log scale, 1x = equal)</text>
+<text x="20.0" y="152.0" font-size="13" fill="#e6edf3">Instance and free 100,000 nodes a frame</text>
+<text x="20.0" y="168.0" font-size="12" fill="#9198a1">scene:instance:100000  frame_ms_p50</text>
+<line x1="380.0" y1="146.0" x2="848.0" y2="146.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="848.0" cy="146.0" r="5.5" fill="#338ced"/>
+<text x="858.0" y="150.5" font-size="12" fill="#e6edf3">63.1x</text>
+<line x1="380.0" y1="162.0" x2="853.0" y2="162.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="847.5" y="156.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="863.0" y="166.5" font-size="12" fill="#e6edf3">65.9x</text>
+<text x="20.0" y="196.0" font-size="13" fill="#e6edf3">Replace 2% of 100,000 nodes a frame</text>
+<text x="20.0" y="212.0" font-size="12" fill="#9198a1">scene:churn:100000  frame_ms_p50</text>
+<line x1="380.0" y1="190.0" x2="786.7" y2="190.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="786.7" cy="190.0" r="5.5" fill="#338ced"/>
+<text x="796.7" y="194.5" font-size="12" fill="#e6edf3">36.7x</text>
+<line x1="380.0" y1="206.0" x2="798.2" y2="206.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="792.7" y="200.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="808.2" y="210.5" font-size="12" fill="#e6edf3">40.6x</text>
+<text x="20.0" y="240.0" font-size="13" fill="#e6edf3">Instance and free 10,000 nodes a frame</text>
+<text x="20.0" y="256.0" font-size="12" fill="#9198a1">scene:instance:10000  frame_ms_p50</text>
+<line x1="380.0" y1="234.0" x2="574.9" y2="234.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="574.9" cy="234.0" r="5.5" fill="#338ced"/>
+<text x="584.9" y="238.5" font-size="12" fill="#e6edf3">5.62x</text>
+<line x1="380.0" y1="250.0" x2="573.3" y2="250.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="567.8" y="244.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="583.3" y="254.5" font-size="12" fill="#e6edf3">5.54x</text>
+<text x="20.0" y="284.0" font-size="13" fill="#e6edf3">Replace 2% of 10,000 nodes a frame</text>
+<text x="20.0" y="300.0" font-size="12" fill="#9198a1">scene:churn:10000  frame_ms_p50</text>
+<line x1="380.0" y1="278.0" x2="560.4" y2="278.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="560.4" cy="278.0" r="5.5" fill="#338ced"/>
+<text x="570.4" y="282.5" font-size="12" fill="#e6edf3">4.94x</text>
+<line x1="380.0" y1="294.0" x2="561.0" y2="294.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="555.5" y="288.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="571.0" y="298.5" font-size="12" fill="#e6edf3">4.97x</text>
+<text x="20.0" y="328.0" font-size="13" fill="#e6edf3">10,000 nodes with a GDScript _process</text>
+<text x="20.0" y="344.0" font-size="12" fill="#9198a1">scene:script:10000  frame_ms_p50</text>
+<line x1="380.0" y1="322.0" x2="489.8" y2="322.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="489.8" cy="322.0" r="5.5" fill="#338ced"/>
+<text x="499.8" y="326.5" font-size="12" fill="#e6edf3">2.64x</text>
+<line x1="380.0" y1="338.0" x2="468.3" y2="338.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="462.8" y="332.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="478.3" y="342.5" font-size="12" fill="#e6edf3">2.19x</text>
+<text x="20.0" y="372.0" font-size="13" fill="#e6edf3">GDScript: re-add 200 of 10,000 nodes, group call</text>
+<text x="20.0" y="388.0" font-size="12" fill="#9198a1">script:nodes  frame_ms_p50</text>
+<line x1="380.0" y1="366.0" x2="458.2" y2="366.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="458.2" cy="366.0" r="5.5" fill="#338ced"/>
+<text x="468.2" y="370.5" font-size="12" fill="#e6edf3">2.00x</text>
+<line x1="380.0" y1="382.0" x2="443.8" y2="382.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="438.3" y="376.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="453.8" y="386.5" font-size="12" fill="#e6edf3">1.76x</text>
+<text x="20.0" y="416.0" font-size="13" fill="#e6edf3">2D bullet hell, frame time</text>
+<text x="20.0" y="432.0" font-size="12" fill="#9198a1">bullets  frame_ms_p50</text>
+<line x1="380.0" y1="410.0" x2="454.7" y2="410.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="454.7" cy="410.0" r="5.5" fill="#338ced"/>
+<text x="464.7" y="414.5" font-size="12" fill="#e6edf3">1.94x</text>
+<line x1="380.0" y1="426.0" x2="436.3" y2="426.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="430.8" y="420.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="446.3" y="430.5" font-size="12" fill="#e6edf3">1.65x</text>
+<text x="20.0" y="460.0" font-size="13" fill="#e6edf3">GDScript: instance a 2,000-node scene</text>
+<text x="20.0" y="476.0" font-size="12" fill="#9198a1">script:instance  frame_ms_p50</text>
+<line x1="380.0" y1="454.0" x2="437.2" y2="454.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="437.2" cy="454.0" r="5.5" fill="#338ced"/>
+<text x="447.2" y="458.5" font-size="12" fill="#e6edf3">1.66x</text>
+<line x1="380.0" y1="470.0" x2="445.2" y2="470.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="439.7" y="464.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="455.2" y="474.5" font-size="12" fill="#e6edf3">1.78x</text>
+<text x="20.0" y="504.0" font-size="13" fill="#e6edf3">2D bullet hell in GDExtension, frame time</text>
+<text x="20.0" y="520.0" font-size="12" fill="#9198a1">bullets:native  frame_ms_p50</text>
+<line x1="380.0" y1="498.0" x2="447.8" y2="498.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="447.8" cy="498.0" r="5.5" fill="#338ced"/>
+<text x="457.8" y="502.5" font-size="12" fill="#e6edf3">1.82x</text>
+<line x1="380.0" y1="514.0" x2="428.2" y2="514.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="422.7" y="508.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="438.2" y="518.5" font-size="12" fill="#e6edf3">1.53x</text>
+<text x="20.0" y="548.0" font-size="13" fill="#e6edf3">GDScript: dictionaries, % formatting, joins</text>
+<text x="20.0" y="564.0" font-size="12" fill="#9198a1">script:script  frame_ms_p50</text>
+<line x1="380.0" y1="542.0" x2="435.6" y2="542.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="435.6" cy="542.0" r="5.5" fill="#338ced"/>
+<text x="445.6" y="546.5" font-size="12" fill="#e6edf3">1.64x</text>
+<line x1="380.0" y1="558.0" x2="432.9" y2="558.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="427.4" y="552.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="442.9" y="562.5" font-size="12" fill="#e6edf3">1.60x</text>
+<text x="20.0" y="592.0" font-size="13" fill="#e6edf3">3D level (tps-demo): first frame</text>
+<text x="20.0" y="608.0" font-size="12" fill="#9198a1">level  first_frame_ms</text>
+<line x1="380.0" y1="586.0" x2="428.6" y2="586.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="428.6" cy="586.0" r="5.5" fill="#338ced"/>
+<text x="438.6" y="590.5" font-size="12" fill="#e6edf3">1.54x</text>
+<line x1="380.0" y1="602.0" x2="432.9" y2="602.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="427.4" y="596.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="442.9" y="606.5" font-size="12" fill="#e6edf3">1.60x</text>
+<text x="20.0" y="636.0" font-size="13" fill="#e6edf3">3D level (tps-demo): peak memory, times smaller</text>
+<text x="20.0" y="652.0" font-size="12" fill="#9198a1">level  peak_ws_mb</text>
+<line x1="380.0" y1="630.0" x2="427.8" y2="630.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="427.8" cy="630.0" r="5.5" fill="#338ced"/>
+<text x="437.8" y="634.5" font-size="12" fill="#e6edf3">1.53x</text>
+<line x1="380.0" y1="646.0" x2="431.2" y2="646.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="425.7" y="640.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="441.2" y="650.5" font-size="12" fill="#e6edf3">1.57x</text>
+<text x="20.0" y="680.0" font-size="13" fill="#e6edf3">3D level (tps-demo): instance the scene</text>
+<text x="20.0" y="696.0" font-size="12" fill="#9198a1">level  instance_ms</text>
+<line x1="380.0" y1="674.0" x2="415.9" y2="674.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="415.9" cy="674.0" r="5.5" fill="#338ced"/>
+<text x="425.9" y="678.5" font-size="12" fill="#e6edf3">1.37x</text>
+<line x1="380.0" y1="690.0" x2="418.5" y2="690.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="413.0" y="684.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="428.5" y="694.5" font-size="12" fill="#e6edf3">1.41x</text>
+<text x="20.0" y="724.0" font-size="13" fill="#e6edf3">Reparent 1% of 10,000 nodes a frame</text>
+<text x="20.0" y="740.0" font-size="12" fill="#9198a1">scene:reparent:10000  frame_ms_p50</text>
+<line x1="380.0" y1="718.0" x2="434.3" y2="718.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="434.3" cy="718.0" r="5.5" fill="#338ced"/>
+<text x="444.3" y="722.5" font-size="12" fill="#e6edf3">1.62x</text>
+<line x1="380.0" y1="734.0" x2="396.2" y2="734.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="390.7" y="728.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="406.2" y="738.5" font-size="12" fill="#e6edf3">1.15x</text>
+<text x="20.0" y="768.0" font-size="13" fill="#e6edf3">3D level (tps-demo): load</text>
+<text x="20.0" y="784.0" font-size="12" fill="#9198a1">level  load_ms</text>
+<line x1="380.0" y1="762.0" x2="401.0" y2="762.0" stroke="#338ced" stroke-width="2" stroke-linecap="round"/>
+<circle cx="401.0" cy="762.0" r="5.5" fill="#338ced"/>
+<text x="411.0" y="766.5" font-size="12" fill="#e6edf3">1.20x</text>
+<line x1="380.0" y1="778.0" x2="403.3" y2="778.0" stroke="#e76624" stroke-width="2" stroke-linecap="round"/>
+<rect x="397.8" y="772.5" width="11" height="11" rx="1.5" fill="#e76624"/>
+<text x="413.3" y="782.5" font-size="12" fill="#e6edf3">1.23x</text>
+<text x="20.0" y="862.0" font-size="12" fill="#9198a1">Only results where the editor and the exported game are both faster beyond the noise floor. Every result,</text>
+<text x="20.0" y="880.0" font-size="12" fill="#9198a1">including equal and slower ones, is in the Benchmark results table.</text>
+</svg>

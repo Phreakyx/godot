@@ -7,20 +7,91 @@
 </p>
 
 This is a fork of [Godot Engine](https://github.com/godotengine/godot) that
-tracks Godot's releases (currently Godot 4.8-stable) instead of
-`master`, and combines three things in one source tree. It lives at
-[Phreakyx/godot](https://github.com/Phreakyx/godot).
+tracks Godot's releases (currently Godot 4.8-stable) instead of `master`. It
+combines Godot with NVIDIA's path tracer and DLSS branch and the PhysX 5
+module by Wild Ox Studios, fixes the conflicts between them, and adds its own
+renderer, engine core and editor work. It lives at
+[Phreakyx/godot](https://github.com/Phreakyx/godot). All credit for the
+imported features goes to their authors; see [Thanks](#thanks).
 
-| Part | Source | What it adds |
-| --- | --- | --- |
-| Godot Engine | [godotengine/godot](https://github.com/godotengine/godot) 4.8-stable (`6b1d9928da`) | The engine itself, synced at each Godot release. |
-| NVIDIA RTX branch | [NVIDIA-RTX/godot](https://github.com/NVIDIA-RTX/godot) `nvidia-pt-dlss` | DLSS through NVIDIA Streamline, a real-time path tracer with DLSS Ray Reconstruction, Reflex, and Nsight Aftermath crash dumps. |
-| PhysX 5 module | [uno1982/godot](https://github.com/uno1982/godot/tree/feature/physx5-module) `feature/physx5-module` | `modules/godot_physx`: an NVIDIA PhysX 5 physics server with CUDA GPU dynamics, plus GPU fluid, cloth, soft bodies, destruction, vehicles and water. |
+## Overview
 
-All credit for those features goes to their authors: the Godot contributors,
-NVIDIA's RTX team, and the PhysX module's author. This fork merges them,
-fixes the conflicts between them, and keeps them building against each new
-Godot release.
+- **Path tracing and DLSS:** NVIDIA's real-time path tracer with DLSS Ray
+  Reconstruction, and DLSS Super Resolution, Frame Generation and Reflex
+  through Streamline (the DLSS files are installed separately).
+  [More](#path-tracer-and-dlss)
+- **Global illumination and reflections:** `DDGIVolume` for ray traced
+  dynamic global illumination, planar reflections and automatic reflections.
+  [More](#global-illumination-and-reflections)
+- **Large worlds:** meshes drawn from a GPU instance table with GPU culling
+  and HZB occlusion, cluster LOD with streaming, far-field voxels and GPU
+  grass. [More](#gpu-driven-geometry-lights-and-shadows)
+- **Shorter shader compile stalls:** scene shader variants compile when a
+  feature is first used, and each material skips the variants it can't draw
+  with. [More](#shader-and-pipeline-compilation)
+- **A faster engine core:** reworked scene tree, containers, allocator,
+  string formatting, script calls and 2D culling. Up to 65.9x faster than
+  official Godot 4.8-stable (instancing 100,000 nodes); see the
+  [comparison](#against-official-godot-48-stable).
+  [More](#engine-core-performance)
+- **PhysX 5 module:** GPU rigid bodies, fluid, cloth, destruction with Blast,
+  smoke and fire with Flow, vehicles, water and boats.
+  [More](#physx-5-module)
+- **Weather and wind:** native wind, weather types, rain and wet surfaces.
+  [More](#weather-and-wind)
+- **Level streaming:** `LevelStreamer3D` loads and unloads scene cells in the
+  background. [More](#level-streaming)
+- **Editor:** a split workspace with a Live Runtime view, the Modern Compact
+  theme, and an installer for the DLSS files. [More](#editor)
+- **Compatibility:** the fork's core changes keep Godot's public API, the
+  GDExtension interface and script-visible behavior; NVIDIA's path tracer
+  work changes some script-visible API. [More](#compatibility)
+
+## Against official Godot 4.8-stable
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="misc/readme/fork-vs-official-4.8-stable-dark.svg">
+  <img src="misc/readme/fork-vs-official-4.8-stable-light.svg" width="960" alt="Chart: 15 results where Godot Community Edition 0.12.0 is faster than official Godot 4.8-stable in both the editor and the exported game, from 1.15x to 65.9x, on a log scale.">
+</picture>
+
+Both sides were run as shipped: the official 4.8-stable editor and release
+export template against this fork's 0.12.0 editor and release export
+template, with each side's game exported by its own editor. So the
+comparison includes the compilers (official: MinGW GCC 16.1; fork: clang-cl,
+LLVM 23.1.7, ThinLTO), not only the fork's changes. Each result is the median
+of 5 rounds (11 for the short tests) after one discarded cold round, with the
+two sides alternating, on an i9-14900K pinned to its P-cores, an RTX 4080
+SUPER and Windows 11, on 2026-12-12.
+
+From its median frame time, the 2D bullet hell test runs at 129 to 250 fps
+(official to fork) in the editor and 185 to 305 fps in the exported game; its
+GDExtension version at 146 to 267 fps and 214 to 329 fps. Every result is in
+[Benchmark results](#benchmark-results).
+
+In the PhysX example project, the GI courtyard night scene with PXTGI runs at
+711 to 760 fps on D3D12 and 684 to 760 fps on Vulkan (Wild Ox Studios' own
+PhysX build to this fork), with each editor running the scene at 1920x1080
+with vsync off, the median of 3 rounds of 30 s. Wild Ox's build is Godot
+4.7.3-rc with the PhysX module 0.3.0-beta, so this comparison also includes
+Godot 4.8 and the fork's 10 newer module commits.
+
+## Community
+
+The maintainer and the community discuss new features on the
+[Wild Ox Studios Discord](https://discord.com/invite/JTBBm5bzUP).
+
+## What 0.12.0 is made of
+
+| Part | Version |
+| --- | --- |
+| Godot | 4.8-stable ([`6b1d9928da`](https://github.com/godotengine/godot/commit/6b1d9928daae3867beddb1110a99468b4b09cf34)) |
+| NVIDIA path tracer and DLSS | [NVIDIA-RTX/godot](https://github.com/NVIDIA-RTX/godot) `nvidia-pt-dlss-dev` up to [`1dd330f7a5`](https://github.com/NVIDIA-RTX/godot/commit/1dd330f7a5) (this includes everything on `nvidia-pt-dlss` up to `49a825dc52`) |
+| NVIDIA Streamline SDK | 2.14.16 (DLSS, Ray Reconstruction, Frame Generation, Reflex; runtime installed separately) |
+| PhysX 5 module (Wild Ox Studios) | 0.3.0-beta ([`4.7-physx-0.3.0-beta`](https://github.com/uno1982/godot/releases/tag/4.7-physx-0.3.0-beta), `038f5948c6`) plus the 10 module commits after it, up to [`5f48a869e3`](https://github.com/uno1982/godot/commit/5f48a869e3) (2026-12-09, the head of [uno1982/godot](https://github.com/uno1982/godot/tree/feature/physx5-module) `feature/physx5-module` and `physx5-4.7`) |
+| NVIDIA PhysX SDK | 5.10.0 (tag `ovphysx-0.5.11`); GPU dynamics built with CUDA 12.8 |
+| NVIDIA Blast / Flow | Blast 5.0.6, Flow 2.2.0 |
+| Engine allocator | mimalloc 2.5.5 (Windows and Linux) |
+| Windows compiler | clang-cl, LLVM 23.1.7, ThinLTO |
 
 ## PhysX module by Wild Ox Studios
 
@@ -75,6 +146,13 @@ old names: `...-diginaat-physx-v...`, and before 0.9.0
 Reconstruction and the path tracer need an RTX card. PhysX GPU dynamics need an
 NVIDIA GPU with CUDA. Everything else falls back gracefully (PhysX runs on the
 CPU, rendering without DLSS).
+
+**Android:** the PhysX module supports Android arm64 (CPU PhysX, Blast and
+Flow). This release ships Windows packages only, and this fork has not built
+or tested Android yet. For Android, build the engine and the export templates
+from source; see
+[`modules/godot_physx/README.md`](modules/godot_physx/README.md#android-arm64-cpu-only),
+section "Android (arm64, CPU only)".
 
 ## What this fork adds
 
@@ -438,6 +516,82 @@ documentation is in
 - A ray tracing pipeline rebuild no longer frees its pipeline twice at exit.
   (Source: this fork)
 
+## Benchmark results
+
+Official Godot 4.8-stable (the official downloads, built with MinGW GCC 16.1)
+against Godot Community Edition 0.12.0 (the release binaries, built with
+clang-cl, LLVM 23.1.7, ThinLTO), both as shipped. The exported game is each
+side's release export template running a game exported by that side's own
+editor. Machine: i9-14900K, benchmarks pinned to its P-cores, RTX 4080 SUPER,
+Windows 11, 2026-12-12. Each value is the median of 5 rounds (11 for the
+short tests) after one discarded cold round, with the two sides alternating.
+
+- The ratio is official / fork. Above 1, the fork is faster or uses less
+  memory.
+- "equal" means the difference is within that row's noise floor.
+- Metric names: `_p50` is the median, `_p95` and `_p99` are percentiles,
+  `_max` is the worst value, `_ms` is milliseconds, and `peak_ws_mb` is the
+  peak working set in MB.
+
+| Workload | Metric | Editor, official / fork | Editor result | Exported game, official / fork | Exported game result |
+| --- | --- | --- | --- | --- | --- |
+| `scene:instance:10000` | `frame_ms_p50` | 21.96 / 3.907 ms (5.62x) | fork faster | 18.31 / 3.307 ms (5.54x) | fork faster |
+| `scene:instance:10000` | `peak_ws_mb` | 118 / 161 MB (0.73x) | official better | 97 / 109 MB (0.89x) | official better |
+| `scene:instance:100000` | `frame_ms_p50` | 2682.9 / 42.51 ms (63.1x) | fork faster | 2458.3 / 37.29 ms (65.9x) | fork faster |
+| `scene:instance:100000` | `peak_ws_mb` | 272 / 293 MB (0.93x) | official better | 233 / 237 MB (0.98x) | equal |
+| `scene:churn:10000` | `frame_ms_p50` | 0.914 / 0.185 ms (4.94x) | fork faster | 0.720 / 0.145 ms (4.97x) | fork faster |
+| `scene:churn:10000` | `peak_ws_mb` | 118 / 162 MB (0.73x) | official better | 98 / 110 MB (0.88x) | official better |
+| `scene:churn:100000` | `frame_ms_p50` | 96.30 / 2.627 ms (36.7x) | fork faster | 78.86 / 1.943 ms (40.6x) | fork faster |
+| `scene:churn:100000` | `peak_ws_mb` | 312 / 310 MB (1.00x) | equal | 270 / 254 MB (1.06x) | fork lower |
+| `scene:reparent:10000` | `frame_ms_p50` | 0.076 / 0.047 ms (1.62x) | fork faster | 0.045 / 0.039 ms (1.15x) | fork faster |
+| `scene:reparent:10000` | `peak_ws_mb` | 114 / 161 MB (0.71x) | official better | 94 / 109 MB (0.86x) | official better |
+| `scene:script:10000` | `frame_ms_p50` | 1.938 / 0.733 ms (2.64x) | fork faster | 1.257 / 0.575 ms (2.19x) | fork faster |
+| `scene:script:10000` | `peak_ws_mb` | 116 / 162 MB (0.72x) | official better | 96 / 110 MB (0.87x) | official better |
+| `script:script` | `frame_ms_p50` | 2.398 / 1.465 ms (1.64x) | fork faster | 1.875 / 1.174 ms (1.60x) | fork faster |
+| `script:script` | `peak_ws_mb` | 118 / 165 MB (0.72x) | official better | 97 / 110 MB (0.87x) | official better |
+| `script:nodes` | `frame_ms_p50` | 2.572 / 1.287 ms (2.00x) | fork faster | 1.894 / 1.076 ms (1.76x) | fork faster |
+| `script:nodes` | `peak_ws_mb` | 144 / 195 MB (0.74x) | official better | 122 / 138 MB (0.89x) | official better |
+| `script:instance` | `frame_ms_p50` | 4.898 / 2.952 ms (1.66x) | fork faster | 4.500 / 2.526 ms (1.78x) | fork faster |
+| `script:instance` | `peak_ws_mb` | 111 / 156 MB (0.71x) | official better | 90 / 103 MB (0.87x) | official better |
+| `level` | `main_ms_p50` | 2.195 / 2.172 ms (1.01x) | equal | 2.060 / 2.069 ms (1.00x) | equal |
+| `level` | `instance_ms` | 83.59 / 60.80 ms (1.37x) | fork faster | 69.93 / 49.73 ms (1.41x) | fork faster |
+| `level` | `load_ms` | 525.0 / 435.9 ms (1.20x) | fork faster | 512.6 / 417.1 ms (1.23x) | fork faster |
+| `level` | `peak_ws_mb` | 2624 / 1719 MB (1.53x) | fork lower | 2592 / 1647 MB (1.57x) | fork lower |
+| `level` | `render_cpu_ms_p50` | 1.397 / 1.384 ms (1.01x) | equal | 1.316 / 1.317 ms (1.00x) | equal |
+| `level` | `main_ms_p99` | 2.377 / 2.358 ms (1.01x) | equal | 2.261 / 2.241 ms (1.01x) | equal |
+| `level` | `first_frame_ms` | 347.5 / 226.0 ms (1.54x) | fork faster | 349.5 / 218.7 ms (1.60x) | fork faster |
+| `level` | `main_ms_p95` | 2.309 / 2.280 ms (1.01x) | equal | 2.175 / 2.168 ms (1.00x) | equal |
+| `level` | `render_cpu_ms_p95` | 1.980 / 1.959 ms (1.01x) | equal | 1.894 / 1.865 ms (1.02x) | equal |
+| `level` | `gpu_ms_p50` | 2.252 / 2.330 ms (0.97x) | equal | 2.247 / 2.329 ms (0.96x) | equal |
+| `level` | `wall_ms` | 6120.4 / 5769.7 ms (1.06x) | equal | 5903.2 / 5548.0 ms (1.06x) | equal |
+| `level` | `frame_ms_p50` | 4.698 / 4.578 ms (1.03x) | equal | 4.390 / 4.366 ms (1.01x) | equal |
+| `level` | `frame_ms_p99` | 6.374 / 6.467 ms (0.99x) | equal | 5.976 / 6.057 ms (0.99x) | equal |
+| `level` | `frame_ms_max` | 8.005 / 9.453 ms (0.85x) | official better | 7.631 / 9.166 ms (0.83x) | official better |
+| `level` | `main_ms_max` | 3.247 / 3.449 ms (0.94x) | equal | 2.970 / 3.128 ms (0.95x) | equal |
+| `bullets` | `frame_ms_p50` | 7.763 / 4.006 ms (1.94x) | fork faster | 5.401 / 3.280 ms (1.65x) | fork faster |
+| `bullets` | `peak_ws_mb` | 557 / 624 MB (0.89x) | official better | 525 / 556 MB (0.94x) | official better |
+| `bullets` | `frame_ms_p99` | 8.782 / 4.521 ms (1.94x) | fork faster | 6.250 / 3.606 ms (1.73x) | fork faster |
+| `bullets` | `frame_ms_max` | 9.780 / 5.387 ms (1.82x) | fork faster | 7.000 / 3.793 ms (1.85x) | fork faster |
+| `bullets` | `render_cpu_ms_p50` | 0.638 / 0.435 ms (1.47x) | fork faster | 0.598 / 0.393 ms (1.52x) | fork faster |
+| `bullets` | `physics_ms_p50` | 0.322 / 0.161 ms (2.00x) | fork faster | 0.285 / 0.217 ms (1.31x) | fork faster |
+| `bullets` | `alive_min` | 5100 / 5100 (1.00x) | equal | 5100 / 5100 (1.00x) | equal |
+| `bullets:native` | `frame_ms_p50` | 6.833 / 3.747 ms (1.82x) | fork faster | 4.663 / 3.042 ms (1.53x) | fork faster |
+| `bullets:native` | `peak_ws_mb` | 558 / 624 MB (0.89x) | official better | 527 / 557 MB (0.95x) | official better |
+| `bullets:native` | `frame_ms_p99` | 7.790 / 4.169 ms (1.87x) | fork faster | 5.301 / 3.354 ms (1.58x) | fork faster |
+| `bullets:native` | `frame_ms_max` | 8.192 / 4.477 ms (1.83x) | fork faster | 5.803 / 3.512 ms (1.65x) | fork faster |
+| `bullets:native` | `render_cpu_ms_p50` | 0.626 / 0.463 ms (1.35x) | fork faster | 0.602 / 0.422 ms (1.43x) | fork faster |
+| `bullets:native` | `physics_ms_p50` | 0.320 / 0.164 ms (1.95x) | fork faster | 0.267 / 0.220 ms (1.21x) | fork faster |
+| `bullets:native` | `alive_min` | 5100 / 5100 (1.00x) | equal | 5100 / 5100 (1.00x) | equal |
+| `editor_startup` | `wall_ms` | 1545.6 / 1372.6 ms (1.13x) | fork faster | n/a (editor only) | n/a (editor only) |
+| `editor_startup` | `peak_ws_mb` | 662 / 751 MB (0.88x) | official better | n/a (editor only) | n/a (editor only) |
+| `editor_startup` | `main_start_ms` | 319.6 / 306.1 ms (1.04x) | equal | n/a (editor only) | n/a (editor only) |
+| `editor_startup` | `first_scan_ms` | 20.55 / 19.58 ms (1.05x) | equal | n/a (editor only) | n/a (editor only) |
+
+`level` `frame_ms_max`: in this series both sides shared the level's Vulkan
+pipeline cache file, which the driver could fully reuse only for the official
+build. Measured again with each side's own caches, the two were equal (8.0 /
+7.9 ms in the editor, 7.6 / 7.7 ms in the exported game).
+
 ## Compatibility
 
 - **New export templates are required.** The engine's allocator changed;
@@ -497,18 +651,31 @@ Build the PhysX SDK with `build_physx.py` without `--gpu` (PhysX GPU dynamics
 are Windows-only), put its options into `custom.py`, then run
 `scons platform=linuxbsd target=editor production=yes`.
 
-## Credits
+## Thanks
 
+- The Godot developers and contributors, for the engine this fork is built
+  on.
+- NVIDIA's RTX team, for the path tracer, DLSS and Streamline work.
+- **[Wild Ox Studios](https://www.youtube.com/@WildOxStudios)**
+  ([uno1982](https://github.com/uno1982)), for the PhysX 5 module (see
+  [above](#physx-module-by-wild-ox-studios)).
 - **[Diginaat](https://github.com/Diginaat)**, the original maintainer of this
   fork, who built it up to 0.10.3.
 - **[Snesmocha](https://github.com/Snesmocha)** (mocha), for helping with
   this build's optimizations, and with the GPU and core engine improvements
   of 0.10.1.
-- **[Wild Ox Studios](https://www.youtube.com/@WildOxStudios)**
-  ([uno1982](https://github.com/uno1982)), for the PhysX 5 module (see
-  [above](#physx-module-by-wild-ox-studios)).
-- The Godot contributors and NVIDIA's RTX team, for the engine and the DLSS
-  and path tracer branch this build is made from.
+- The third-party libraries this fork adds:
+  - [mimalloc](https://github.com/microsoft/mimalloc) (MIT), the engine
+    allocator.
+  - [xxHash](https://github.com/Cyan4973/xxHash) (BSD-2-Clause) and
+    [wyhash](https://github.com/wangyi-fudan/wyhash) (Unlicense), for hashing
+    String keys.
+  - [FastNoise](https://github.com/electronicarts/fastnoise) by Electronic
+    Arts (BSD-3-Clause).
+  - [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next)
+    (OFL-1.1), the editor's UI font.
+  - [NVIDIA Streamline SDK](https://github.com/NVIDIA-RTX/Streamline) headers
+    (MIT).
 
 ## Licenses
 
