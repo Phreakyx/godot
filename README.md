@@ -1,5 +1,4 @@
-# Vibe Coded with Claude and OpenCode
-# Godot Engine with DDGI, NVIDIA DLSS, path tracing and PhysX 5
+# Godot Engine with Optimization Patches, DDGI, NVIDIA DLSS, path tracing and PhysX 5
 
 <p align="center">
   <a href="https://godotengine.org">
