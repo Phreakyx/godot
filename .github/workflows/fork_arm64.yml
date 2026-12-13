@@ -16,7 +16,8 @@ concurrency:
 env:
   PYTHONIOENCODING: utf8
   SCONS_CACHE_MSVC_CONFIG: true
-  # Windows arm64 is built with clang-cl from this LLVM release, as the x86_64 release binaries are.
+  # Windows arm64 (Godot and the PhysX SDK) is built with clang-cl from this LLVM release, as the x86_64 release
+  # binaries are.
   LLVM_VERSION: 23.1.7
 
 jobs:
@@ -125,10 +126,10 @@ jobs:
             bin: ./bin/godot.windows.editor.arm64.llvm.console.exe
             python-arch: arm64
             sdk-name: windows-arm64
-            sdk-flags: "--arch arm64"
+            sdk-flags: "--arch arm64 --compiler clang-cl --llvm-path C:/llvm"
             sdk-paths: |
               physx-sdk/custom.py
-              physx-sdk/physx/install/vc17winarm64-godot
+              physx-sdk/physx/install/vc17winarm64-godot-clangcl
             physx-optional: true
             physx-check: true
             tests: false
@@ -144,10 +145,10 @@ jobs:
             bin: ./bin/godot.windows.template_release.arm64.llvm.console.exe
             python-arch: arm64
             sdk-name: windows-arm64
-            sdk-flags: "--arch arm64"
+            sdk-flags: "--arch arm64 --compiler clang-cl --llvm-path C:/llvm"
             sdk-paths: |
               physx-sdk/custom.py
-              physx-sdk/physx/install/vc17winarm64-godot
+              physx-sdk/physx/install/vc17winarm64-godot-clangcl
             physx-optional: true
             physx-check: false
             tests: false
@@ -163,10 +164,10 @@ jobs:
             bin: ./bin/godot.windows.template_debug.arm64.llvm.console.exe
             python-arch: arm64
             sdk-name: windows-arm64
-            sdk-flags: "--arch arm64"
+            sdk-flags: "--arch arm64 --compiler clang-cl --llvm-path C:/llvm"
             sdk-paths: |
               physx-sdk/custom.py
-              physx-sdk/physx/install/vc17winarm64-godot
+              physx-sdk/physx/install/vc17winarm64-godot-clangcl
             physx-optional: true
             physx-check: false
             tests: false
@@ -182,10 +183,10 @@ jobs:
             bin: ./bin/godot.windows.editor.arm64.llvm.console.exe
             python-arch: arm64
             sdk-name: windows-arm64
-            sdk-flags: "--arch arm64"
+            sdk-flags: "--arch arm64 --compiler clang-cl --llvm-path C:/llvm"
             sdk-paths: |
               physx-sdk/custom.py
-              physx-sdk/physx/install/vc17winarm64-godot
+              physx-sdk/physx/install/vc17winarm64-godot-clangcl
             physx-optional: true
             physx-check: false
             tests: true

@@ -61,8 +61,9 @@ and libraries; --vcvars-ver picks the toolset, CUDA 12.x on Visual Studio 2026
 needs 14.44), into its own install folder (install/vc17win64-godot-clangcl[-gpu]
 or vc17winarm64-godot-clangcl). With --gpu, PhysXGpu_64.dll's C++ is clang-cl
 too; its CUDA code keeps cl.exe as nvcc's host compiler (nvcc on Windows takes
-no other). Blast keeps its own MSVC build. Use a separate checkout (--src) from
-an MSVC SDK's: Blast and Flow write fixed folders.
+no other). --flow builds Flow with Visual Studio's ClangCL toolset and the same
+LLVM; Blast keeps its own MSVC build. Use a separate checkout (--src) from an
+MSVC SDK's: Blast and Flow write fixed folders.
 
 --custom-py FILE writes the scons options of everything built to FILE, in the
 format of Godot's custom.py, after the last SDK has built.
@@ -398,11 +399,13 @@ def build_windows_cmake(physx, arch, clang_cl, llvm, vcvars_ver, gpu, config, jo
     return install
 
 
-def build_host_flow(src):
+def build_host_flow(src, llvm=None):
     """Flow's own build for this machine (it lives in the checkout's flow/ subdirectory, with a premake5 build whose
     scripts must run from there). Returns (flow dir, its platform folder name). MSVC 14.44 turns warning C4756
     (overflow in constant arithmetic, in Flow's float-limit constants) into an error under Flow's
-    warnings-as-errors; CL=/wd4756 silences just that one."""
+    warnings-as-errors; CL=/wd4756 silences just that one. With llvm (Windows), Flow builds with Visual Studio's
+    ClangCL toolset and that LLVM install (patch 0021); MSBuild reads LLVMInstallDir and LLVMToolsVersion from the
+    environment, the toolset sets them only when empty."""
     is_windows = os.name == "nt"
     flow_dir = os.path.join(src, "flow")
     if not os.path.isdir(flow_dir):
@@ -417,6 +420,15 @@ def build_host_flow(src):
     flow_env = os.environ.copy()
     if is_windows:
         flow_env["CL"] = (flow_env.get("CL", "") + " /wd4756").strip()
+    if is_windows and llvm:
+        # An LLVM upgrade can leave an older version's folder behind; the newest is the installed clang's.
+        clang_lib = os.path.join(llvm, "lib", "clang")
+        versions = [v for v in (os.listdir(clang_lib) if os.path.isdir(clang_lib) else []) if v.isdigit()]
+        if not versions:
+            sys.exit("--compiler clang-cl --flow: no version folder in " + clang_lib)
+        flow_env["GODOT_PHYSX_CLANG_CL"] = "1"
+        flow_env["LLVMInstallDir"] = os.path.normpath(llvm)
+        flow_env["LLVMToolsVersion"] = max(versions, key=int)
     print(f"+ {flow_script}  (in {flow_dir})")
     subprocess.check_call([flow_script] if is_windows else ["bash", flow_script], cwd=flow_dir, env=flow_env)
     return flow_dir, "windows-x86_64" if is_windows else "linux-" + platform.machine()
@@ -825,7 +837,7 @@ def main():
         print("SCsub copies Blast's libraries next to the Godot binary.")
 
     if args.flow:
-        flow_dir, flow_platform = build_host_flow(src)
+        flow_dir, flow_platform = build_host_flow(src, args.llvm_path if clang_cl else None)
         flow_bin = os.path.join(flow_dir, "_build", flow_platform, "release")
         flow_libs = ("nvflow.dll", "nvflowext.dll") if is_windows else ("libnvflow.so", "libnvflowext.so")
         missing = [name for name in flow_libs if not os.path.isfile(os.path.join(flow_bin, name))]

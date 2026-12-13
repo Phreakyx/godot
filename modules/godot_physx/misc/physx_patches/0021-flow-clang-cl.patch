@@ -1,0 +1,31 @@
+Build Flow with clang-cl (build_physx.py --compiler clang-cl --flow).
+
+Flow's build.bat drives Visual Studio's MSBuild with premake vs2022
+projects. When GODOT_PHYSX_CLANG_CL is set (build_physx.py sets it with
+LLVMInstallDir and LLVMToolsVersion, which the toolset reads), the Windows
+projects use Visual Studio's ClangCL toolset, without warnings as errors (as
+0003 for Linux clang: every clang release adds warnings; they are still
+printed), and with fast math that keeps NaN and Inf: clang-cl's /fp:fast
+assumes neither, and Flow uses INFINITY (NvFlowMath.h). Without the
+variable premake writes the same projects as before.
+
+diff --git a/flow/premake5.lua b/flow/premake5.lua
+index 987cc26..ec67366 100644
+--- a/flow/premake5.lua
++++ b/flow/premake5.lua
+@@ -77,6 +77,15 @@ workspace "nvflow"
+             winsdk.."/bin/x64"
+         }
+ 
++        -- godot_physx: clang-cl through Visual Studio's ClangCL toolset (build_physx.py --compiler clang-cl), without
++        -- warnings as errors (every clang release adds warnings; they are still printed).
++        if os.getenv("GODOT_PHYSX_CLANG_CL") then
++            toolset "msc-ClangCL"
++            removeflags { "FatalCompileWarnings" }
++            -- clang-cl's /fp:fast assumes no NaN or Inf, and Flow uses INFINITY (NvFlowMath.h); MSVC's keeps them.
++            buildoptions { "/clang:-fno-finite-math-only" }
++        end
++
+         if os.getenv("SLANG_DEBUG_OUTPUT") then
+             defines { "SLANG_DEBUG_OUTPUT" }
+         end
