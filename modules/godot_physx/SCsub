@@ -85,6 +85,13 @@ if not os.path.isdir(physx_inc):
 
 env_physx.Prepend(CPPPATH=[physx_inc])
 
+# __FILE__ in PhysX's inline headers would put the SDK's absolute path into the binaries.
+physx_sdk_prefix = os.path.abspath(physx_sdk).replace("\\", "/") + "=physx-sdk"
+if env.msvc and env.get("use_llvm"):
+    env_physx.Append(CCFLAGS=["/clang:-ffile-prefix-map=" + physx_sdk_prefix])
+elif not env.msvc:
+    env_physx.Append(CCFLAGS=["-ffile-prefix-map=" + physx_sdk_prefix])
+
 # PX_PHYSX_STATIC_LIB: link the static PhysX libs, not DLL import stubs. (The
 # SDK also emits this in include/PxConfig.h, but that header is not auto-included
 # by every entry point, so define it explicitly.)
