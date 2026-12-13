@@ -87,7 +87,7 @@ def host_arch():
 
 
 def run(cmd, cwd):
-    print("+ " + " ".join(cmd) + "  (in %s)" % cwd)
+    print("+ " + " ".join(cmd) + f"  (in {cwd})")
     subprocess.check_call(cmd, cwd=cwd)
 
 
@@ -99,7 +99,7 @@ def build_alembic(base, jobs):
         if not os.path.isdir(os.path.join(base, name, ".git")):
             run(["git", "clone", "--depth", "1", "--branch", ref, repo, name], cwd=base)
         else:
-            print("using existing %s checkout: %s" % (name, os.path.join(base, name)))
+            print(f"using existing {name} checkout: {os.path.join(base, name)}")
     common = [
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_INSTALL_PREFIX=" + install,
@@ -153,7 +153,7 @@ def android_ndk():
         ndk = os.path.join(home, "ndk", m.group(1))
     toolchain = os.path.join(ndk, "build", "cmake", "android.toolchain.cmake")
     if not os.path.isfile(toolchain):
-        sys.exit("no Android NDK at %s (install it with the Android SDK manager)" % ndk)
+        sys.exit(f"no Android NDK at {ndk} (install it with the Android SDK manager)")
     return ndk
 
 
@@ -311,7 +311,7 @@ def build_host_flow(src):
     flow_env = os.environ.copy()
     if is_windows:
         flow_env["CL"] = (flow_env.get("CL", "") + " /wd4756").strip()
-    print("+ %s  (in %s)" % (flow_script, flow_dir))
+    print(f"+ {flow_script}  (in {flow_dir})")
     subprocess.check_call([flow_script] if is_windows else ["bash", flow_script], cwd=flow_dir, env=flow_env)
     return flow_dir, "windows-x86_64" if is_windows else "linux-" + platform.machine()
 
@@ -402,7 +402,7 @@ def write_custom_py(path, scons_args):
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         for arg in scons_args:
             name, value = arg.split("=", 1)
-            f.write("%s = %r\n" % (name, value))
+            f.write(f"{name} = {value!r}\n")
     print("scons options written to " + path)
 
 
@@ -473,8 +473,7 @@ def main():
         sys.exit("--blast / --flow: Blast and Flow have no Windows ARM64 build (Windows arm64 builds CPU PhysX only)")
     if args.platform == "linuxbsd" and args.arch != host_arch():
         sys.exit(
-            "--arch %s: PhysX's Linux build uses this machine's compiler, so run it on a Linux %s machine"
-            % (args.arch, args.arch)
+            f"--arch {args.arch}: PhysX's Linux build uses this machine's compiler, so run it on a Linux {args.arch} machine"
         )
     if android:
         if args.gpu or args.alembic:
@@ -698,13 +697,13 @@ def main():
         flow_libs = ("nvflow.dll", "nvflowext.dll") if is_windows else ("libnvflow.so", "libnvflowext.so")
         missing = [name for name in flow_libs if not os.path.isfile(os.path.join(flow_bin, name))]
         if missing:
-            sys.exit("Flow build finished but %s missing from %s" % (", ".join(missing), flow_bin))
+            sys.exit("Flow build finished but {} missing from {}".format(", ".join(missing), flow_bin))
         scons_args.append("flow_sdk=" + flow_dir.replace("\\", "/"))
 
         print()
         print("Flow ready:")
         print("    " + flow_dir)
-        print("SCsub copies %s and %s next to the Godot binary automatically." % flow_libs)
+        print("SCsub copies {} and {} next to the Godot binary automatically.".format(*flow_libs))
 
     if args.alembic:
         # Beside the PhysX checkout: its own small tree, independent of PhysX's build.
@@ -720,7 +719,7 @@ def main():
     print()
     print("Build the module with:")
     arch_arg = "arch=arm64 " if arm64 else ""
-    print("    scons platform=%s target=editor %s%s" % (args.platform, arch_arg, " ".join(scons_args)))
+    print("    scons platform={} target=editor {}{}".format(args.platform, arch_arg, " ".join(scons_args)))
 
 
 if __name__ == "__main__":

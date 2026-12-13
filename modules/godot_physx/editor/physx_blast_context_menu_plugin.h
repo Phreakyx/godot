@@ -49,6 +49,8 @@ class PhysXBlastFractureMenuPlugin : public EditorContextMenuPlugin {
 	ContextMenuSlot target_slot;
 	PhysXBlastFractureDialog *dialog = nullptr; // not owned, outlives this plugin
 
+	// Both get the OptionsData the menu was built from: "selected_nodes"
+	// (scene tree) or "selected_files" (FileSystem).
 	void _on_scene_tree_option(const Dictionary &p_data);
 	void _on_filesystem_option(const Dictionary &p_data);
 
