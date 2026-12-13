@@ -1,0 +1,562 @@
+name: Fork arm64 builds
+on:
+  push:
+    branches:
+      - "ci/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One group per commit: a fix for one platform does not cancel the other platforms' runs still going.
+concurrency:
+  group: fork-arm64-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  PYTHONIOENCODING: utf8
+  SCONS_CACHE_MSVC_CONFIG: true
+  # Windows arm64 is built with clang-cl from this LLVM release, as the x86_64 release binaries are.
+  LLVM_VERSION: 23.1.7
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux arm64 editor
+            runner: ubuntu-24.04-arm
+            platform: linuxbsd
+            target: editor
+            cache-name: linux-arm64-editor
+            scons-flags: -k arch=arm64 production=yes
+            bin: ./bin/godot.linuxbsd.editor.arm64
+            python-arch: arm64
+            sdk-name: linux-arm64
+            sdk-flags: "--arch arm64 --blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux-aarch64-godot
+              physx-sdk/blast/_build/linux-aarch64/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-aarch64/release
+            physx-optional: false
+            physx-check: true
+            tests: false
+            artifact: true
+            timeout: 360
+
+          - name: Linux arm64 template_release
+            runner: ubuntu-24.04-arm
+            platform: linuxbsd
+            target: template_release
+            cache-name: linux-arm64-template-release
+            scons-flags: -k arch=arm64 production=yes
+            bin: ./bin/godot.linuxbsd.template_release.arm64
+            python-arch: arm64
+            sdk-name: linux-arm64
+            sdk-flags: "--arch arm64 --blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux-aarch64-godot
+              physx-sdk/blast/_build/linux-aarch64/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-aarch64/release
+            physx-optional: false
+            physx-check: false
+            tests: false
+            artifact: true
+            timeout: 240
+
+          - name: Linux arm64 template_debug
+            runner: ubuntu-24.04-arm
+            platform: linuxbsd
+            target: template_debug
+            cache-name: linux-arm64-template-debug
+            scons-flags: -k arch=arm64 production=yes
+            bin: ./bin/godot.linuxbsd.template_debug.arm64
+            python-arch: arm64
+            sdk-name: linux-arm64
+            sdk-flags: "--arch arm64 --blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux-aarch64-godot
+              physx-sdk/blast/_build/linux-aarch64/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-aarch64/release
+            physx-optional: false
+            physx-check: false
+            tests: false
+            artifact: true
+            timeout: 240
+
+          - name: Linux arm64 tests
+            runner: ubuntu-24.04-arm
+            platform: linuxbsd
+            target: editor
+            cache-name: linux-arm64-tests
+            scons-flags: -k arch=arm64 production=yes lto=none tests=yes
+            bin: ./bin/godot.linuxbsd.editor.arm64
+            python-arch: arm64
+            sdk-name: linux-arm64
+            sdk-flags: "--arch arm64 --blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux-aarch64-godot
+              physx-sdk/blast/_build/linux-aarch64/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-aarch64/release
+            physx-optional: false
+            physx-check: false
+            tests: true
+            artifact: false
+            timeout: 240
+
+          - name: Windows arm64 editor
+            runner: windows-11-arm
+            platform: windows
+            target: editor
+            cache-name: windows-arm64-editor
+            scons-flags: -k arch=arm64 production=yes use_llvm=yes lto=thin llvm_path=C:/llvm
+            bin: ./bin/godot.windows.editor.arm64.llvm.console.exe
+            python-arch: arm64
+            sdk-name: windows-arm64
+            sdk-flags: "--arch arm64"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/vc17winarm64-godot
+            physx-optional: true
+            physx-check: true
+            tests: false
+            artifact: true
+            timeout: 300
+
+          - name: Windows arm64 template_release
+            runner: windows-11-arm
+            platform: windows
+            target: template_release
+            cache-name: windows-arm64-template-release
+            scons-flags: -k arch=arm64 production=yes use_llvm=yes lto=thin llvm_path=C:/llvm
+            bin: ./bin/godot.windows.template_release.arm64.llvm.console.exe
+            python-arch: arm64
+            sdk-name: windows-arm64
+            sdk-flags: "--arch arm64"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/vc17winarm64-godot
+            physx-optional: true
+            physx-check: false
+            tests: false
+            artifact: true
+            timeout: 240
+
+          - name: Windows arm64 template_debug
+            runner: windows-11-arm
+            platform: windows
+            target: template_debug
+            cache-name: windows-arm64-template-debug
+            scons-flags: -k arch=arm64 production=yes use_llvm=yes lto=thin llvm_path=C:/llvm
+            bin: ./bin/godot.windows.template_debug.arm64.llvm.console.exe
+            python-arch: arm64
+            sdk-name: windows-arm64
+            sdk-flags: "--arch arm64"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/vc17winarm64-godot
+            physx-optional: true
+            physx-check: false
+            tests: false
+            artifact: true
+            timeout: 240
+
+          - name: Windows arm64 tests
+            runner: windows-11-arm
+            platform: windows
+            target: editor
+            cache-name: windows-arm64-tests
+            scons-flags: -k arch=arm64 production=yes use_llvm=yes lto=none llvm_path=C:/llvm tests=yes
+            bin: ./bin/godot.windows.editor.arm64.llvm.console.exe
+            python-arch: arm64
+            sdk-name: windows-arm64
+            sdk-flags: "--arch arm64"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/vc17winarm64-godot
+            physx-optional: true
+            physx-check: false
+            tests: true
+            artifact: false
+            timeout: 300
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Setup dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-bin clang ninja-build libxrandr-dev libgl-dev libxinerama-dev libxcursor-dev libxi-dev
+          # The full LTO link of the editor needs more than the runner's 16 GB.
+          sudo fallocate -l 8G /swapfile-ci
+          sudo chmod 600 /swapfile-ci
+          sudo mkswap /swapfile-ci
+          sudo swapon /swapfile-ci
+          swapon --show
+
+      - name: Restore Godot build cache
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        uses: ./.github/actions/godot-deps
+        with:
+          python-arch: ${{ matrix.python-arch }}
+
+      - name: Download pre-built AccessKit
+        id: accesskit
+        shell: sh
+        run: |
+          if python ./misc/scripts/install_accesskit.py; then
+            echo "ACCESSKIT_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::AccessKit SDK installation failed, building without AccessKit support."
+            echo "ACCESSKIT_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup dependencies (Windows)
+        id: windows-deps
+        if: runner.os == 'Windows'
+        shell: sh
+        run: |
+          # The bundled PhysX patches are LF; a CRLF checkout of the SDK would not take them.
+          git config --global core.autocrlf false
+          if python ./misc/scripts/install_d3d12_sdk_windows.py; then
+            D3D12=yes
+          else
+            echo "::warning::Windows: Direct3D 12 SDK installation failed, building without Direct3D 12 support."
+            D3D12=no
+          fi
+          if python ./misc/scripts/install_angle.py; then
+            ANGLE=yes
+          else
+            echo "::warning::ANGLE SDK installation failed, building without ANGLE support."
+            ANGLE=no
+          fi
+          echo "flags=d3d12=$D3D12 angle=$ANGLE" >> "$GITHUB_OUTPUT"
+
+      - name: Restore LLVM (Windows)
+        id: llvm-cache
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@v6
+        with:
+          path: C:/llvm
+          key: llvm-${{ env.LLVM_VERSION }}-aarch64-pc-windows-msvc
+
+      - name: Install LLVM (Windows)
+        if: runner.os == 'Windows' && steps.llvm-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $name = "clang+llvm-$env:LLVM_VERSION-aarch64-pc-windows-msvc"
+          Invoke-WebRequest "https://github.com/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/$name.tar.zst" -OutFile llvm.tar.zst
+          # LLVM packs its archives with a 1 GB long-distance window.
+          zstd -d --long=31 llvm.tar.zst -o llvm.tar
+          tar -xf llvm.tar -C C:/
+          Rename-Item "C:/$name" C:/llvm
+          Remove-Item llvm.tar.zst, llvm.tar
+
+      - name: Save LLVM (Windows)
+        if: runner.os == 'Windows' && steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: C:/llvm
+          key: llvm-${{ env.LLVM_VERSION }}-aarch64-pc-windows-msvc
+
+      - name: Show clang-cl (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: C:/llvm/bin/clang-cl.exe --version
+
+      - name: Restore PhysX SDK
+        id: sdk-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ matrix.sdk-paths }}
+          key: physx-sdk-${{ matrix.sdk-name }}-${{ hashFiles('modules/godot_physx/misc/**') }}
+
+      - name: Build PhysX SDK
+        id: sdk-build
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        continue-on-error: ${{ matrix.physx-optional }}
+        shell: bash
+        run: |
+          python modules/godot_physx/misc/build_physx.py --src physx-sdk ${{ matrix.sdk-flags }} --custom-py physx-sdk/custom.py
+
+      - name: Save PhysX SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-build.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ matrix.sdk-paths }}
+          key: physx-sdk-${{ matrix.sdk-name }}-${{ hashFiles('modules/godot_physx/misc/**') }}
+
+      - name: Use PhysX SDK
+        id: sdk
+        shell: bash
+        run: |
+          if [ -f physx-sdk/custom.py ]; then
+            cp physx-sdk/custom.py custom.py
+            cat custom.py
+            echo "physx=yes" >> "$GITHUB_OUTPUT"
+          elif [ "${{ matrix.physx-optional }}" = "true" ]; then
+            echo "::warning::The PhysX SDK did not build: this build has no PhysX, Blast or Flow."
+            echo "**${{ matrix.name }}**: no PhysX, Blast or Flow (the PhysX SDK did not build)." >> "$GITHUB_STEP_SUMMARY"
+            echo "physx=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No physx-sdk/custom.py: the PhysX SDK did not build."
+            exit 1
+          fi
+
+      - name: Compilation
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ matrix.scons-flags }} accesskit=${{ steps.accesskit.outputs.ACCESSKIT_ENABLED }} ${{ steps.windows-deps.outputs.flags }}
+          platform: ${{ matrix.platform }}
+          target: ${{ matrix.target }}
+
+      - name: Save Godot build cache
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Binary runs
+        shell: bash
+        run: |
+          ${{ matrix.bin }} --version
+
+      - name: Unit tests
+        if: matrix.tests
+        shell: bash
+        run: |
+          ${{ matrix.bin }} --headless --test --force-colors
+
+      # The case catches memory-ordering bugs on weakly ordered CPUs at a low rate per run; one pass
+      # proves little, so it runs 500 times and every run must pass.
+      - name: RID thread safety, repeated
+        if: ${{ !cancelled() && matrix.tests }}
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          fails=0
+          for i in $(seq 1 500); do
+            if ! ${{ matrix.bin }} --headless --test --test-case="*RID_Owner*Thread safety*" > rid.log 2>&1; then
+              fails=$((fails + 1))
+              echo "::warning::run $i failed"
+              grep -E "ERROR|CRASHED|FAILED|NOT correct" rid.log | head -5 || true
+            fi
+          done
+          echo "RID thread safety: $fails of 500 runs failed"
+          echo "**${{ matrix.name }}**: RID thread safety, $fails of 500 runs failed" >> "$GITHUB_STEP_SUMMARY"
+          [ "$fails" = 0 ]
+
+      - name: PhysX headless check
+        if: matrix.physx-check && steps.sdk.outputs.physx == 'yes'
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          mkdir -p physx_check
+          cat > physx_check/project.godot << 'EOF'
+          config_version=5
+
+          [application]
+
+          config/name="physx_check"
+          run/main_scene="res://main.tscn"
+
+          [physics]
+
+          3d/physics_engine="PhysX"
+          EOF
+          cat > physx_check/main.tscn << 'EOF'
+          [gd_scene format=3]
+
+          [node name="Main" type="Node3D"]
+          EOF
+          ${{ matrix.bin }} --headless --editor --verbose --path physx_check --quit-after 300 2>&1 | tee editor.log
+          ${{ matrix.bin }} --headless --verbose --path physx_check --quit-after 120 2>&1 | tee game.log
+          if ! grep -q "PhysX 5.10.0 initialized" game.log; then
+            echo "::error::The game log has no 'PhysX 5.10.0 initialized' line."
+            exit 1
+          fi
+          if grep -n "ERROR:" editor.log game.log; then
+            echo "::error::ERROR: lines in the editor or game log (above)."
+            exit 1
+          fi
+
+      - name: Prepare artifact
+        if: matrix.artifact
+        shell: bash
+        run: |
+          rm -rf bin/build_deps
+          rm -f bin/*.exp bin/*.lib bin/*.pdb
+
+      - name: Upload artifact
+        if: matrix.artifact
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: ${{ matrix.cache-name }}
+
+  android:
+    name: Android arm64 export templates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libxrandr-dev libgl-dev libxinerama-dev libxcursor-dev libxi-dev
+
+      - name: Restore Godot build cache
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: android-arm64-templates
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        uses: ./.github/actions/godot-deps
+
+      - name: Install the Android NDK
+        shell: bash
+        run: |
+          # build_physx.py needs the NDK Godot uses before SCons would install it.
+          NDK_VERSION=$(sed -n 's/^ *return "\(.*\)"$/\1/p' <(grep -A1 "def get_ndk_version" platform/android/detect.py))
+          test -n "$NDK_VERSION"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "ndk;$NDK_VERSION"
+          test -f "$ANDROID_HOME/ndk/$NDK_VERSION/build/cmake/android.toolchain.cmake"
+
+      - name: Download pre-built AccessKit
+        id: accesskit
+        shell: sh
+        run: |
+          if python ./misc/scripts/install_accesskit.py; then
+            echo "ACCESSKIT_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::AccessKit SDK installation failed, building without AccessKit support."
+            echo "ACCESSKIT_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download Swappy
+        id: swappy
+        shell: sh
+        run: |
+          if python ./misc/scripts/install_swappy_android.py; then
+            echo "SWAPPY_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Swappy installation failed, building without Swappy support."
+            echo "SWAPPY_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Restore PhysX SDK
+        id: sdk-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            physx-sdk/custom.py
+            physx-sdk/physx/install/android-arm64-godot
+            physx-sdk/blast/_build/android-arm64/blast-sdk
+            physx-sdk/flow/include
+            physx-sdk/flow/_build/android-arm64/install
+          key: physx-sdk-android-arm64-${{ hashFiles('modules/godot_physx/misc/**') }}
+
+      - name: Build PhysX SDK
+        id: sdk-build
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          python modules/godot_physx/misc/build_physx.py --platform android --src physx-sdk --blast --flow --custom-py physx-sdk/custom.py
+
+      - name: Save PhysX SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-build.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            physx-sdk/custom.py
+            physx-sdk/physx/install/android-arm64-godot
+            physx-sdk/blast/_build/android-arm64/blast-sdk
+            physx-sdk/flow/include
+            physx-sdk/flow/_build/android-arm64/install
+          key: physx-sdk-android-arm64-${{ hashFiles('modules/godot_physx/misc/**') }}
+
+      - name: Use PhysX SDK
+        shell: bash
+        run: |
+          if [ ! -f physx-sdk/custom.py ]; then
+            echo "::error::No physx-sdk/custom.py: the PhysX SDK did not build."
+            exit 1
+          fi
+          cp physx-sdk/custom.py custom.py
+          cat custom.py
+
+      - name: Compilation (template_release)
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: -k arch=arm64 production=yes accesskit=${{ steps.accesskit.outputs.ACCESSKIT_ENABLED }} swappy=${{ steps.swappy.outputs.SWAPPY_ENABLED }}
+          platform: android
+          target: template_release
+
+      - name: Compilation (template_debug)
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: -k arch=arm64 production=yes accesskit=${{ steps.accesskit.outputs.ACCESSKIT_ENABLED }} swappy=${{ steps.swappy.outputs.SWAPPY_ENABLED }}
+          platform: android
+          target: template_debug
+
+      - name: Save Godot build cache
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: android-arm64-templates
+        continue-on-error: true
+
+      - name: Generate Godot templates
+        run: |
+          cd platform/android/java
+          # The Gradle plugin portal sometimes fails to serve a plugin; retry before failing the job.
+          for attempt in 1 2 3; do
+            ./gradlew generateGodotTemplates && break
+            [ "$attempt" = 3 ] && exit 1
+            echo "::warning::gradlew failed (attempt $attempt), retrying in 60 s."
+            sleep 60
+          done
+          cd ../../..
+          ls -l bin/
+
+      - name: Prepare artifact
+        run: rm -rf bin/build_deps
+
+      - name: Upload artifact
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: android-arm64-templates

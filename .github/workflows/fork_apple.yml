@@ -1,0 +1,400 @@
+name: Fork Apple export templates
+on:
+  push:
+    branches:
+      - "ci/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One group per commit: a fix for one platform does not cancel the other platforms' runs still going.
+concurrency:
+  group: fork-apple-${{ github.sha }}
+  cancel-in-progress: true
+
+env:
+  PYTHONIOENCODING: utf8
+
+jobs:
+  macos:
+    name: macOS ${{ matrix.target }} (universal)
+    # Intel pool: macOS arm64 runners were out of capacity (jobs never acquired, 2026-12-13); Xcode 26
+    # (Metal 4) is there too and cross-compiles both macOS slices and iOS.
+    runs-on: macos-26-intel
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [template_release, template_debug]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Restore Godot build cache
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: macos-${{ matrix.target }}
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        uses: ./.github/actions/godot-deps
+
+      - name: Install ninja
+        # build_physx.py configures PhysX with the Ninja generator.
+        run: brew install ninja
+
+      - name: Download pre-built ANGLE
+        id: angle-sdk
+        shell: sh
+        run: |
+          if python ./misc/scripts/install_angle.py; then
+            echo "ANGLE_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ANGLE SDK installation failed, building without ANGLE support."
+            echo "ANGLE_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download pre-built AccessKit
+        id: accesskit
+        shell: sh
+        run: |
+          if python ./misc/scripts/install_accesskit.py; then
+            echo "ACCESSKIT_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::AccessKit SDK installation failed, building without AccessKit support."
+            echo "ACCESSKIT_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Vulkan SDK
+        id: vulkan-sdk
+        run: |
+          if sh misc/scripts/install_vulkan_sdk_macos.sh; then
+            echo "VULKAN_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::macOS: Vulkan SDK installation failed, building without Vulkan support."
+            echo "VULKAN_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+        continue-on-error: true
+
+      - name: Restore PhysX SDK
+        id: sdk-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            physx-sdk/custom.py
+            physx-sdk/custom-blast.py
+            physx-sdk/physx/install/macos-universal-godot
+            physx-sdk/blast/_build/macos-universal/blast-sdk
+          key: physx-sdk-macos-${{ hashFiles('modules/godot_physx/misc/**') }}
+
+      - name: Build PhysX SDK
+        id: sdk-build
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          python modules/godot_physx/misc/build_physx.py --platform macos --src physx-sdk --custom-py physx-sdk/custom.py
+
+      - name: Build Blast
+        # PhysX is up to date, so this builds Blast only.
+        if: steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          python modules/godot_physx/misc/build_physx.py --platform macos --src physx-sdk --blast --custom-py physx-sdk/custom-blast.py
+
+      - name: Save PhysX SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-build.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            physx-sdk/custom.py
+            physx-sdk/custom-blast.py
+            physx-sdk/physx/install/macos-universal-godot
+            physx-sdk/blast/_build/macos-universal/blast-sdk
+          key: physx-sdk-macos-${{ hashFiles('modules/godot_physx/misc/**') }}
+
+      - name: Use PhysX SDK
+        id: sdk
+        run: |
+          if [ -f physx-sdk/custom-blast.py ]; then
+            cp physx-sdk/custom-blast.py custom.py
+            cat custom.py
+            echo "physx=yes" >> "$GITHUB_OUTPUT"
+            echo "flags=" >> "$GITHUB_OUTPUT"
+          elif [ -f physx-sdk/custom.py ]; then
+            cp physx-sdk/custom.py custom.py
+            cat custom.py
+            echo "::warning::Blast did not build: this build has PhysX without Blast."
+            echo "**macOS ${{ matrix.target }}**: PhysX without Blast (Blast did not build)." >> "$GITHUB_STEP_SUMMARY"
+            echo "physx=yes" >> "$GITHUB_OUTPUT"
+            echo "flags=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The PhysX SDK did not build: this build has no PhysX."
+            echo "**macOS ${{ matrix.target }}**: no PhysX (the PhysX SDK did not build)." >> "$GITHUB_STEP_SUMMARY"
+            echo "physx=no" >> "$GITHUB_OUTPUT"
+            echo "flags=module_godot_physx_enabled=no" >> "$GITHUB_OUTPUT"
+          fi
+          echo "**macOS ${{ matrix.target }}**: Flow is not built for Apple." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compilation (x86_64)
+        uses: ./.github/actions/godot-build
+        with:
+          # Metal is arm64 only (as upstream's macOS builds).
+          scons-flags: -k arch=x86_64 production=yes debug_symbols=no metal=no vulkan=${{ steps.vulkan-sdk.outputs.VULKAN_ENABLED }} accesskit=${{ steps.accesskit.outputs.ACCESSKIT_ENABLED }} angle=${{ steps.angle-sdk.outputs.ANGLE_ENABLED }} ${{ steps.sdk.outputs.flags }}
+          platform: macos
+          target: ${{ matrix.target }}
+
+      - name: Compilation (arm64)
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: -k arch=arm64 production=yes debug_symbols=no vulkan=${{ steps.vulkan-sdk.outputs.VULKAN_ENABLED }} accesskit=${{ steps.accesskit.outputs.ACCESSKIT_ENABLED }} angle=${{ steps.angle-sdk.outputs.ANGLE_ENABLED }} ${{ steps.sdk.outputs.flags }}
+          platform: macos
+          target: ${{ matrix.target }}
+
+      - name: Save Godot build cache
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: macos-${{ matrix.target }}
+        continue-on-error: true
+
+      - name: PhysX linked
+        if: steps.sdk.outputs.physx == 'yes'
+        run: |
+          # The binaries keep no local symbols, so look for a string of the PhysX SDK itself (FdFoundation.cpp).
+          for arch in x86_64 arm64; do
+            bin=bin/godot.macos.${{ matrix.target }}.$arch
+            if ! LC_ALL=C grep -a -q "Only one instance per process can be created" "$bin"; then
+              echo "::error::$bin has no PhysX foundation string: PhysX is not linked."
+              exit 1
+            fi
+          done
+
+      - name: Universal binary
+        run: |
+          lipo -create bin/godot.macos.${{ matrix.target }}.x86_64 bin/godot.macos.${{ matrix.target }}.arm64 -output bin/godot.macos.${{ matrix.target }}.universal
+          rm bin/godot.macos.${{ matrix.target }}.x86_64 bin/godot.macos.${{ matrix.target }}.arm64
+          rm -rf bin/build_deps
+          strip bin/godot.macos.${{ matrix.target }}.universal
+          chmod +x bin/godot.macos.${{ matrix.target }}.universal
+
+      - name: Binary runs
+        run: |
+          bin/godot.macos.${{ matrix.target }}.universal --version
+          if [ "$(uname -m)" != "arm64" ]; then
+            echo "::notice::Intel runner: the x86_64 slice ran, the arm64 slice was built but not run."
+          elif arch -x86_64 /usr/bin/true 2> /dev/null; then
+            arch -x86_64 bin/godot.macos.${{ matrix.target }}.universal --version
+          else
+            echo "::notice::No Rosetta on this runner: the x86_64 slice was not run."
+          fi
+
+      - name: Upload artifact
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: macos-${{ matrix.target }}
+          path: bin/godot.macos.${{ matrix.target }}.universal
+
+  macos-package:
+    name: macOS export templates (macos.zip)
+    needs: macos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download universal binaries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: macos-template_*
+          merge-multiple: true
+          path: universal
+
+      - name: Package
+        # The layout of Godot's own template bundle (platform/macos/platform_macos_builders.py).
+        run: |
+          cp -r misc/dist/macos_template.app .
+          mkdir -p macos_template.app/Contents/MacOS
+          cp universal/godot.macos.template_release.universal macos_template.app/Contents/MacOS/godot_macos_release.universal
+          cp universal/godot.macos.template_debug.universal macos_template.app/Contents/MacOS/godot_macos_debug.universal
+          # Artifacts lose the executable bit.
+          chmod +x macos_template.app/Contents/MacOS/*
+          zip -q -9 -r macos.zip macos_template.app
+          unzip -l macos.zip > listing.txt
+          cat listing.txt
+          for name in godot_macos_release.universal godot_macos_debug.universal; do
+            if ! grep "Contents/MacOS/$name" listing.txt > /dev/null; then
+              echo "::error::macos.zip has no $name."
+              exit 1
+            fi
+          done
+
+      - name: Upload artifact
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: macos-templates
+          path: macos.zip
+
+  ios:
+    name: iOS export templates (arm64)
+    # Intel pool: macOS arm64 runners were out of capacity (jobs never acquired, 2026-12-13); Xcode 26
+    # (Metal 4) is there too and cross-compiles both macOS slices and iOS.
+    runs-on: macos-26-intel
+    timeout-minutes: 240
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Restore Godot build cache
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: ios-templates
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        uses: ./.github/actions/godot-deps
+
+      - name: Install ninja
+        # build_physx.py configures PhysX with the Ninja generator.
+        run: brew install ninja
+
+      - name: Download pre-built AccessKit
+        id: accesskit
+        shell: sh
+        run: |
+          if python ./misc/scripts/install_accesskit.py; then
+            echo "ACCESSKIT_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::AccessKit SDK installation failed, building without AccessKit support."
+            echo "ACCESSKIT_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Vulkan SDK
+        # generate_bundle copies MoltenVK.xcframework from it into ios.zip.
+        id: vulkan-sdk
+        run: |
+          if sh misc/scripts/install_vulkan_sdk_macos.sh; then
+            echo "VULKAN_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::iOS: Vulkan SDK installation failed, building without Vulkan support."
+            echo "VULKAN_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+        continue-on-error: true
+
+      - name: Restore PhysX SDK
+        id: sdk-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            physx-sdk/custom.py
+            physx-sdk/custom-blast.py
+            physx-sdk/physx/install/ios-arm64-godot
+            physx-sdk/blast/_build/ios-arm64/blast-sdk
+          key: physx-sdk-ios-${{ hashFiles('modules/godot_physx/misc/**') }}
+
+      - name: Build PhysX SDK
+        id: sdk-build
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          python modules/godot_physx/misc/build_physx.py --platform ios --src physx-sdk --custom-py physx-sdk/custom.py
+
+      - name: Build Blast
+        # PhysX is up to date, so this builds Blast only.
+        if: steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          python modules/godot_physx/misc/build_physx.py --platform ios --src physx-sdk --blast --custom-py physx-sdk/custom-blast.py
+
+      - name: Save PhysX SDK
+        if: steps.sdk-cache.outputs.cache-hit != 'true' && steps.sdk-build.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            physx-sdk/custom.py
+            physx-sdk/custom-blast.py
+            physx-sdk/physx/install/ios-arm64-godot
+            physx-sdk/blast/_build/ios-arm64/blast-sdk
+          key: physx-sdk-ios-${{ hashFiles('modules/godot_physx/misc/**') }}
+
+      - name: Use PhysX SDK
+        id: sdk
+        run: |
+          if [ -f physx-sdk/custom-blast.py ]; then
+            cp physx-sdk/custom-blast.py custom.py
+            cat custom.py
+            echo "physx=yes" >> "$GITHUB_OUTPUT"
+            echo "flags=" >> "$GITHUB_OUTPUT"
+          elif [ -f physx-sdk/custom.py ]; then
+            cp physx-sdk/custom.py custom.py
+            cat custom.py
+            echo "::warning::Blast did not build: this build has PhysX without Blast."
+            echo "**iOS templates**: PhysX without Blast (Blast did not build)." >> "$GITHUB_STEP_SUMMARY"
+            echo "physx=yes" >> "$GITHUB_OUTPUT"
+            echo "flags=" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The PhysX SDK did not build: this build has no PhysX."
+            echo "**iOS templates**: no PhysX (the PhysX SDK did not build)." >> "$GITHUB_STEP_SUMMARY"
+            echo "physx=no" >> "$GITHUB_OUTPUT"
+            echo "flags=module_godot_physx_enabled=no" >> "$GITHUB_OUTPUT"
+          fi
+          echo "**iOS templates**: Flow is not built for Apple." >> "$GITHUB_STEP_SUMMARY"
+          # The PhysX SDK is built for devices only; simulator slices would need a simulator SDK and two more builds.
+          echo "**iOS templates**: arm64 devices only, no simulator slices." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compilation (template_release)
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: -k arch=arm64 production=yes debug_symbols=no vulkan=${{ steps.vulkan-sdk.outputs.VULKAN_ENABLED }} accesskit=${{ steps.accesskit.outputs.ACCESSKIT_ENABLED }} ${{ steps.sdk.outputs.flags }}
+          platform: ios
+          target: template_release
+
+      - name: Compilation (template_debug)
+        uses: ./.github/actions/godot-build
+        with:
+          # generate_bundle puts both libgodot.ios.*.a from bin/ into bin/godot_ios.zip.
+          scons-flags: -k arch=arm64 production=yes debug_symbols=no vulkan=${{ steps.vulkan-sdk.outputs.VULKAN_ENABLED }} accesskit=${{ steps.accesskit.outputs.ACCESSKIT_ENABLED }} generate_bundle=yes ${{ steps.sdk.outputs.flags }}
+          platform: ios
+          target: template_debug
+
+      - name: Save Godot build cache
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: ios-templates
+        continue-on-error: true
+
+      - name: Package
+        run: |
+          mv bin/godot_ios.zip bin/ios.zip
+          unzip -l bin/ios.zip > listing.txt
+          cat listing.txt
+          for kind in release debug; do
+            if ! grep "libgodot.ios.$kind.xcframework/ios-arm64/libgodot.a" listing.txt > /dev/null; then
+              echo "::error::ios.zip has no $kind libgodot.a."
+              exit 1
+            fi
+          done
+          if ! grep "MoltenVK.xcframework" listing.txt > /dev/null; then
+            echo "::warning::ios.zip has no MoltenVK.xcframework (no Vulkan SDK)."
+            echo "**iOS templates**: no MoltenVK.xcframework in ios.zip (no Vulkan SDK)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: PhysX linked
+        if: steps.sdk.outputs.physx == 'yes'
+        run: |
+          unzip -p bin/ios.zip '*libgodot.ios.release.xcframework/ios-arm64/libgodot.a' > "$RUNNER_TEMP/libgodot.a"
+          if ! nm "$RUNNER_TEMP/libgodot.a" 2> /dev/null | grep PxCreatePhysics > /dev/null; then
+            echo "::error::The release libgodot.a has no PxCreatePhysics: PhysX is not combined in."
+            exit 1
+          fi
+
+      - name: Upload artifact
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: ios-templates
+          path: bin/ios.zip
