@@ -1,0 +1,34 @@
+Build PhysX for Windows with clang-cl (build_physx.py --compiler clang-cl).
+
+PhysX's Windows flags are MSVC's. Under clang-cl, /MP is reported as an
+unused argument, which /WX makes an error; /d2Zi+ is MSVC-internal and
+ignored. The clang-cl flags drop /d2Zi+, /MP (Ninja runs the jobs) and /WX
+(as 0003 does for Linux clang: every clang release adds warnings; they are
+still printed). clang-cl's /fp:fast also lets clang assume no NaN or Inf and
+fold NaN checks such as PxIsFinite away; -fno-finite-math-only keeps them,
+as PhysX's Linux clang build (no fast math) has them. A prefix map keeps the
+checkout path out of the __FILE__ strings of shipped binaries.
+PhysXGpu_64.dll's C++ takes the same cached flags. MSVC builds don't change.
+
+diff --git a/physx/source/compiler/cmake/windows/CMakeLists.txt b/physx/source/compiler/cmake/windows/CMakeLists.txt
+index cc6cef9..d9a2e53 100644
+--- a/physx/source/compiler/cmake/windows/CMakeLists.txt
++++ b/physx/source/compiler/cmake/windows/CMakeLists.txt
+@@ -48,6 +48,17 @@ IF(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
+ 	SET(PHYSX_WARNING_DISABLES "${PHYSX_WARNING_DISABLES} /wd4324")
+ ENDIF()
+ SET(PHYSX_COMMON_FLAGS "/std:c++14 /d2Zi+ /MP /WX /W4 /GF /GS- /Gd ${PHYSX_FP_MODE} /Oy ${PHYSX_WARNING_DISABLES}")
++# clang-cl: no /d2Zi+ (MSVC-only), /MP (Ninja runs the jobs; clang-cl reports it unused, an error under /WX) or
++# /WX (every clang release adds warnings; they are still printed). clang-cl's /fp:fast also assumes no NaN or
++# Inf and folds NaN checks away; -fno-finite-math-only keeps them, as PhysX's Linux clang build has them. The
++# prefix map keeps the checkout path out of __FILE__ strings.
++IF(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
++	SET(PHYSX_COMMON_FLAGS "/std:c++14 /W4 /GF /GS- /Gd ${PHYSX_FP_MODE} /Oy ${PHYSX_WARNING_DISABLES}")
++	IF(NOT PX_FLOAT_POINT_PRECISE_MATH)
++		SET(PHYSX_COMMON_FLAGS "${PHYSX_COMMON_FLAGS} /clang:-fno-finite-math-only")
++	ENDIF()
++	SET(PHYSX_COMMON_FLAGS "${PHYSX_COMMON_FLAGS} /clang:-ffile-prefix-map=${PHYSX_ROOT_DIR}=physx")
++ENDIF()
+ SET(PHYSX_COMMON_FLAGS_DEBUG "/Od ${WINCRT_DEBUG} /RTCu /Zi")
+ SET(PHYSX_COMMON_FLAGS_CHECKED "/O2 ${WINCRT_NDEBUG} /Zi")
+ SET(PHYSX_COMMON_FLAGS_PROFILE "/O2 ${WINCRT_NDEBUG} /Zi")

@@ -54,6 +54,16 @@ it on the arm64 machine itself, PhysX's Linux build uses this machine's
 compiler. No --gpu on arm64. On Windows: CPU PhysX only (no GPU, Blast or
 Flow), configured with CMake -A ARM64.
 
+--compiler clang-cl (Windows, x86_64 or arm64) builds PhysX with clang-cl, the
+compiler of Godot's Windows release binaries, from the LLVM install at
+--llvm-path: CMake with Ninja inside a vcvarsall environment (MSVC's headers
+and libraries; --vcvars-ver picks the toolset, CUDA 12.x on Visual Studio 2026
+needs 14.44), into its own install folder (install/vc17win64-godot-clangcl[-gpu]
+or vc17winarm64-godot-clangcl). With --gpu, PhysXGpu_64.dll's C++ is clang-cl
+too; its CUDA code keeps cl.exe as nvcc's host compiler (nvcc on Windows takes
+no other). Blast keeps its own MSVC build. Use a separate checkout (--src) from
+an MSVC SDK's: Blast and Flow write fixed folders.
+
 --custom-py FILE writes the scons options of everything built to FILE, in the
 format of Godot's custom.py, after the last SDK has built.
 """
@@ -86,9 +96,44 @@ def host_arch():
     return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
 
 
-def run(cmd, cwd):
+def run(cmd, cwd, env=None):
     print("+ " + " ".join(cmd) + f"  (in {cwd})")
-    subprocess.check_call(cmd, cwd=cwd)
+    subprocess.check_call(cmd, cwd=cwd, env=env)
+
+
+def msvc_dev_env(arch, vcvars_ver):
+    """The environment of Visual Studio's vcvarsall.bat for target arch (x86_64 / arm64), run from this machine, with
+    toolset vcvars_ver (None: Visual Studio's default). Names are upper case (Windows names are case-insensitive and
+    `set` prints Path). vcvarsall can exit 1 on a working install, so success is a cl.exe on its PATH."""
+    vswhere = os.path.join(
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        "Microsoft Visual Studio",
+        "Installer",
+        "vswhere.exe",
+    )
+    if not os.path.isfile(vswhere):
+        sys.exit("no vswhere.exe at " + vswhere + " (install Visual Studio with the C++ workload)")
+    vs = subprocess.check_output(
+        [vswhere, "-latest", "-products", "*", "-property", "installationPath"], text=True
+    ).strip()
+    vcvarsall = os.path.join(vs, "VC", "Auxiliary", "Build", "vcvarsall.bat")
+    if not os.path.isfile(vcvarsall):
+        sys.exit("no vcvarsall.bat at " + vcvarsall + " (install Visual Studio's C++ workload)")
+    names = {"x86_64": "x64", "arm64": "arm64"}
+    target, host = names[arch], names[host_arch()]
+    arg = target if host == target else f"{host}_{target}"
+    if vcvars_ver:
+        arg += " -vcvars_ver=" + vcvars_ver
+    print(f"+ {vcvarsall} {arg}")
+    out = subprocess.run(f'"{vcvarsall}" {arg} >nul && set', shell=True, capture_output=True, text=True)
+    env = {}
+    for line in out.stdout.splitlines():
+        name, sep, value = line.partition("=")
+        if sep and name:
+            env[name.upper()] = value
+    if "VCTOOLSINSTALLDIR" not in env or not shutil.which("cl", path=env.get("PATH", "")):
+        sys.exit("vcvarsall.bat " + arg + " gave no MSVC environment:\n" + "\n".join(out.stdout.splitlines()[-10:]))
+    return env
 
 
 def build_alembic(base, jobs):
@@ -247,48 +292,109 @@ def build_apple(physx, target, config, jobs):
     )
 
 
-def build_windows_arm64(physx, config, jobs):
-    """CPU PhysX for Windows arm64. PhysX's generate_projects forces -Ax64 for every Visual Studio preset and has no
-    Windows ARM64 target, so CMake is configured directly, as for Android, with the switches of vc17win64-godot.xml.
+def build_windows_cmake(physx, arch, clang_cl, llvm, vcvars_ver, gpu, config, jobs):
+    """PhysX for Windows built by configuring CMake directly, with the switches of vc17win64-godot.xml (and
+    vc17win64-godot-gpu.xml with gpu), into install/<name>/PhysX. Returns the installed SDK path.
+
+    MSVC arm64: PhysX's generate_projects forces -Ax64 for every Visual Studio preset and has no Windows ARM64 target.
     PhysX still names the output folder win.x86_64.<vc>.mt (GetPlatformBinName hard-codes x86_), and its math is
-    scalar on arm64 (vector intrinsics only for PX_INTEL_FAMILY). Returns the installed SDK path."""
+    scalar on arm64 (vector intrinsics only for PX_INTEL_FAMILY).
+
+    clang-cl (x64 or arm64): Ninja Multi-Config in a vcvarsall environment (MSVC's headers and libraries), clang-cl,
+    lld-link and llvm-lib from llvm; patch 0020 turns PhysX's MSVC flags into clang-cl ones. With gpu,
+    PhysXGpu_64.dll's C++ is clang-cl too, but its CUDA code keeps cl.exe as nvcc's host compiler: nvcc on Windows
+    accepts no other."""
     root = physx.replace("\\", "/")
-    build = os.path.join(physx, "compiler", "vc17winarm64-godot")
-    install = os.path.join(physx, "install", "vc17winarm64-godot", "PhysX")
-    run(
-        [
-            "cmake",
-            "-S",
-            os.path.join(physx, "compiler", "public"),
-            "-B",
-            build,
-            "-A",
-            "ARM64",
+    name = "vc17winarm64-godot" if arch == "arm64" else "vc17win64-godot"
+    if clang_cl:
+        name += "-clangcl"
+    if gpu:
+        name += "-gpu"
+    build = os.path.join(physx, "compiler", name)
+    install = os.path.join(physx, "install", name, "PhysX")
+    # clang-cl x64 and arm64 both name their folder bin/win.x86_64.<vc>.mt, so each tree keeps its own
+    out = build.replace("\\", "/") if clang_cl else root
+    switches = [
+        "-DTARGET_BUILD_PLATFORM=windows",
+        "-DPHYSX_ROOT_DIR=" + root,
+        "-DPX_OUTPUT_LIB_DIR=" + out,
+        "-DPX_OUTPUT_BIN_DIR=" + out,
+        "-DPX_BUILDSNIPPETS=FALSE",
+        "-DPX_BUILDPVDRUNTIME=FALSE",
+        "-DPX_GENERATE_STATIC_LIBRARIES=TRUE",
+        "-DPX_CMAKE_SUPPRESS_REGENERATION=TRUE",
+    ]
+    if gpu:
+        switches += [
+            "-DPX_GENERATE_GPU_PROJECTS=TRUE",
+            "-DPX_GENERATE_GPU_PROJECTS_ONLY=FALSE",
+            "-DPX_GENERATE_GPU_STATIC_LIBRARIES=FALSE",
+            "-DPX_GENERATE_GPU_REDUCED_ARCHITECTURES=TRUE",
+            "-DPX_CUDA_DEVICE_DEBUG=FALSE",
+        ]
+    else:
+        switches.append("-DPX_GENERATE_GPU_PROJECTS=FALSE")
+    switches += [
+        "-DNV_USE_STATIC_WINCRT=TRUE",
+        "-DNV_USE_DEBUG_WINCRT=FALSE",
+        "-DPX_FLOAT_POINT_PRECISE_MATH=FALSE",
+        "-DCMAKE_INSTALL_PREFIX=" + install.replace("\\", "/"),
+    ]
+    if not clang_cl:
+        env = None
+        # any defined PX_OUTPUT_ARCH gives the _64 library suffix
+        generator = ["-A", "ARM64", "--no-warn-unused-cli", switches[0], "-DPX_OUTPUT_ARCH=arm"] + switches[1:]
+    else:
+        llvm_bin = os.path.join(llvm, "bin")
+        if not os.path.isfile(os.path.join(llvm_bin, "clang-cl.exe")):
+            sys.exit("--compiler clang-cl: no clang-cl.exe in " + llvm_bin + " (set --llvm-path)")
+        env = msvc_dev_env(arch, vcvars_ver)
+        if not shutil.which("ninja", path=env["PATH"]):
+            sys.exit("--compiler clang-cl needs ninja (Visual Studio's C++ CMake tools bring one, or put it on PATH)")
+        target = "aarch64-pc-windows-msvc" if arch == "arm64" else "x86_64-pc-windows-msvc"
+
+        def tool(exe):
+            return os.path.join(llvm_bin, exe).replace("\\", "/")
+
+        generator = [
+            "-G",
+            "Ninja Multi-Config",
             "--no-warn-unused-cli",
-            "-DTARGET_BUILD_PLATFORM=windows",
-            "-DPX_OUTPUT_ARCH=arm",  # any defined value gives the _64 library suffix
-            "-DPHYSX_ROOT_DIR=" + root,
-            "-DPX_OUTPUT_LIB_DIR=" + root,
-            "-DPX_OUTPUT_BIN_DIR=" + root,
-            "-DPX_BUILDSNIPPETS=FALSE",
-            "-DPX_BUILDPVDRUNTIME=FALSE",
-            "-DPX_GENERATE_STATIC_LIBRARIES=TRUE",
-            "-DPX_CMAKE_SUPPRESS_REGENERATION=TRUE",
-            "-DPX_GENERATE_GPU_PROJECTS=FALSE",
-            "-DNV_USE_STATIC_WINCRT=TRUE",
-            "-DNV_USE_DEBUG_WINCRT=FALSE",
-            "-DPX_FLOAT_POINT_PRECISE_MATH=FALSE",
-            "-DCMAKE_INSTALL_PREFIX=" + install.replace("\\", "/"),
-        ],
+            "-DCMAKE_C_COMPILER=" + tool("clang-cl.exe"),
+            "-DCMAKE_CXX_COMPILER=" + tool("clang-cl.exe"),
+            "-DCMAKE_LINKER=" + tool("lld-link.exe"),
+            "-DCMAKE_AR=" + tool("llvm-lib.exe"),
+            "-DCMAKE_C_COMPILER_TARGET=" + target,
+            "-DCMAKE_CXX_COMPILER_TARGET=" + target,
+            # cmcldeps preprocesses .rc files with the C compiler for their includes; clang-cl can't read PhysX's
+            # UTF-16 ones (rc.exe still compiles them)
+            "-DCMAKE_NINJA_CMCLDEPS_RC=OFF",
+            # x86 is the vc17 presets' value; any defined value gives the _64 library suffix
+            "-DPX_OUTPUT_ARCH=" + ("arm" if arch == "arm64" else "x86"),
+        ] + switches
+        if gpu:
+            cuda = os.environ.get("CUDA_PATH") or os.path.dirname(os.path.dirname(shutil.which("nvcc")))
+            generator += [
+                "-DCUDAToolkit_ROOT_DIR=" + cuda.replace("\\", "/"),
+                "-DCMAKE_CUDA_COMPILER=" + os.path.join(cuda, "bin", "nvcc.exe").replace("\\", "/"),
+                "-DCMAKE_CUDA_HOST_COMPILER=" + shutil.which("cl", path=env["PATH"]).replace("\\", "/"),
+            ]
+    run(["cmake", "-S", os.path.join(physx, "compiler", "public"), "-B", build] + generator, cwd=physx, env=env)
+    run(
+        ["cmake", "--build", build, "--config", config, "--target", "install", "--parallel", str(jobs)],
         cwd=physx,
+        env=env,
     )
-    run(["cmake", "--build", build, "--config", config, "--target", "install", "--parallel", str(jobs)], cwd=physx)
     bin_dir = os.path.join(install, "bin")
-    if not any(
-        name.startswith("win.") and os.path.isdir(os.path.join(bin_dir, name, config))
+    lib_dirs = [
+        os.path.join(bin_dir, name, config)
         for name in (os.listdir(bin_dir) if os.path.isdir(bin_dir) else [])
-    ):
-        sys.exit("build finished but no Windows arm64 libraries under " + bin_dir)
+        if name.startswith("win.") and os.path.isdir(os.path.join(bin_dir, name, config))
+    ]
+    if not lib_dirs:
+        sys.exit("build finished but no Windows libraries under " + bin_dir)
+    if gpu and not any(os.path.isfile(os.path.join(d, "PhysXGpu_64.dll")) for d in lib_dirs):
+        sys.exit("build finished but no PhysXGpu_64.dll under " + bin_dir)
     return install
 
 
@@ -446,6 +552,25 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="parallel build jobs")
     ap.add_argument("--config", default="release", choices=["release", "checked", "profile", "debug"])
     ap.add_argument(
+        "--compiler",
+        choices=["msvc", "clang-cl"],
+        default="msvc",
+        help="Windows only: clang-cl builds PhysX (and PhysXGpu_64.dll's C++) with clang-cl into its own install"
+        " folder (default: %(default)s)",
+    )
+    ap.add_argument(
+        "--llvm-path",
+        metavar="DIR",
+        default="C:/Program Files/LLVM",
+        help="with --compiler clang-cl: the LLVM install, the folder holding bin/clang-cl.exe (default: %(default)s)",
+    )
+    ap.add_argument(
+        "--vcvars-ver",
+        metavar="VER",
+        help="with --compiler clang-cl: the MSVC toolset for headers, libraries and nvcc's host compiler (default:"
+        " Visual Studio's default; CUDA 12.x on Visual Studio 2026 needs 14.44)",
+    )
+    ap.add_argument(
         "--custom-py",
         metavar="FILE",
         help="write the scons options of everything built to FILE (Godot's custom.py format), once all SDKs built",
@@ -455,6 +580,9 @@ def main():
     android = args.platform == "android"
     apple = args.platform in ("macos", "ios")
     arm64 = not android and not apple and args.arch == "arm64"
+    clang_cl = args.compiler == "clang-cl"
+    if clang_cl and args.platform != "windows":
+        sys.exit("--compiler clang-cl: only for --platform windows (the other platforms pick their compiler)")
     if apple:
         if args.gpu:
             sys.exit(f"--gpu: CUDA PhysX has no Apple build (--platform {args.platform} builds the CPU SDK)")
@@ -480,8 +608,8 @@ def main():
             sys.exit("--platform android builds the CPU PhysX SDK, Blast and Flow (no --gpu / --alembic)")
         ndk = android_ndk()
     elif not apple:
-        if args.platform == "windows" and arm64:
-            preset = None  # build_windows_arm64() configures CMake itself
+        if args.platform == "windows" and (arm64 or clang_cl):
+            preset = None  # build_windows_cmake() configures CMake itself
         elif args.platform == "linuxbsd" and arm64:
             preset = "linux-aarch64-godot"
         else:
@@ -600,7 +728,9 @@ def main():
 
     is_windows = os.name == "nt"
     if preset is None:
-        sdk = build_windows_arm64(physx, args.config, args.jobs)
+        sdk = build_windows_cmake(
+            physx, args.arch, clang_cl, args.llvm_path, args.vcvars_ver, args.gpu, args.config, args.jobs
+        )
     else:
         # Install the Godot-tuned preset.
         shutil.copy2(preset_file, os.path.join(physx, "buildtools", "presets", "public", preset + ".xml"))
@@ -670,6 +800,9 @@ def main():
         if not os.path.isfile(blast_script):
             sys.exit("no Blast build script at " + blast_script)
         if is_windows:
+            if clang_cl:
+                # Its repo tool builds with packman's VS 2017 MSBuild, which has no ClangCL toolset.
+                print("Blast builds with its own MSVC (no clang-cl route for its build)")
             run([blast_script], cwd=blast_dir)
         else:
             # Use our own compiler instead of NVIDIA's build container (patch 0005).
