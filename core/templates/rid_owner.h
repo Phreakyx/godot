@@ -49,7 +49,14 @@
 // ("[RID_Owner] Thread safety") with potential to catch issues
 // on such architectures if these primitives fail to be implemented.
 // For now, they will be just markers about needs that may arise.
+// ARM is weakly ordered: a RID handed to another thread with relaxed ordering (as the test case
+// does) needs these real fences there for the slot's contents to be visible with it. x86 orders
+// stores, so it keeps compiler barriers.
+#if defined(__aarch64__) || defined(_M_ARM64) || defined(__arm__) || defined(_M_ARM)
+#define WEAK_MEMORY_ORDER 1
+#else
 #define WEAK_MEMORY_ORDER 0
+#endif
 #if WEAK_MEMORY_ORDER
 // Ideally, we'd have implementations that collaborate with the
 // sync mechanism used (e.g., the mutex) so instead of some full
