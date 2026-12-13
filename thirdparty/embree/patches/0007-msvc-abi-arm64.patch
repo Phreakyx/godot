@@ -1,0 +1,35 @@
+diff --git a/thirdparty/embree/common/simd/arm/sse2neon.h b/thirdparty/embree/common/simd/arm/sse2neon.h
+index 5a75ccff20..cae9815d71 100644
+--- a/thirdparty/embree/common/simd/arm/sse2neon.h
++++ b/thirdparty/embree/common/simd/arm/sse2neon.h
+@@ -102,9 +102,10 @@
+ #include <stdint.h>
+ #include <stdlib.h>
+ 
+-#if defined(_WIN32) && !defined(__MINGW32__)
++#if defined(_WIN32) && !defined(__MINGW32__) && !defined(_M_ARM64)
+ /* Definitions for _mm_{malloc,free} are provided by <malloc.h>
+- * from both MinGW-w64 and MSVC.
++ * from both MinGW-w64 and MSVC (not for ARM64, where the fallbacks
++ * below use _aligned_malloc).
+  */
+ #define SSE2NEON_ALLOC_DEFINED
+ #endif
+@@ -9048,7 +9049,7 @@ FORCE_INLINE int _sse2neon_sido_negative(int res, int lb, int imm8, int bound)
+ FORCE_INLINE int _sse2neon_clz(unsigned int x)
+ {
+ #if _MSC_VER
+-    DWORD cnt = 0;
++    unsigned long cnt = 0;
+     if (_BitScanForward(&cnt, x))
+         return cnt;
+     return 32;
+@@ -9060,7 +9061,7 @@ FORCE_INLINE int _sse2neon_clz(unsigned int x)
+ FORCE_INLINE int _sse2neon_ctz(unsigned int x)
+ {
+ #if _MSC_VER
+-    DWORD cnt = 0;
++    unsigned long cnt = 0;
+     if (_BitScanReverse(&cnt, x))
+         return 31 - cnt;
+     return 32;

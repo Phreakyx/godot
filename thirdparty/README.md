@@ -236,6 +236,7 @@ Patches:
 - `0004-mingw-no-cpuidex.patch` ([GH-92488](https://github.com/godotengine/godot/pull/92488))
 - `0005-mingw-llvm-arm64.patch` ([GH-93364](https://github.com/godotengine/godot/pull/93364))
 - `0006-explicit-includes.patch` ([GH-111767](https://github.com/godotengine/godot/pull/111767))
+- `0007-msvc-abi-arm64.patch` (Windows arm64 with clang-cl: no `_mm_malloc` in the ARM64 `<malloc.h>`, `unsigned long` for `DWORD`)
 
 The `modules/raycast/godot_update_embree.py` script can be used to pull the
 relevant files from the latest Embree release and apply patches automatically.
@@ -849,6 +850,7 @@ Patches:
 - `0001-minixml-fix-buffer-read-overflow.patch` ([GH-124962](https://github.com/godotengine/godot/pull/124962))
 - `0002-minixml-fix-buffer-overrun-after-namespace-separator.patch` ([GH-124962](https://github.com/godotengine/godot/pull/124962))
 - `0003-minixml-fix-1-byte-out-of-bounds-read.patch` ([GH-124962](https://github.com/godotengine/godot/pull/124962))
+- `0004-msvc-stdint.patch` (Windows arm64 with clang-cl: the ARM64 Windows headers already define `uint32_t` from `<stdint.h>`)
 
 
 ## minizip

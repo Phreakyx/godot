@@ -317,9 +317,10 @@ def configure_msvc(env: "SConsEnvironment"):
             print(f"Using {clang_cl}: {clang_version}")
             major = re.search(r"version (\d+)", clang_version).group(1)
             builtins_dir = os.path.join(env["llvm_path"], "lib", "clang", major, "lib", "windows")
-            if not os.path.isfile(os.path.join(builtins_dir, f"clang_rt.builtins-{env['arch']}.lib")):
+            builtins_arch = "aarch64" if env["arch"] == "arm64" else env["arch"]
+            if not os.path.isfile(os.path.join(builtins_dir, f"clang_rt.builtins-{builtins_arch}.lib")):
                 print_error(
-                    f"No clang_rt.builtins-{env['arch']}.lib for clang {major} in llvm_path {env['llvm_path']}."
+                    f"No clang_rt.builtins-{builtins_arch}.lib for clang {major} in llvm_path {env['llvm_path']}."
                 )
                 sys.exit(255)
             env.Prepend(LIBPATH=[builtins_dir])
@@ -570,7 +571,8 @@ def configure_msvc(env: "SConsEnvironment"):
         LIBS += ["psapi", "dbghelp"]
 
     if env["use_llvm"]:
-        LIBS += [f"clang_rt.builtins-{env['arch']}"]
+        # LLVM names its ARM64 runtime "aarch64".
+        LIBS += [f"clang_rt.builtins-{'aarch64' if env['arch'] == 'arm64' else env['arch']}"]
 
     env.Append(LINKFLAGS=[p + env["LIBSUFFIX"] for p in LIBS])
 

@@ -621,7 +621,8 @@ if env["precision"] == "double":
     env.Append(CPPDEFINES=["REAL_T_IS_DOUBLE"])
 
 if env["use_streamline"]:
-    if env["platform"] == "windows":
+    # Streamline ships x86_64 Windows binaries only, so arm64 builds have no DLSS.
+    if env["platform"] == "windows" and env["arch"] == "x86_64":
         env.AppendUnique(CPPDEFINES=["STREAMLINE_ENABLED"])
     else:
         env["use_streamline"] = False

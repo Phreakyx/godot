@@ -1,6 +1,7 @@
 def can_build(env, platform):
     # Supported architectures and platforms depend on the Embree library.
-    if env["arch"] == "arm64" and platform == "windows" and env.msvc:
+    # clang-cl (use_llvm) builds Embree's ARM64 path (SSE2NEON) with the MSVC ABI; MSVC itself can't.
+    if env["arch"] == "arm64" and platform == "windows" and env.msvc and not env["use_llvm"]:
         return False
     if env["arch"] in ["x86_64", "arm64", "wasm32"]:
         return True
