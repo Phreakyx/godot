@@ -431,6 +431,8 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+          # Gradle's plugins and dependencies stay cached: the plugin portal sometimes fails to serve them.
+          cache: gradle
 
       - name: Setup dependencies
         run: |
@@ -547,8 +549,8 @@ jobs:
           for attempt in 1 2 3; do
             ./gradlew generateGodotTemplates && break
             [ "$attempt" = 3 ] && exit 1
-            echo "::warning::gradlew failed (attempt $attempt), retrying in 60 s."
-            sleep 60
+            echo "::warning::gradlew failed (attempt $attempt), retrying in 120 s."
+            sleep 120
           done
           cd ../../..
           ls -l bin/
