@@ -233,7 +233,14 @@ TEST_CASE("[RID_Owner] Thread safety") {
 									continue;
 								}
 								char expected_unique_byte = _compute_thread_unique_byte(th_idx);
-								RID rid = RID::from_uint64(rot->rids[th_idx].load(std::memory_order_relaxed));
+								// The lockstep orders nothing, so on weakly ordered CPUs the other thread's
+								// RID may not be visible yet: wait for it. Still a relaxed load, so the
+								// RID_Alloc fences stay the only ordering for the slot's contents.
+								uint64_t id;
+								while ((id = rot->rids[th_idx].load(std::memory_order_relaxed)) == 0) {
+									Thread::yield();
+								}
+								RID rid = RID::from_uint64(id);
 								if (rot->rid_owner.owns(rid)) {
 									local_owned++;
 								}
@@ -241,8 +248,10 @@ TEST_CASE("[RID_Owner] Thread safety") {
 #ifdef TSAN_ENABLED
 								__tsan_acquire(data); // We know not a race in practice.
 #endif
-								bool ok = true;
-								for (uint32_t j = 0; j < Thread::CACHE_LINE_BYTES; j++) {
+								// A failed lookup counts as wrong instead of being dereferenced (an
+								// unconditional dereference lets the compiler drop get_or_null()'s checks).
+								bool ok = data != nullptr;
+								for (uint32_t j = 0; ok && j < Thread::CACHE_LINE_BYTES; j++) {
 									if (data->data[j] != expected_unique_byte) {
 										ok = false;
 										break;
