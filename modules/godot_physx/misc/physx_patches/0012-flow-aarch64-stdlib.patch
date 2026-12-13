@@ -1,0 +1,12 @@
+diff --git a/flow/source/nvflowext/ThreadPool.cpp b/flow/source/nvflowext/ThreadPool.cpp
+index 1cdaa76..d073187 100644
+--- a/flow/source/nvflowext/ThreadPool.cpp
++++ b/flow/source/nvflowext/ThreadPool.cpp
+@@ -36,6 +36,7 @@
+ // TODO: support flush denorm on aarch64
+ #endif
+ 
++#include <stdlib.h>
+ #include <thread>
+ #include <atomic>
+ #include <mutex>

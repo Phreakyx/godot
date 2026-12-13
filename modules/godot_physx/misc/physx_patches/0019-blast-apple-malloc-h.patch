@@ -1,0 +1,14 @@
+diff --git a/blast/source/sdk/extensions/authoring/VHACD/src/FloatMath.cpp b/blast/source/sdk/extensions/authoring/VHACD/src/FloatMath.cpp
+index ecc985e..60d287f 100644
+--- a/blast/source/sdk/extensions/authoring/VHACD/src/FloatMath.cpp
++++ b/blast/source/sdk/extensions/authoring/VHACD/src/FloatMath.cpp
+@@ -6,7 +6,9 @@
+ #include <float.h>
+ #include "FloatMath.h"
+ #include <vector>
++#if !defined(__APPLE__) // Apple has no <malloc.h>; malloc and free come from <stdlib.h>.
+ #include <malloc.h>
++#endif
+ 
+ #define REAL float
+ 

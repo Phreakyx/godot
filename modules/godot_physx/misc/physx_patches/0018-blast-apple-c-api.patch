@@ -1,0 +1,13 @@
+diff --git a/blast/include/shared/NvFoundation/NvPreprocessor.h b/blast/include/shared/NvFoundation/NvPreprocessor.h
+index 8c79a57..0ae13a6 100644
+--- a/blast/include/shared/NvFoundation/NvPreprocessor.h
++++ b/blast/include/shared/NvFoundation/NvPreprocessor.h
+@@ -270,7 +270,7 @@ Assert macro
+ DLL export macros
+ */
+ #ifndef NV_C_EXPORT
+-#if NV_WINDOWS_FAMILY || NV_LINUX_FAMILY
++#if NV_WINDOWS_FAMILY || NV_UNIX_FAMILY
+ #define NV_C_EXPORT extern "C"
+ #else
+ #define NV_C_EXPORT

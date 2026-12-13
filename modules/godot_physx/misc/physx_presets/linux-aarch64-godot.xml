@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Mirrors linux64-godot.xml on the base of PhysX's linux-aarch64-clang-cpu-only.xml.
+  clang, not gcc: patch 0003 drops -Werror for clang only.
+-->
+<preset name="linux-aarch64-godot" comment="Linux arm64 CPU-only static libs, for linking into the Godot godot_physx module.">
+  <platform targetPlatform="linuxAarch64" compiler="clang" />
+  <CMakeSwitches>
+    <cmakeSwitch name="PX_BUILDSNIPPETS" value="False" comment="No sample snippets." />
+    <cmakeSwitch name="PX_BUILDPVDRUNTIME" value="False" comment="No OmniPVD runtime project." />
+    <cmakeSwitch name="PX_GENERATE_STATIC_LIBRARIES" value="True" comment="Static libraries, linked into the module." />
+    <cmakeSwitch name="PX_CMAKE_SUPPRESS_REGENERATION" value="True" comment="No ZERO_CHECK projects." />
+    <cmakeSwitch name="PX_GENERATE_GPU_PROJECTS" value="False" comment="CPU only; CUDA PhysX has no arm64 build." />
+    <cmakeSwitch name="PX_FLOAT_POINT_PRECISE_MATH" value="False" comment="Fast math." />
+  </CMakeSwitches>
+  <CMakeParams>
+    <cmakeParam name="CMAKE_INSTALL_PREFIX" value="install/linux-aarch64-godot/PhysX" comment="Install path, relative to the PhysX SDK root." />
+  </CMakeParams>
+</preset>

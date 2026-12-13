@@ -1,0 +1,54 @@
+diff --git a/physx/include/foundation/PxSIMDHelpers.h b/physx/include/foundation/PxSIMDHelpers.h
+index 1813f1d..7fcc8bf 100644
+--- a/physx/include/foundation/PxSIMDHelpers.h
++++ b/physx/include/foundation/PxSIMDHelpers.h
+@@ -48,7 +48,7 @@ namespace physx
+ 			const QuatV qV = V4LoadU(&q.x);
+ 			Vec3V column0V, column1V, column2V;
+ 			QuatGetMat33V(qV, column0V, column1V, column2V);
+-#if defined(PX_SIMD_DISABLED) || (PX_LINUX && (PX_ARM || PX_A64))
++#if defined(PX_SIMD_DISABLED) || !COMPILE_VECTOR_INTRINSICS
+ 			V3StoreU(column0V, column0);
+ 			V3StoreU(column1V, column1);
+ 			V3StoreU(column2V, column2);
+diff --git a/physx/source/compiler/cmake/windows/CMakeLists.txt b/physx/source/compiler/cmake/windows/CMakeLists.txt
+index edf9f19..cc6cef9 100644
+--- a/physx/source/compiler/cmake/windows/CMakeLists.txt
++++ b/physx/source/compiler/cmake/windows/CMakeLists.txt
+@@ -43,6 +43,10 @@ ENDIF()
+ # Common Flags
+ # PT: changed /Ox to /O2 because "the /Ox compiler option enables only a subset of the speed optimization options enabled by /O2."
+ # See https://docs.microsoft.com/en-us/cpp/build/reference/ox-full-optimization?view=vs-2019
++# Windows ARM64 builds the scalar math (no SSE), where the 16-byte aligned types are padded (C4324).
++IF(CMAKE_GENERATOR_PLATFORM STREQUAL "ARM64")
++	SET(PHYSX_WARNING_DISABLES "${PHYSX_WARNING_DISABLES} /wd4324")
++ENDIF()
+ SET(PHYSX_COMMON_FLAGS "/std:c++14 /d2Zi+ /MP /WX /W4 /GF /GS- /Gd ${PHYSX_FP_MODE} /Oy ${PHYSX_WARNING_DISABLES}")
+ SET(PHYSX_COMMON_FLAGS_DEBUG "/Od ${WINCRT_DEBUG} /RTCu /Zi")
+ SET(PHYSX_COMMON_FLAGS_CHECKED "/O2 ${WINCRT_NDEBUG} /Zi")
+diff --git a/physx/source/geomutils/src/mesh/GuRTreeQueries.cpp b/physx/source/geomutils/src/mesh/GuRTreeQueries.cpp
+index ea549d9..b6d9a5b 100644
+--- a/physx/source/geomutils/src/mesh/GuRTreeQueries.cpp
++++ b/physx/source/geomutils/src/mesh/GuRTreeQueries.cpp
+@@ -353,7 +353,7 @@ void RTree::traverseOBB(
+ 	Vec4V obbY = Vec4V_From_PxVec3_WUndefined(obb.rot.column1);
+ 	Vec4V obbZ = Vec4V_From_PxVec3_WUndefined(obb.rot.column2);
+ 
+-#if PX_WINDOWS
++#if PX_WINDOWS_FAMILY
+ 	// Visual Studio compiler hangs with #defines
+ 	// On VMX platforms we use #defines in the other branch of this #ifdef to avoid register spills (LHS)
+ 	Vec4V obbESplatX = V4SplatElement<0>(obbE);
+diff --git a/physx/source/physxextensions/src/serialization/SnSerialUtils.cpp b/physx/source/physxextensions/src/serialization/SnSerialUtils.cpp
+index 87f7e44..ea5ebc2 100644
+--- a/physx/source/physxextensions/src/serialization/SnSerialUtils.cpp
++++ b/physx/source/physxextensions/src/serialization/SnSerialUtils.cpp
+@@ -89,6 +89,8 @@ PxU32 getBinaryPlatformTag()
+ 	return sBinaryPlatformTags[7];
+ #elif PX_LINUX && PX_A64
+ 	return sBinaryPlatformTags[8];
++#elif PX_WINDOWS_FAMILY && PX_A64
++	return sBinaryPlatformTags[1]; // MSVC lays out ARM64 like x64
+ #else
+ 	#error Unknown binary platform
+ #endif

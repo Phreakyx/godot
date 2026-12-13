@@ -41,9 +41,25 @@ ninja on PATH); with --blast, also Blast as static libraries, and with
 --flow, Flow's two libraries (after Flow's own build for this machine, which
 compiles its shaders). GPU and Alembic aren't available there. Use a separate
 checkout (--src) from the desktop SDK's.
+
+--platform macos / ios builds the CPU SDK for Godot's macOS and iOS export
+templates; run it on a Mac with cmake and ninja on PATH. macOS gets universal
+(arm64 + x86_64) libraries, iOS arm64 device libraries, both in PhysX's
+bin/linux.aarch64 folder (PhysX builds Apple as its Linux target); with
+--blast, also Blast as static libraries. No --gpu, --flow or --alembic there.
+
+--arch arm64 builds for arm64 (the default on an arm64 machine). On Linux:
+CPU PhysX, Blast as static libraries through misc/blast_android, and Flow; run
+it on the arm64 machine itself, PhysX's Linux build uses this machine's
+compiler. No --gpu on arm64. On Windows: CPU PhysX only (no GPU, Blast or
+Flow), configured with CMake -A ARM64.
+
+--custom-py FILE writes the scons options of everything built to FILE, in the
+format of Godot's custom.py, after the last SDK has built.
 """
 
 import argparse
+import hashlib
 import os
 import platform
 import re
@@ -64,6 +80,10 @@ IMATH_REF = "v3.2.3"
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRESET_DIR = os.path.join(HERE, "physx_presets")
 PATCH_DIR = os.path.join(HERE, "physx_patches")
+
+
+def host_arch():
+    return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x86_64"
 
 
 def run(cmd, cwd):
@@ -137,15 +157,15 @@ def android_ndk():
     return ndk
 
 
-def build_android(physx, ndk, config, jobs):
-    """CPU PhysX for Android arm64, as PhysX's own Linux arm64 target built with the NDK toolchain. PhysX's
-    generate_projects needs NVIDIA's packman tools, so CMake is configured directly with what it would pass (the
-    switches match linux64-godot.xml). Returns the installed SDK path."""
+def build_physx_linux_target(physx, name, cmake_args, config, jobs):
+    """CPU PhysX built as PhysX's own Linux target with cmake_args (a toolchain or Apple's SDK settings) into
+    install/<name>/PhysX. PhysX's generate_projects needs NVIDIA's packman tools, so CMake is configured directly with
+    what it would pass (the switches match linux64-godot.xml). Returns the installed SDK path."""
     if not shutil.which("ninja"):
-        sys.exit("--platform android needs ninja on PATH (the Android SDK's cmake/<version>/bin has one)")
+        sys.exit("this build needs ninja on PATH")
     root = physx.replace("\\", "/")
-    build = os.path.join(physx, "compiler", "android-arm64-godot-" + config)
-    install = os.path.join(physx, "install", "android-arm64-godot", "PhysX")
+    build = os.path.join(physx, "compiler", name + "-" + config)
+    install = os.path.join(physx, "install", name, "PhysX")
     run(
         [
             "cmake",
@@ -156,10 +176,9 @@ def build_android(physx, ndk, config, jobs):
             "-G",
             "Ninja",
             "--no-warn-unused-cli",
-            "-DCMAKE_TOOLCHAIN_FILE=" + os.path.join(ndk, "build", "cmake", "android.toolchain.cmake"),
-            "-DANDROID_ABI=arm64-v8a",
-            "-DANDROID_PLATFORM=android-24",  # Godot's minimum (get_min_target_api)
-            "-DANDROID_STL=c++_static",  # as Godot links it
+        ]
+        + cmake_args
+        + [
             "-DTARGET_BUILD_PLATFORM=linux",
             "-DPX_OUTPUT_ARCH=arm",
             "-DCMAKE_BUILD_TYPE=" + config,
@@ -176,9 +195,100 @@ def build_android(physx, ndk, config, jobs):
         ],
         cwd=physx,
     )
-    run(["cmake", "--build", build, "--target", "install", "--parallel", str(jobs)], cwd=physx)
+    # -k 0: ninja keeps going, so a failed build shows every error, not just the first.
+    run(["cmake", "--build", build, "--target", "install", "--parallel", str(jobs), "--", "-k", "0"], cwd=physx)
     if not os.path.isdir(os.path.join(install, "bin", "linux.aarch64", config)):
-        sys.exit("build finished but no Android libraries under " + install)
+        sys.exit("build finished but no libraries under " + os.path.join(install, "bin", "linux.aarch64", config))
+    return install
+
+
+def build_android(physx, ndk, config, jobs):
+    """CPU PhysX for Android arm64, as PhysX's own Linux arm64 target built with the NDK toolchain. Returns the
+    installed SDK path."""
+    return build_physx_linux_target(
+        physx,
+        "android-arm64-godot",
+        [
+            "-DCMAKE_TOOLCHAIN_FILE=" + os.path.join(ndk, "build", "cmake", "android.toolchain.cmake"),
+            "-DANDROID_ABI=arm64-v8a",
+            "-DANDROID_PLATFORM=android-24",  # Godot's minimum (get_min_target_api)
+            "-DANDROID_STL=c++_static",  # as Godot links it
+        ],
+        config,
+        jobs,
+    )
+
+
+def apple_cmake_args(target):
+    """CMake settings shared by every Apple SDK build (PhysX and Blast): universal for macOS, arm64 devices for iOS.
+    The deployment targets are Godot's: 11.0 is the lower of platform/macos/detect.py's two (x86_64; arm64 is 13.0),
+    15.0 is platform/ios/detect.py's."""
+    if target == "macos":
+        return ["-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"]
+    return [
+        "-DCMAKE_SYSTEM_NAME=iOS",
+        "-DCMAKE_OSX_ARCHITECTURES=arm64",
+        "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0",
+        "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
+    ]
+
+
+def build_apple(physx, target, config, jobs):
+    """CPU PhysX for macOS (universal arm64 + x86_64) or iOS (arm64 devices), as PhysX's Linux target built with
+    Apple's clang (patch 0014). One universal run is enough: PhysX's CMake has no per-arch sources, its SIMD choice
+    is made per arch by the preprocessor. CMAKE_SYSTEM_PROCESSOR=aarch64 makes PhysX name the folder linux.aarch64
+    and apply its aarch64 flags (a Mac reports arm64, which PhysX doesn't know); an explicit system name keeps CMake
+    from overwriting the processor. Returns the installed SDK path."""
+    cmake_args = apple_cmake_args(target) + ["-DCMAKE_SYSTEM_PROCESSOR=aarch64"]
+    if target == "macos":
+        cmake_args.append("-DCMAKE_SYSTEM_NAME=Darwin")
+    return build_physx_linux_target(
+        physx, "macos-universal-godot" if target == "macos" else "ios-arm64-godot", cmake_args, config, jobs
+    )
+
+
+def build_windows_arm64(physx, config, jobs):
+    """CPU PhysX for Windows arm64. PhysX's generate_projects forces -Ax64 for every Visual Studio preset and has no
+    Windows ARM64 target, so CMake is configured directly, as for Android, with the switches of vc17win64-godot.xml.
+    PhysX still names the output folder win.x86_64.<vc>.mt (GetPlatformBinName hard-codes x86_), and its math is
+    scalar on arm64 (vector intrinsics only for PX_INTEL_FAMILY). Returns the installed SDK path."""
+    root = physx.replace("\\", "/")
+    build = os.path.join(physx, "compiler", "vc17winarm64-godot")
+    install = os.path.join(physx, "install", "vc17winarm64-godot", "PhysX")
+    run(
+        [
+            "cmake",
+            "-S",
+            os.path.join(physx, "compiler", "public"),
+            "-B",
+            build,
+            "-A",
+            "ARM64",
+            "--no-warn-unused-cli",
+            "-DTARGET_BUILD_PLATFORM=windows",
+            "-DPX_OUTPUT_ARCH=arm",  # any defined value gives the _64 library suffix
+            "-DPHYSX_ROOT_DIR=" + root,
+            "-DPX_OUTPUT_LIB_DIR=" + root,
+            "-DPX_OUTPUT_BIN_DIR=" + root,
+            "-DPX_BUILDSNIPPETS=FALSE",
+            "-DPX_BUILDPVDRUNTIME=FALSE",
+            "-DPX_GENERATE_STATIC_LIBRARIES=TRUE",
+            "-DPX_CMAKE_SUPPRESS_REGENERATION=TRUE",
+            "-DPX_GENERATE_GPU_PROJECTS=FALSE",
+            "-DNV_USE_STATIC_WINCRT=TRUE",
+            "-DNV_USE_DEBUG_WINCRT=FALSE",
+            "-DPX_FLOAT_POINT_PRECISE_MATH=FALSE",
+            "-DCMAKE_INSTALL_PREFIX=" + install.replace("\\", "/"),
+        ],
+        cwd=physx,
+    )
+    run(["cmake", "--build", build, "--config", config, "--target", "install", "--parallel", str(jobs)], cwd=physx)
+    bin_dir = os.path.join(install, "bin")
+    if not any(
+        name.startswith("win.") and os.path.isdir(os.path.join(bin_dir, name, config))
+        for name in (os.listdir(bin_dir) if os.path.isdir(bin_dir) else [])
+    ):
+        sys.exit("build finished but no Windows arm64 libraries under " + bin_dir)
     return install
 
 
@@ -243,10 +353,14 @@ def build_android_flow(src, ndk, jobs):
     return flow_dir
 
 
-def build_android_blast(src, ndk, jobs):
-    """Blast's NvBlast, NvBlastGlobals, NvBlastExtShaders and NvBlastExtAuthoring for Android arm64, as static
-    libraries, with misc/blast_android/CMakeLists.txt (Blast's premake build has no Android target). Its one
-    dependency, Boost.Multiprecision (header only), comes from Blast's own packman. Returns the installed SDK path."""
+def build_blast_cmake(src, folder, cmake_args, jobs):
+    """Blast's NvBlast, NvBlastGlobals, NvBlastExtShaders and NvBlastExtAuthoring as static libraries, with
+    misc/blast_android/CMakeLists.txt, into blast/_build/<folder>/blast-sdk: for Android arm64, macOS and iOS (Blast's
+    premake build has no target for them) and Linux arm64 (Blast's packman target deps list BoostMultiprecision and
+    googletest for x86_64 only, so its premake build can't run on linux-aarch64). Its one dependency,
+    Boost.Multiprecision (header only), comes from Blast's own packman. Returns the installed SDK path."""
+    if not shutil.which("ninja"):
+        sys.exit("--blast here needs ninja on PATH")
     blast = os.path.join(src, "blast")
     if not os.path.isdir(os.path.join(blast, "source", "sdk", "lowlevel")):
         sys.exit("--blast needs a blast/ directory in the checkout at " + src)
@@ -254,7 +368,7 @@ def build_android_blast(src, ndk, jobs):
     if not os.path.isdir(os.path.join(boost, "boost")):
         packman = os.path.join(blast, "tools", "packman", "packman.cmd" if os.name == "nt" else "packman")
         run([packman, "install", "BoostMultiprecision", "1.64.0.1", "-l", boost], cwd=blast)
-    build = os.path.join(blast, "_build", "android-arm64")
+    build = os.path.join(blast, "_build", folder)
     install = os.path.join(build, "blast-sdk")
     run(
         [
@@ -265,10 +379,9 @@ def build_android_blast(src, ndk, jobs):
             build,
             "-G",
             "Ninja",
-            "-DCMAKE_TOOLCHAIN_FILE=" + os.path.join(ndk, "build", "cmake", "android.toolchain.cmake"),
-            "-DANDROID_ABI=arm64-v8a",
-            "-DANDROID_PLATFORM=android-24",
-            "-DANDROID_STL=c++_static",
+        ]
+        + cmake_args
+        + [
             "-DCMAKE_BUILD_TYPE=Release",
             "-DBLAST_ROOT=" + blast.replace("\\", "/"),
             "-DBOOST_MULTIPRECISION=" + boost.replace("\\", "/"),
@@ -276,10 +389,21 @@ def build_android_blast(src, ndk, jobs):
         ],
         cwd=blast,
     )
-    run(["cmake", "--build", build, "--target", "install", "--parallel", str(jobs)], cwd=blast)
+    run(["cmake", "--build", build, "--target", "install", "--parallel", str(jobs), "--", "-k", "0"], cwd=blast)
     if not os.path.isfile(os.path.join(install, "bin", "libNvBlast.a")):
         sys.exit("Blast build finished but no libraries under " + install)
     return install
+
+
+def write_custom_py(path, scons_args):
+    """Writes scons_args ("name=value") to path as custom.py lines. Called last, so the file means success."""
+    if not path:
+        return
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        for arg in scons_args:
+            name, value = arg.split("=", 1)
+            f.write("%s = %r\n" % (name, value))
+    print("scons options written to " + path)
 
 
 def main():
@@ -302,9 +426,16 @@ def main():
     )
     ap.add_argument(
         "--platform",
-        choices=["windows", "linuxbsd", "android"],
+        choices=["windows", "linuxbsd", "android", "macos", "ios"],
         default="windows" if os.name == "nt" else "linuxbsd",
         help="target platform / scons platform= value (default: autodetected from the host)",
+    )
+    ap.add_argument(
+        "--arch",
+        choices=["x86_64", "arm64"],
+        default=host_arch(),
+        help="the target CPU (default: this machine's); arm64 SDKs build natively on an arm64 machine; ignored with"
+        " --platform android, macos and ios",
     )
     ap.add_argument(
         "--src",
@@ -314,18 +445,51 @@ def main():
     ap.add_argument("--ref", default=PHYSX_REF, help="git ref to check out when cloning (default: %(default)s)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="parallel build jobs")
     ap.add_argument("--config", default="release", choices=["release", "checked", "profile", "debug"])
+    ap.add_argument(
+        "--custom-py",
+        metavar="FILE",
+        help="write the scons options of everything built to FILE (Godot's custom.py format), once all SDKs built",
+    )
     args = ap.parse_args()
 
     android = args.platform == "android"
+    apple = args.platform in ("macos", "ios")
+    arm64 = not android and not apple and args.arch == "arm64"
+    if apple:
+        if args.gpu:
+            sys.exit(f"--gpu: CUDA PhysX has no Apple build (--platform {args.platform} builds the CPU SDK)")
+        if args.flow:
+            # Its libraries would have to be packaged into the .app / .xcframework.
+            sys.exit(f"--flow: Flow is not built for Apple (--platform {args.platform} builds PhysX and Blast)")
+        if args.alembic:
+            sys.exit("--alembic: Apple builds are export templates only, which don't import grooms")
+        if sys.platform != "darwin":
+            sys.exit(f"--platform {args.platform} needs a Mac: PhysX builds with Apple's clang and SDKs")
+    if arm64 and args.gpu:
+        sys.exit("--gpu: CUDA PhysX has no arm64 build (--arch arm64 builds the CPU SDK only)")
+    if args.platform == "windows" and arm64 and (args.blast or args.flow):
+        # Blast's premake5.lua gives Windows only the x86_64 platform, and Flow's build.bat pulls windows-x86_64
+        # packman deps and builds with the HostX64\x64 compiler.
+        sys.exit("--blast / --flow: Blast and Flow have no Windows ARM64 build (Windows arm64 builds CPU PhysX only)")
+    if args.platform == "linuxbsd" and args.arch != host_arch():
+        sys.exit(
+            "--arch %s: PhysX's Linux build uses this machine's compiler, so run it on a Linux %s machine"
+            % (args.arch, args.arch)
+        )
     if android:
         if args.gpu or args.alembic:
             sys.exit("--platform android builds the CPU PhysX SDK, Blast and Flow (no --gpu / --alembic)")
         ndk = android_ndk()
-    else:
-        preset_base = "vc17win64-godot" if args.platform == "windows" else "linux64-godot"
-        preset = preset_base + "-gpu" if args.gpu else preset_base
-        preset_file = os.path.join(PRESET_DIR, preset + ".xml")
-        if not os.path.isfile(preset_file):
+    elif not apple:
+        if args.platform == "windows" and arm64:
+            preset = None  # build_windows_arm64() configures CMake itself
+        elif args.platform == "linuxbsd" and arm64:
+            preset = "linux-aarch64-godot"
+        else:
+            preset_base = "vc17win64-godot" if args.platform == "windows" else "linux64-godot"
+            preset = preset_base + "-gpu" if args.gpu else preset_base
+        preset_file = os.path.join(PRESET_DIR, preset + ".xml") if preset else None
+        if preset_file and not os.path.isfile(preset_file):
             sys.exit("missing preset: " + preset_file)
     if args.gpu and not (os.environ.get("CUDA_PATH") or shutil.which("nvcc")):
         sys.exit("--gpu needs the CUDA Toolkit (set CUDA_PATH or put nvcc on PATH)")
@@ -350,19 +514,36 @@ def main():
 
     # Apply bundled patches (fixes not yet in the pinned PhysX ref). Each is a
     # -p1 diff rooted at the checkout; skipped cleanly if already applied.
+    # Applied patches are recorded in the checkout: once a later patch changes
+    # the same lines (0015 after 0010), an earlier one can neither be reversed
+    # nor applied, so a second run on the same checkout (Blast after PhysX)
+    # trusts the record instead.
     if os.path.isdir(PATCH_DIR):
+        record = os.path.join(src, ".git" if os.path.isdir(os.path.join(src, ".git")) else "", "godot_physx_patches")
+        applied = set()
+        if os.path.isfile(record):
+            with open(record, encoding="utf-8") as f:
+                applied = {line.strip() for line in f if line.strip()}
         for name in sorted(f for f in os.listdir(PATCH_DIR) if f.endswith(".patch")):
             patch = os.path.join(PATCH_DIR, name)
+            with open(patch, "rb") as f:
+                entry = name + " " + hashlib.sha256(f.read()).hexdigest()
+            if entry in applied:
+                print("patch already applied (recorded): " + name)
+                continue
             if (
                 subprocess.call(["git", "apply", "--reverse", "--check", patch], cwd=src, stderr=subprocess.DEVNULL)
                 == 0
             ):
                 print("patch already applied: " + name)
-                continue
-            if subprocess.call(["git", "apply", "--check", patch], cwd=src, stderr=subprocess.DEVNULL) != 0:
-                sys.exit("bundled patch does not apply (wrong PhysX ref?): " + name)
-            run(["git", "apply", patch], cwd=src)
-            print("applied patch: " + name)
+            else:
+                if subprocess.call(["git", "apply", "--check", patch], cwd=src, stderr=subprocess.DEVNULL) != 0:
+                    sys.exit("bundled patch does not apply (wrong PhysX ref?): " + name)
+                run(["git", "apply", patch], cwd=src)
+                print("applied patch: " + name)
+            applied.add(entry)
+            with open(record, "w", encoding="utf-8") as f:
+                f.write("".join(e + "\n" for e in sorted(applied)))
 
     if android:
         sdk = build_android(physx, ndk, args.config, args.jobs)
@@ -371,7 +552,17 @@ def main():
         print("PhysX SDK ready:")
         print("    " + sdk)
         if args.blast:
-            blast_sdk = build_android_blast(src, ndk, args.jobs)
+            blast_sdk = build_blast_cmake(
+                src,
+                "android-arm64",
+                [
+                    "-DCMAKE_TOOLCHAIN_FILE=" + os.path.join(ndk, "build", "cmake", "android.toolchain.cmake"),
+                    "-DANDROID_ABI=arm64-v8a",
+                    "-DANDROID_PLATFORM=android-24",
+                    "-DANDROID_STL=c++_static",
+                ],
+                args.jobs,
+            )
             scons_args.append("blast_sdk=" + blast_sdk.replace("\\", "/"))
             print()
             print("Blast SDK ready (static, linked into the game's library):")
@@ -382,30 +573,64 @@ def main():
             print()
             print("Flow ready (SCsub packs its libraries into the Android template):")
             print("    " + flow_dir)
+        write_custom_py(args.custom_py, scons_args)
         print()
         print("Build the Android export templates with:")
         print("    scons platform=android target=template_release arch=arm64 " + " ".join(scons_args))
         return
 
-    # Install the Godot-tuned preset.
-    shutil.copy2(preset_file, os.path.join(physx, "buildtools", "presets", "public", preset + ".xml"))
+    if apple:
+        sdk = build_apple(physx, args.platform, args.config, args.jobs)
+        scons_args = ["physx_sdk=" + sdk]
+        print()
+        print("PhysX SDK ready:")
+        print("    " + sdk)
+        if args.blast:
+            folder = "macos-universal" if args.platform == "macos" else "ios-arm64"
+            blast_sdk = build_blast_cmake(src, folder, apple_cmake_args(args.platform), args.jobs)
+            scons_args.append("blast_sdk=" + blast_sdk)
+            print()
+            print("Blast SDK ready (static, linked into the template):")
+            print("    " + blast_sdk)
+        write_custom_py(args.custom_py, scons_args)
+        print()
+        print("Build the export templates with:")
+        for arch in ("x86_64", "arm64") if args.platform == "macos" else ("arm64",):
+            print(f"    scons platform={args.platform} target=template_release arch={arch} " + " ".join(scons_args))
+        return
 
     is_windows = os.name == "nt"
-    gen = "generate_projects.bat" if is_windows else "generate_projects.sh"
-    gen_path = os.path.join(physx, gen)
-    run([gen_path, preset] if is_windows else ["bash", gen_path, preset], cwd=physx)
+    if preset is None:
+        sdk = build_windows_arm64(physx, args.config, args.jobs)
+    else:
+        # Install the Godot-tuned preset.
+        shutil.copy2(preset_file, os.path.join(physx, "buildtools", "presets", "public", preset + ".xml"))
 
-    # Visual Studio is a multi-config generator (one build dir, config picked at
-    # build time); on Linux PhysX generates one Makefile build dir per config.
-    build_dir = os.path.join(physx, "compiler", preset if is_windows else preset + "-" + args.config)
-    if not os.path.isdir(build_dir):
-        sys.exit("project generation did not produce " + build_dir)
-    run(
-        ["cmake", "--build", build_dir, "--config", args.config, "--target", "install", "--parallel", str(args.jobs)],
-        cwd=physx,
-    )
+        gen = "generate_projects.bat" if is_windows else "generate_projects.sh"
+        gen_path = os.path.join(physx, gen)
+        run([gen_path, preset] if is_windows else ["bash", gen_path, preset], cwd=physx)
 
-    sdk = os.path.join(physx, "install", preset, "PhysX")
+        # Visual Studio is a multi-config generator (one build dir, config picked at
+        # build time); on Linux PhysX generates one Makefile build dir per config.
+        build_dir = os.path.join(physx, "compiler", preset if is_windows else preset + "-" + args.config)
+        if not os.path.isdir(build_dir):
+            sys.exit("project generation did not produce " + build_dir)
+        run(
+            [
+                "cmake",
+                "--build",
+                build_dir,
+                "--config",
+                args.config,
+                "--target",
+                "install",
+                "--parallel",
+                str(args.jobs),
+            ],
+            cwd=physx,
+        )
+
+        sdk = os.path.join(physx, "install", preset, "PhysX")
     if not os.path.isdir(os.path.join(sdk, "include")):
         sys.exit("build finished but no SDK at " + sdk)
 
@@ -424,7 +649,14 @@ def main():
             % ("PhysXGpu_64.dll" if args.platform == "windows" else "libPhysXGpu_64.so")
         )
 
-    if args.blast:
+    if args.blast and args.platform == "linuxbsd" and arm64:
+        blast_sdk = build_blast_cmake(src, "linux-aarch64", ["-DCMAKE_CXX_COMPILER=clang++"], args.jobs)
+        scons_args.append("blast_sdk=" + blast_sdk.replace("\\", "/"))
+
+        print()
+        print("Blast SDK ready (static, linked into the Godot binary):")
+        print("    " + blast_sdk)
+    elif args.blast:
         # Blast lives in the SAME checkout as PhysX (NVIDIA-Omniverse/PhysX's
         # own blast/ subdirectory), version-locked to the same release train --
         # no separate clone or ref to manage. It has its own build system
@@ -484,9 +716,11 @@ def main():
         print("    " + alembic_sdk)
         print("SCsub copies their license notice, ALEMBIC-LICENSE.md, next to the editor.")
 
+    write_custom_py(args.custom_py, scons_args)
     print()
     print("Build the module with:")
-    print("    scons platform=%s target=editor %s" % (args.platform, " ".join(scons_args)))
+    arch_arg = "arch=arm64 " if arm64 else ""
+    print("    scons platform=%s target=editor %s%s" % (args.platform, arch_arg, " ".join(scons_args)))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,30 @@
+diff --git a/physx/include/foundation/PxBitUtils.h b/physx/include/foundation/PxBitUtils.h
+index ff4c1e2..3a05620 100644
+--- a/physx/include/foundation/PxBitUtils.h
++++ b/physx/include/foundation/PxBitUtils.h
+@@ -121,6 +121,25 @@ PX_INLINE uint32_t PxHighestSetBit(uint64_t x)
+ 	return PxHighestSetBitUnsafe(x);
+ }
+ 
++#if PX_APPLE_FAMILY && PX_P64_FAMILY
++// On Apple, size_t is unsigned long while uint64_t is unsigned long long, so a size_t argument
++// matches neither overload exactly and the call is ambiguous. Forward it to the 64-bit one.
++PX_INLINE unsigned long PxNextPowerOfTwo(unsigned long x)
++{
++	return static_cast<unsigned long>(PxNextPowerOfTwo(uint64_t(x)));
++}
++
++PX_INLINE uint32_t PxLowestSetBit(unsigned long x)
++{
++	return PxLowestSetBit(uint64_t(x));
++}
++
++PX_INLINE uint32_t PxHighestSetBit(unsigned long x)
++{
++	return PxHighestSetBit(uint64_t(x));
++}
++#endif
++
+ // Helper function to approximate log2 of an integer value
+ // assumes that the input is actually power of two.
+ PX_INLINE uint32_t PxILog2(uint32_t num)
