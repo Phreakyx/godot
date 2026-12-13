@@ -1631,10 +1631,13 @@ void GodotPhysXServer3D::finish() {
 		dispatch_body = RID();
 	}
 	GodotPhysXSpace3D::flush_material_releases(); // (bodies freed since the last step)
+#ifdef GODOT_PHYSX_GPU
+	// Only a GPU build creates it; PhysX doesn't even declare the class where it has no GPU support (Windows arm64).
 	if (px_cuda) {
 		px_cuda->release();
 		px_cuda = nullptr;
 	}
+#endif
 	if (px_dispatcher) {
 		px_dispatcher->release();
 		px_dispatcher = nullptr;
