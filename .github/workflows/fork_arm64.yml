@@ -1,9 +1,14 @@
-name: Fork arm64 builds
+name: Fork arm64 and Linux builds
 on:
   push:
     branches:
       - "ci/**"
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Commit to build (default the dispatched ref); the workflow itself comes from the dispatched ref
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -19,6 +24,8 @@ env:
   # Windows arm64 (Godot and the PhysX SDK) is built with clang-cl from this LLVM release, as the x86_64 release
   # binaries are.
   LLVM_VERSION: 23.1.7
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
   desktop:
@@ -117,6 +124,162 @@ jobs:
             artifact: false
             timeout: 240
 
+          # Linux x64 (GCC) release packages, standard and .NET.
+          - name: Linux x64 editor
+            runner: ubuntu-24.04
+            platform: linuxbsd
+            target: editor
+            cache-name: linux-x64-editor
+            scons-flags: -k arch=x86_64 production=yes
+            bin: ./bin/godot.linuxbsd.editor.x86_64
+            python-arch: x64
+            sdk-name: linux-x64
+            sdk-flags: "--blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux64-godot
+              physx-sdk/blast/_build/linux-x86_64/release/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-x86_64/release
+            physx-optional: false
+            physx-check: true
+            tests: false
+            artifact: true
+            timeout: 360
+
+          - name: Linux x64 template_release
+            runner: ubuntu-24.04
+            platform: linuxbsd
+            target: template_release
+            cache-name: linux-x64-template-release
+            scons-flags: -k arch=x86_64 production=yes
+            bin: ./bin/godot.linuxbsd.template_release.x86_64
+            python-arch: x64
+            sdk-name: linux-x64
+            sdk-flags: "--blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux64-godot
+              physx-sdk/blast/_build/linux-x86_64/release/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-x86_64/release
+            physx-optional: false
+            physx-check: false
+            tests: false
+            artifact: true
+            timeout: 240
+
+          - name: Linux x64 template_debug
+            runner: ubuntu-24.04
+            platform: linuxbsd
+            target: template_debug
+            cache-name: linux-x64-template-debug
+            scons-flags: -k arch=x86_64 production=yes
+            bin: ./bin/godot.linuxbsd.template_debug.x86_64
+            python-arch: x64
+            sdk-name: linux-x64
+            sdk-flags: "--blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux64-godot
+              physx-sdk/blast/_build/linux-x86_64/release/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-x86_64/release
+            physx-optional: false
+            physx-check: false
+            tests: false
+            artifact: true
+            timeout: 240
+
+          - name: Linux x64 tests
+            runner: ubuntu-24.04
+            platform: linuxbsd
+            target: editor
+            cache-name: linux-x64-tests
+            scons-flags: -k arch=x86_64 production=yes lto=none tests=yes
+            bin: ./bin/godot.linuxbsd.editor.x86_64
+            python-arch: x64
+            sdk-name: linux-x64
+            sdk-flags: "--blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux64-godot
+              physx-sdk/blast/_build/linux-x86_64/release/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-x86_64/release
+            physx-optional: false
+            physx-check: false
+            tests: true
+            artifact: false
+            timeout: 240
+
+          - name: Linux x64 .NET editor
+            runner: ubuntu-24.04
+            platform: linuxbsd
+            target: editor
+            cache-name: linux-x64-editor-mono
+            scons-flags: -k arch=x86_64 production=yes module_mono_enabled=yes
+            bin: ./bin/godot.linuxbsd.editor.x86_64.mono
+            python-arch: x64
+            sdk-name: linux-x64
+            sdk-flags: "--blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux64-godot
+              physx-sdk/blast/_build/linux-x86_64/release/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-x86_64/release
+            physx-optional: false
+            physx-check: false
+            tests: false
+            artifact: true
+            build-mono: true
+            timeout: 360
+
+          - name: Linux x64 .NET template_release
+            runner: ubuntu-24.04
+            platform: linuxbsd
+            target: template_release
+            cache-name: linux-x64-template-release-mono
+            scons-flags: -k arch=x86_64 production=yes module_mono_enabled=yes
+            bin: ./bin/godot.linuxbsd.template_release.x86_64.mono
+            python-arch: x64
+            sdk-name: linux-x64
+            sdk-flags: "--blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux64-godot
+              physx-sdk/blast/_build/linux-x86_64/release/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-x86_64/release
+            physx-optional: false
+            physx-check: false
+            tests: false
+            artifact: true
+            timeout: 240
+
+          - name: Linux x64 .NET template_debug
+            runner: ubuntu-24.04
+            platform: linuxbsd
+            target: template_debug
+            cache-name: linux-x64-template-debug-mono
+            scons-flags: -k arch=x86_64 production=yes module_mono_enabled=yes
+            bin: ./bin/godot.linuxbsd.template_debug.x86_64.mono
+            python-arch: x64
+            sdk-name: linux-x64
+            sdk-flags: "--blast --flow"
+            sdk-paths: |
+              physx-sdk/custom.py
+              physx-sdk/physx/install/linux64-godot
+              physx-sdk/blast/_build/linux-x86_64/release/blast-sdk
+              physx-sdk/flow/include
+              physx-sdk/flow/_build/linux-x86_64/release
+            physx-optional: false
+            physx-check: false
+            tests: false
+            artifact: true
+            timeout: 240
+
           - name: Windows arm64 editor
             runner: windows-11-arm
             platform: windows
@@ -197,6 +360,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_ref }}
           submodules: recursive
 
       - name: Setup dependencies (Linux)
@@ -327,6 +491,12 @@ jobs:
             exit 1
           fi
 
+      - name: Setup .NET SDK
+        if: matrix.build-mono
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.100
+
       - name: Compilation
         uses: ./.github/actions/godot-build
         with:
@@ -344,6 +514,18 @@ jobs:
         shell: bash
         run: |
           ${{ matrix.bin }} --version
+
+      # Release assemblies map source paths to /_/ (ContinuousIntegrationBuild), so the packaged DLLs carry no runner paths.
+      - name: C# glue and assemblies
+        if: matrix.build-mono
+        shell: bash
+        env:
+          ContinuousIntegrationBuild: "true"
+        run: |
+          ${{ matrix.bin }} --headless --generate-mono-glue ./modules/mono/glue
+          dotnet --info
+          ./modules/mono/build_scripts/build_assemblies.py --godot-output-dir=./bin --godot-platform=linuxbsd
+          ls bin/GodotSharp
 
       - name: Unit tests
         if: matrix.tests
@@ -425,6 +607,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.source_ref }}
           submodules: recursive
 
       - name: Set up Java 17
