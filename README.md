@@ -69,29 +69,28 @@ GDExtension version at 146 to 267 fps and 214 to 329 fps. Every result is in
 [Benchmark results](#benchmark-results).
 
 In the PhysX example project, the GI courtyard night scene with PXTGI runs at
-711 to 760 fps on D3D12 and 684 to 760 fps on Vulkan (Wild Ox Studios' own
+711 to 757 fps on D3D12 and 688 to 763 fps on Vulkan (Wild Ox Studios' own
 PhysX build to this fork), with each editor running the scene at 1920x1080
-with vsync off, the median of 3 rounds of 30 s. Wild Ox's build is Godot
-4.7.3-rc with the PhysX module 0.3.0-beta, so this comparison also includes
-Godot 4.8 and the fork's 10 newer module commits.
+with vsync off, the median of 3 rounds of 30 s, on 2026-12-14. Wild Ox's build
+is their 0.4.0-beta release, on Godot 4.8-stable like this fork.
 
 ## Community
 
 The maintainer and the community discuss new features on the
 [Wild Ox Studios Discord](https://discord.com/invite/JTBBm5bzUP).
 
-## What 0.12.0 is made of
+## What 0.12.1 is made of
 
 | Part | Version |
 | --- | --- |
 | Godot | 4.8-stable ([`6b1d9928da`](https://github.com/godotengine/godot/commit/6b1d9928daae3867beddb1110a99468b4b09cf34)) |
 | NVIDIA path tracer and DLSS | [NVIDIA-RTX/godot](https://github.com/NVIDIA-RTX/godot) `nvidia-pt-dlss-dev` up to [`1dd330f7a5`](https://github.com/NVIDIA-RTX/godot/commit/1dd330f7a5) (this includes everything on `nvidia-pt-dlss` up to `49a825dc52`) |
 | NVIDIA Streamline SDK | 2.14.16 (DLSS, Ray Reconstruction, Frame Generation, Reflex; runtime installed separately) |
-| PhysX 5 module (Wild Ox Studios) | 0.3.0-beta ([`4.7-physx-0.3.0-beta`](https://github.com/uno1982/godot/releases/tag/4.7-physx-0.3.0-beta), `038f5948c6`) plus the 10 module commits after it, up to [`5f48a869e3`](https://github.com/uno1982/godot/commit/5f48a869e3) (2026-12-09, the head of [uno1982/godot](https://github.com/uno1982/godot/tree/feature/physx5-module) `feature/physx5-module` and `physx5-4.7`) |
-| NVIDIA PhysX SDK | 5.10.0 (tag `ovphysx-0.5.11`); GPU dynamics built with CUDA 12.8 |
+| PhysX 5 module (Wild Ox Studios) | 0.4.0-beta ([`4.8-physx-0.4.0-beta`](https://github.com/uno1982/godot/releases/tag/4.8-physx-0.4.0-beta), `990501ccc4`) plus the 2 module commits after it, up to [`3d695b24cb`](https://github.com/uno1982/godot/commit/3d695b24cb) (2026-12-12, the head of [uno1982/godot](https://github.com/uno1982/godot/tree/feature/physx5-module) `feature/physx5-module`) |
+| NVIDIA PhysX SDK | 5.10.0 (tag `ovphysx-0.5.11`), built with clang-cl (LLVM 23.1.7) on Windows; GPU dynamics (Windows x64) built with CUDA 12.8 |
 | NVIDIA Blast / Flow | Blast 5.0.6, Flow 2.2.0 |
 | Engine allocator | mimalloc 2.5.5 (Windows and Linux) |
-| Windows compiler | clang-cl, LLVM 23.1.7, ThinLTO |
+| Windows compiler | clang-cl, LLVM 23.1.7, ThinLTO (x64 and arm64) |
 
 ## PhysX module by Wild Ox Studios
 
@@ -115,10 +114,15 @@ adapts it; all the PhysX work is theirs.
 
 ## Downloads
 
-Prebuilt Windows editors and export templates (standard and .NET) are on the
-[**Releases page**](https://github.com/Phreakyx/godot/releases).
+Prebuilt editors and export templates are on the
+[**Releases page**](https://github.com/Phreakyx/godot/releases): Windows x64
+(standard and .NET), Linux x64 (standard and .NET), Windows arm64 and
+Linux arm64, plus export templates for Android (arm64), macOS (universal) and
+iOS (arm64). DLSS and GPU PhysX need Windows x64 and an NVIDIA GPU. The other
+platforms have CPU PhysX; Windows arm64 has no Blast or Flow, and macOS and
+iOS have no Flow.
 Each release names the Godot version it's based on and this build's own
-version: `godot4.8-stable-physx-pt-v0.12.0` is build 0.12.0, on Godot
+version: `godot4.8-stable-physx-pt-v0.12.1` is build 0.12.1, on Godot
 4.8-stable. Older releases (up to 0.10.3, by the former maintainer) keep their
 old names: `...-diginaat-physx-v...`, and before 0.9.0
 `...-nvidia-rt-dlss-physx-v...`.
